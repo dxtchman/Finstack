@@ -3,7 +3,10 @@ package com.andy.finstack
 import com.andy.finstack.core.CoreException
 import com.andy.finstack.core.FinstackCore
 import com.andy.finstack.core.HttpBridge
+import com.andy.finstack.ui.Item
 import com.andy.finstack.ui.ThemeSpec
+import com.andy.finstack.ui.formatRuntime
+import com.andy.finstack.ui.homeRows
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -80,5 +83,55 @@ class AppUnitTests {
         val pairs = HttpBridge.parseHeaderLines("Authorization: MediaBrowser Token=\"x\"\r\nAccept:application/json\n\nbad")
         assertEquals(listOf("Authorization" to "MediaBrowser Token=\"x\"", "Accept" to "application/json"), pairs)
         assertEquals("A: 1\nB: 2", HttpBridge.joinHeaderLines(listOf("A" to "1", "B" to "2")))
+    }
+
+    @Test
+    fun runtimes() {
+        assertEquals("", formatRuntime(0))
+        assertEquals("1m", formatRuntime(20_000))
+        assertEquals("45m", formatRuntime(45 * 60_000L))
+        assertEquals("2h", formatRuntime(120 * 60_000L))
+        assertEquals("1h 57m", formatRuntime(7_017_600))
+    }
+
+    @Test
+    fun itemWording() {
+        val ep = Item(JSONObject("""{"accountId":"a","id":"e","type":"episode","name":"Ozymandias",
+            "seriesName":"Breaking Bad","index":14,"parentIndex":5,"runtimeMs":2820000,
+            "userData":{"played":false,"favorite":false,"positionMs":1410000,"playCount":0},
+            "images":{"backdrop":"b","seriesPrimary":"sp"}}"""))
+        assertEquals("S5:E14", ep.episodeLabel)
+        assertEquals("Breaking Bad", ep.cardTitle)
+        assertEquals("S5:E14 · Ozymandias", ep.cardSubtitle)
+        assertEquals("sp", ep.posterImage)
+        assertEquals("b", ep.wideImage)
+        assertEquals(0.5f, ep.progress, 0.001f)
+        assertEquals("Resume · 24m left", ep.playLabel)
+
+        val double = Item(JSONObject("""{"type":"episode","index":2,"indexEnd":3,"parentIndex":1}"""))
+        assertEquals("S1:E2–3", double.episodeLabel)
+
+        val show = Item(JSONObject("""{"type":"series","name":"Severance","year":2022,"status":"Continuing",
+            "childCount":2,"officialRating":"TV-MA","communityRating":8.4}"""))
+        assertEquals("2022–", show.yearRange)
+        assertEquals("2022–  ·  TV-MA  ·  2 seasons  ·  ★ 8.4", show.factsLine)
+        val ended = Item(JSONObject("""{"type":"series","year":2008,"endDate":"2013-09-29T00:00:00Z"}"""))
+        assertEquals("2008–2013", ended.yearRange)
+
+        val movie = Item(JSONObject("""{"type":"movie","name":"Alien","year":1979,"runtimeMs":7017600}"""))
+        assertEquals("1979  ·  1h 57m", movie.factsLine)
+        assertEquals("Play", movie.playLabel)
+        assertTrue(movie.isPlayable)
+    }
+
+    @Test
+    fun homeRowsParse() {
+        val rows = homeRows(JSONObject("""{"rows":[{"id":"resume:a","title":"Continue watching","style":"wide",
+            "items":[{"id":"1","type":"movie","name":"Alien"}]},{"id":"latest:x:a","title":"Latest in Movies",
+            "style":"poster","items":[]}],"errors":[],"stale":false}"""))
+        assertEquals(2, rows.size)
+        assertTrue(rows[0].wide)
+        assertFalse(rows[1].wide)
+        assertEquals("Alien", rows[0].items[0].name)
     }
 }

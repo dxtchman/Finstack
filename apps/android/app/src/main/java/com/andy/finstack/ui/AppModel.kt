@@ -1,6 +1,8 @@
 package com.andy.finstack.ui
 
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.andy.finstack.core.CoreException
@@ -34,7 +36,7 @@ data class ThemeChoice(val id: String, val name: String, val tagline: String, va
  * Everything the screens show, read from the core. One for the whole app (it survives rotation); every
  * function runs core calls off the main thread and updates state on return.
  */
-class AppModel(private val core: FinstackCore) {
+class AppModel(val core: FinstackCore) {
     var started by mutableStateOf(false)
         private set
     var theme by mutableStateOf(ThemeSpec.Default)
@@ -56,6 +58,48 @@ class AppModel(private val core: FinstackCore) {
 
     /** Shows the sign-in screen over Home ("Add a server"). */
     var addingServer by mutableStateOf(false)
+
+    /** Screens opened over the tabs, newest last. Back closes the newest. */
+    val pages = mutableStateListOf<Page>()
+
+    /** The Movies/TV home rows, and where that page was scrolled to. */
+    var homeRows by mutableStateOf<List<HomeRow>>(emptyList())
+        private set
+    var homeProblems by mutableStateOf<List<String>>(emptyList())
+        private set
+    var homeStale by mutableStateOf(false)
+        private set
+    var homeLoaded by mutableStateOf(false)
+        private set
+    val homeList = LazyListState()
+
+    fun open(page: Page) {
+        pages.add(page)
+    }
+
+    /** Closes the newest screen; false when there was none. */
+    fun back(): Boolean {
+        if (pages.isEmpty()) return false
+        pages.removeAt(pages.lastIndex)
+        return true
+    }
+
+    suspend fun loadHome() {
+        val result = try {
+            core.obj("home.rows", JSONObject().put("tab", "movies_tv"))
+        } catch (e: CoreException) {
+            homeProblems = listOf(e.message ?: e.code)
+            homeLoaded = true
+            return
+        }
+        homeRows = homeRows(result)
+        homeStale = result.optBoolean("stale")
+        homeProblems = objects(result.optJSONArray("errors")).map { e ->
+            val server = accounts.firstOrNull { it.id == e.optString("accountId") }?.serverName ?: "A server"
+            "$server: ${e.optString("message")}"
+        }
+        homeLoaded = true
+    }
 
     suspend fun start() {
         if (started) return
@@ -79,6 +123,7 @@ class AppModel(private val core: FinstackCore) {
         refreshing = true
         try {
             loadLibraries(refresh = true)
+            if (tabs.any { it.id == "movies_tv" }) loadHome()
         } finally {
             refreshing = false
         }
@@ -94,6 +139,7 @@ class AppModel(private val core: FinstackCore) {
         loadAccounts()
         loadLibraries(refresh = false)
         addingServer = false
+        loadHome()
     }
 
     /** Whether the server lets people sign in by approving a code; false when it can't be asked. */
@@ -116,6 +162,7 @@ class AppModel(private val core: FinstackCore) {
         loadAccounts()
         loadLibraries(refresh = false)
         addingServer = false
+        loadHome()
         return true
     }
 
@@ -123,6 +170,8 @@ class AppModel(private val core: FinstackCore) {
         core.call("accounts.remove", JSONObject().put("accountId", accountId))
         loadAccounts()
         loadLibraries(refresh = false)
+        pages.clear()
+        loadHome()
     }
 
     suspend fun chooseTheme(id: String) {

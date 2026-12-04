@@ -1,5 +1,6 @@
 package com.andy.finstack.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,13 +86,31 @@ fun HomeScreen(model: AppModel) {
     // The first tab with content until the person picks one; a tab that disappears falls back the same way.
     val selected = tabs.firstOrNull { it.id == chosen } ?: tabs.first()
 
+    // A screen opened over the tabs (a library, details, search, the player) covers them; Back closes it.
+    val top = model.pages.lastOrNull()
+    BackHandler(enabled = top != null) { model.back() }
+    if (top != null) {
+        when (top) {
+            is LibraryPage -> LibraryScreen(model, top)
+            is DetailsPage -> DetailsScreen(model, top)
+            is SearchPage -> SearchScreen(model, top)
+            is PlayerPage -> PlayerScreen(model, top)
+        }
+        return
+    }
+
     Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
         Column(Modifier.fillMaxSize()) {
-            Header(selected.title, refreshing = model.refreshing, showRefresh = selected.id != "profile") {
+            Header(selected.title, refreshing = model.refreshing, showRefresh = selected.id != "profile",
+                onSearch = if (selected.id == "movies_tv") ({ model.open(SearchPage()) }) else null) {
                 scope.launch { model.refresh() }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (selected.id == "profile") ProfileTab(model) else LibraryTab(model, selected.id)
+                when (selected.id) {
+                    "profile" -> ProfileTab(model)
+                    "movies_tv" -> MoviesTvTab(model)
+                    else -> LibraryTab(model, selected.id)
+                }
             }
             if (!theme.floatingBar) BottomBar(tabs, selected.id) { chosen = it }
         }
@@ -101,7 +121,8 @@ fun HomeScreen(model: AppModel) {
 }
 
 @Composable
-private fun Header(title: String, refreshing: Boolean, showRefresh: Boolean, onRefresh: () -> Unit) {
+private fun Header(title: String, refreshing: Boolean, showRefresh: Boolean, onSearch: (() -> Unit)?,
+                   onRefresh: () -> Unit) {
     val theme = LocalTheme.current
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
@@ -109,6 +130,11 @@ private fun Header(title: String, refreshing: Boolean, showRefresh: Boolean, onR
     ) {
         Text(title, style = MaterialTheme.typography.headlineSmall, color = theme.text.toColor(),
             modifier = Modifier.weight(1f))
+        if (onSearch != null) {
+            IconButton(onClick = onSearch) {
+                Icon(Icons.Filled.Search, contentDescription = "Search", tint = theme.textDim.toColor())
+            }
+        }
         if (showRefresh) {
             if (refreshing) {
                 CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), color = theme.accent.toColor(),

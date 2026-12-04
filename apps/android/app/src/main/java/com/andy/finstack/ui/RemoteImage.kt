@@ -46,7 +46,7 @@ object ImageLoader {
 /** Shows the image at [url] once it has loaded; [placeholder] until then, and when there is none. */
 @Composable
 fun RemoteImage(url: String, contentDescription: String?, modifier: Modifier = Modifier,
-                placeholder: @Composable () -> Unit) {
+                contentScale: ContentScale = ContentScale.Crop, placeholder: @Composable () -> Unit) {
     val image by produceState<ImageBitmap?>(initialValue = null, url) {
         value = if (url.isBlank()) null else ImageLoader.load(url)
     }
@@ -55,6 +55,6 @@ fun RemoteImage(url: String, contentDescription: String?, modifier: Modifier = M
         placeholder()
     } else {
         Image(bitmap = loaded, contentDescription = contentDescription, modifier = modifier,
-            contentScale = ContentScale.Crop)
+            contentScale = contentScale)
     }
 }
