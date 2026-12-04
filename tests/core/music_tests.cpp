@@ -154,6 +154,7 @@ struct MusicFixture {
         c.platform = "test";
         c.deviceName = "Test phone";
         c.audioOutput = "null";
+        c.retryDelayMs = 1;
         core = std::make_unique<Core>(c);
         core->setHttp(std::make_unique<fstest::Forward>(server));
         core->setEventSink([this](const std::string& type, const std::string& json) {
@@ -272,8 +273,12 @@ TEST_CASE("the music library is copied and browsed") {
     CHECK(f.ok("music.songs", f.with({}))["total"] == 630);
     CHECK(f.fail("music.sync", f.with({{"libraryId", "nope"}}))["code"] == "not_found");
 
+    // A short dropout (a phone changing networks) is waited out: three pages in a row with no answer.
+    f.server.dropNext = 3;
+    CHECK(f.ok("music.sync", f.with({}))["songs"] == 630);
+
     // A copy that can't finish says which library and why, and the old copy stays.
-    f.server.dropNext = 2;
+    f.server.dropNext = 4;
     Json failed = f.fail("music.sync", f.with({}));
     CHECK(failed["code"] == "network");
     CHECK(failed["message"].get<std::string>().rfind("Couldn't copy Music: No answer from the server", 0) == 0);

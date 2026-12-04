@@ -1,4 +1,5 @@
 // The Movies/TV commands: home rows, browsing, details, shows, search and user data. Music has its own (music.*).
+#include <future>
 #include <set>
 
 #include "finstack/core.hpp"
@@ -54,44 +55,73 @@ void Core::registerMediaCommands() {
     commands_["home.rows"] = [this](const Json& p) {
         const std::string tab = optString(p, "tab", "movies_tv");
         const int limit = static_cast<int>(optInt(p, "limit", 16));
+        const std::string cacheKey = "cache.home." + tab;
+        // "cached": the rows from last time, straight from the phone, so the page draws at once while the
+        // servers are asked.
+        if (optBool(p, "cached", false)) {
+            Json cached = getSetting(cacheKey, nullptr);
+            return Json{{"rows", cached.is_array() ? cached : Json::array()}, {"errors", Json::array()},
+                        {"stale", true}};
+        }
         const auto all = accounts();
         Json rows = Json::array();
         Json errors = Json::array();
         int failed = 0;
         for (const Account& a : all) {
             const std::string suffix = all.size() > 1 ? " · " + a.server.name : "";
-            const auto addRow = [&](const std::string& id, const std::string& title, const char* style,
-                                    const std::vector<MediaItem>& items) {
-                if (items.empty()) return;
-                rows.push_back(Json{{"id", id + ":" + a.id},
-                                    {"accountId", a.id},
-                                    {"title", title + suffix},
-                                    {"style", style},
-                                    {"items", listJson(items, a.id)}});
-            };
             try {
                 Open o = open(a.id);
+                // Every row is asked for at the same time; over the internet each one is a round trip or more,
+                // and one after another they added up to seconds.
+                struct Pending {
+                    std::string id, title;
+                    const char* style;
+                    bool required;
+                    std::future<std::vector<MediaItem>> items;
+                };
+                std::vector<Pending> pending;
+                const auto ask = [&](std::string id, std::string title, const char* style, bool required, auto fetch) {
+                    pending.push_back(Pending{std::move(id), std::move(title), style, required,
+                                              std::async(std::launch::async, fetch)});
+                };
                 if (tab == "movies_tv") {
-                    addRow("resume", "Continue watching", "wide", o.connector->resume(o.session, limit, false));
-                    addRow("next_up", "Next up", "wide", o.connector->nextUp(o.session, limit, ""));
+                    ask("resume", "Continue watching", "wide", true,
+                        [&o, limit] { return o.connector->resume(o.session, limit, false); });
+                    ask("next_up", "Next up", "wide", true,
+                        [&o, limit] { return o.connector->nextUp(o.session, limit, ""); });
                 }
                 for (const Library& l : cachedLibraries(a.id)) {
                     if (tabId(l.tab) != tab) continue;
+                    ask("latest:" + l.id, "Latest in " + l.name, "poster", false,
+                        [&o, id = l.id, limit] { return o.connector->latest(o.session, id, limit); });
+                }
+                // Wait for every one before leaving (they use o), then report the first problem that matters.
+                std::optional<Error> problem;
+                for (auto& r : pending) {
                     try {
-                        addRow("latest:" + l.id, "Latest in " + l.name, "poster",
-                               o.connector->latest(o.session, l.id, limit));
+                        auto items = r.items.get();
+                        if (items.empty()) continue;
+                        rows.push_back(Json{{"id", r.id + ":" + a.id},
+                                            {"accountId", a.id},
+                                            {"title", r.title + suffix},
+                                            {"style", r.style},
+                                            {"items", listJson(items, a.id)}});
                     } catch (const Error& e) {
-                        if (e.code() == ErrorCode::Auth || e.code() == ErrorCode::Network) throw;
-                        log::warn(kTag, "Latest in " + l.name + ": " + e.what());
+                        const bool serious = r.required || e.code() == ErrorCode::Auth || e.code() == ErrorCode::Network;
+                        if (serious) {
+                            if (!problem) problem = e;
+                        } else {
+                            log::warn(kTag, r.title + ": " + e.what());
+                        }
                     }
                 }
+                if (problem) throw *problem;
             } catch (const Error& e) {
                 ++failed;
                 errors.push_back(errorJson(a.id, e));
             }
         }
         Json result{{"rows", rows}, {"errors", errors}, {"stale", false}};
-        const std::string cacheKey = "cache.home." + tab;
         if (!all.empty() && failed == static_cast<int>(all.size())) {
             // Every server unreachable: show what was there last time.
             Json cached = getSetting(cacheKey, nullptr);

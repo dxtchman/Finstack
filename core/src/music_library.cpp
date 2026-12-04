@@ -2,9 +2,12 @@
 // artists, songs, 200 at a time) and replaces the copy in one transaction, so a failed sync leaves the old copy.
 #include <algorithm>
 #include <chrono>
+#include <future>
 #include <map>
+#include <thread>
 
 #include "finstack/error.hpp"
+#include "finstack/log.hpp"
 #include "finstack/media.hpp"
 #include "finstack/music.hpp"
 #include "params.hpp"
@@ -48,27 +51,63 @@ std::string likeAnywhere(const std::string& s) {
 std::string sortName(const MediaItem& m) { return m.sortName.empty() ? m.name : m.sortName; }
 
 /** One page, asked again once when the server didn't answer in time or stumbled (a busy server often does). */
-ItemPage pageWithRetry(Connector& c, const Session& s, const ItemQuery& q) {
-    try {
-        return c.items(s, q);
-    } catch (const Error& e) {
-        const bool worthAgain = e.code() == ErrorCode::Network || (e.code() == ErrorCode::Http && e.httpStatus() >= 500);
-        if (!worthAgain) throw;
-        return c.items(s, q);
+// A page with no answer (a phone changing networks, a server busy for a moment) is asked for again after a
+// pause, three more times with longer pauses, before the copy gives up.
+ItemPage pageWithRetry(Connector& c, const Session& s, const ItemQuery& q, std::chrono::milliseconds delay) {
+    constexpr int kAttempts = 4;
+    for (int attempt = 1;; attempt++) {
+        try {
+            return c.items(s, q);
+        } catch (const Error& e) {
+            const bool worthAgain =
+                e.code() == ErrorCode::Network || (e.code() == ErrorCode::Http && e.httpStatus() >= 500);
+            if (!worthAgain || attempt == kAttempts) throw;
+            log::info("music", "Page at " + std::to_string(q.start) + " got no answer (" + e.what() +
+                                   "), asking again");
+            std::this_thread::sleep_for(delay);
+            delay *= 2;
+        }
     }
 }
 
+// Pages asked for at the same time after the first. Over the internet each page waits on a round trip and the
+// server's own work, so a big library copies several times faster this way; four keeps the server comfortable.
+constexpr int kParallelPages = 4;
+
 template <class Fn>
-void forEachPage(Connector& c, const Session& s, ItemQuery q, Fn&& fn) {
+void forEachPage(Connector& c, const Session& s, ItemQuery q, std::chrono::milliseconds delay, Fn&& fn) {
     q.start = 0;
     q.limit = kPage;
     q.lean = true;
-    while (true) {
-        ItemPage page = pageWithRetry(c, s, q);
-        const int got = static_cast<int>(page.items.size());
-        fn(page);
-        q.start += got;
-        if (got == 0 || q.start >= page.total) break;
+    // The first page says how many there are; the rest are asked for kParallelPages at a time, handed on in order.
+    ItemPage first = pageWithRetry(c, s, q, delay);
+    const int total = first.total;
+    int next = static_cast<int>(first.items.size());
+    const bool more = !first.items.empty() && next < total;
+    fn(first);
+    if (!more) return;
+    while (next < total) {
+        std::vector<std::future<ItemPage>> batch;
+        for (int i = 0; i < kParallelPages && next < total; i++, next += kPage) {
+            ItemQuery pq = q;
+            pq.start = next;
+            batch.push_back(std::async(std::launch::async, [&c, &s, pq, delay] { return pageWithRetry(c, s, pq, delay); }));
+        }
+        bool shortPage = false;
+        std::exception_ptr failure;
+        for (auto& f : batch) {
+            try {
+                ItemPage page = f.get();
+                if (failure) continue;
+                if (static_cast<int>(page.items.size()) < kPage) shortPage = true;
+                fn(page);
+            } catch (...) {
+                if (!failure) failure = std::current_exception();
+            }
+        }
+        if (failure) std::rethrow_exception(failure);
+        // The library shrank while copying: what came back is all there is.
+        if (shortPage) break;
     }
 }
 
@@ -113,21 +152,21 @@ MusicLibrary::Counts MusicLibrary::sync(Connector& connector, const Session& ses
     q.sortBy = SortBy::Name;
 
     q.types = {ItemType::MusicArtist};
-    forEachPage(connector, session, q, [&](ItemPage& page) {
+    forEachPage(connector, session, q, retryDelay_, [&](ItemPage& page) {
         for (auto& m : page.items) {
             m.accountId = accountId;
             artists.push_back(std::move(m));
         }
     });
     q.types = {ItemType::MusicAlbum};
-    forEachPage(connector, session, q, [&](ItemPage& page) {
+    forEachPage(connector, session, q, retryDelay_, [&](ItemPage& page) {
         for (auto& m : page.items) {
             m.accountId = accountId;
             albums.push_back(std::move(m));
         }
     });
     q.types = {ItemType::Audio};
-    forEachPage(connector, session, q, [&](ItemPage& page) {
+    forEachPage(connector, session, q, retryDelay_, [&](ItemPage& page) {
         for (auto& m : page.items) {
             m.accountId = accountId;
             songs.push_back(std::move(m));

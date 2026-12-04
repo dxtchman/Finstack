@@ -2,6 +2,7 @@
 
 // Music: the libraries copied into the database (so browsing is instant and works offline), the play queue, and
 // the player that plays it through the Sonica engine and tells the server what was played.
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -56,7 +57,12 @@ public:
                               const std::vector<std::string>& ids);
     bool hasSongs(const std::string& accountId);
 
+    // How long the copy waits before asking again for a page that got no answer; it waits this, then twice
+    // and four times as long (then gives up). Tests make it short.
+    void setRetryDelay(std::chrono::milliseconds first) { retryDelay_ = first; }
+
 private:
+    std::chrono::milliseconds retryDelay_{1500};
     Database& db_;
 };
 

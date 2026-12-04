@@ -29,6 +29,7 @@ struct CoreConfig {
     std::string audioOutput = "default";  // the players' sound card: "default", or "null" for tests
     std::string videoOutput = "auto";     // "auto": video draws into the window it's given; "null" for tests
     std::string videoDir;                 // the video player's fonts (subfont.ttf), where there's no fontconfig
+    int retryDelayMs = 1500;              // the first pause before asking the server again for a dropped page
 
     static CoreConfig fromJson(const Json& j);
 };

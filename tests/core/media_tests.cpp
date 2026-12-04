@@ -106,6 +106,20 @@ TEST_CASE("home rows: continue watching, next up, then the newest in each librar
     CHECK(music["rows"].empty());
 }
 
+TEST_CASE("home rows from the phone: last time's rows at once, without asking the server") {
+    Fixture f;
+    // Nothing saved yet: no rows, no error.
+    Json none = f.ok("home.rows", {{"cached", true}});
+    CHECK(none["rows"].empty());
+    CHECK(none["stale"] == true);
+
+    Json fresh = f.ok("home.rows");
+    f.server.offline = true;  // proves the saved copy doesn't touch the network
+    Json saved = f.ok("home.rows", {{"cached", true}});
+    CHECK(saved["rows"] == fresh["rows"]);
+    CHECK(saved["errors"].empty());
+}
+
 TEST_CASE("home rows when the server is off: last time's rows, marked stale") {
     Fixture f;
     Json fresh = f.ok("home.rows");

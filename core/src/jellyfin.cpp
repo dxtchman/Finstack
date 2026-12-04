@@ -3,6 +3,7 @@
 // Endpoints: the Jellyfin 10.9+ names first (/Items?userId=, /UserItems/Resume, ...). Where a server answers 404,
 // the older /Users/{userId}/... form is tried, so 10.8 servers keep working.
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <functional>
@@ -693,7 +694,16 @@ private:
         if (!body.empty()) req.headers.emplace_back("Content-Type", "application/json");
         req.body = body;
         req.timeoutMs = timeoutMs;
-        return http_.send(req);
+        const auto started = std::chrono::steady_clock::now();
+        HttpResponse r = http_.send(req);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+        // Every request's time is in the log, so "it's slow" can be read off the phone. The query is left out:
+        // it can be long, and the path says what was asked.
+        const std::string what = method + " " + path.substr(0, path.find('?')) + " → " + std::to_string(r.status) +
+                                 " in " + std::to_string(ms) + " ms (" + std::to_string(r.body.size()) + " bytes)";
+        if (ms >= 1000) log::info("http", what);
+        else log::debug("http", what);
+        return r;
     }
 
     // GETs path; on 404 tries legacyPath (the pre-10.9 route) when there is one.

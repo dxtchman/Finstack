@@ -153,6 +153,7 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
     streams_ = makeBuiltinStreamTransport();
     secrets_ = std::make_unique<DatabaseSecretStore>(*db_);
     musicLibrary_ = std::make_unique<MusicLibrary>(*db_);
+    musicLibrary_->setRetryDelay(std::chrono::milliseconds(std::max(0, config_.retryDelayMs)));
     registerCommands();
     log::info(kTag, "Finstack core " + std::string(FINSTACK_VERSION) + " started on " + config_.platform);
 }
