@@ -43,6 +43,64 @@ const char* const kMigrations[] = {
             value TEXT NOT NULL
         );
     )sql",
+    // 2: the music libraries, copied from the servers so browsing them is instant (and works offline).
+    R"sql(
+        CREATE TABLE music_artists (
+            account_id  TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            id          TEXT NOT NULL,
+            library_id  TEXT NOT NULL,
+            name        TEXT NOT NULL,
+            sort_name   TEXT NOT NULL,
+            album_count INTEGER NOT NULL,
+            favorite    INTEGER NOT NULL,
+            json        TEXT NOT NULL,
+            PRIMARY KEY (account_id, id)
+        );
+        CREATE TABLE music_albums (
+            account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            id           TEXT NOT NULL,
+            library_id   TEXT NOT NULL,
+            name         TEXT NOT NULL,
+            sort_name    TEXT NOT NULL,
+            artist       TEXT NOT NULL,
+            artist_id    TEXT NOT NULL,
+            year         INTEGER NOT NULL,
+            date_created TEXT NOT NULL,
+            favorite     INTEGER NOT NULL,
+            json         TEXT NOT NULL,
+            PRIMARY KEY (account_id, id)
+        );
+        CREATE INDEX music_albums_artist ON music_albums (account_id, artist_id);
+        CREATE TABLE music_songs (
+            account_id   TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            id           TEXT NOT NULL,
+            library_id   TEXT NOT NULL,
+            name         TEXT NOT NULL,
+            sort_name    TEXT NOT NULL,
+            album_id     TEXT NOT NULL,
+            album        TEXT NOT NULL,
+            artist       TEXT NOT NULL,
+            artist_ids   TEXT NOT NULL,
+            disc         INTEGER NOT NULL,
+            track        INTEGER NOT NULL,
+            runtime_ms   INTEGER NOT NULL,
+            date_created TEXT NOT NULL,
+            favorite     INTEGER NOT NULL,
+            play_count   INTEGER NOT NULL,
+            json         TEXT NOT NULL,
+            PRIMARY KEY (account_id, id)
+        );
+        CREATE INDEX music_songs_album ON music_songs (account_id, album_id);
+        CREATE TABLE music_sync (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            library_id TEXT NOT NULL,
+            synced_at  INTEGER NOT NULL,
+            artists    INTEGER NOT NULL,
+            albums     INTEGER NOT NULL,
+            songs      INTEGER NOT NULL,
+            PRIMARY KEY (account_id, library_id)
+        );
+    )sql",
 };
 
 class Stmt {

@@ -1,0 +1,470 @@
+// Music: the queue (shuffle, moving songs while shuffled, repeat), the library copy (sync, lists, details,
+// search) and, on builds with the players, playing an album through the command bus with the plays reported to
+// the server.
+#include <doctest.h>
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <thread>
+
+#include "fake_server.hpp"
+#include "finstack/core.hpp"
+#include "finstack/music.hpp"
+
+using namespace finstack;
+
+namespace {
+
+Json song(const std::string& id) { return Json{{"id", id}, {"name", id}, {"runtimeMs", 1000}}; }
+
+std::vector<Json> songs(int n) {
+    std::vector<Json> out;
+    for (int i = 0; i < n; i++) out.push_back(song("s" + std::to_string(i)));
+    return out;
+}
+
+std::vector<std::string> ids(const MusicQueue& q) {
+    std::vector<std::string> out;
+    for (const auto* e : q.order()) out.push_back(e->song["id"]);
+    return out;
+}
+
+std::string currentSong(const MusicQueue& q) { return q.current() ? q.current()->song["id"].get<std::string>() : ""; }
+
+} // namespace
+
+TEST_CASE("the queue plays in order, with repeat") {
+    MusicQueue q;
+    q.set(songs(4), 1, false);
+    CHECK(currentSong(q) == "s1");
+    CHECK(q.currentIndex() == 1);
+    CHECK(q.peekNext()->song["id"] == "s2");
+    CHECK(q.advance());
+    CHECK(q.advance());
+    CHECK(currentSong(q) == "s3");
+    CHECK_FALSE(q.advance());  // the end
+    CHECK(q.peekNext() == nullptr);
+    q.setRepeat(MusicQueue::Repeat::All);
+    CHECK(q.peekNext()->song["id"] == "s0");
+    q.setRepeat(MusicQueue::Repeat::One);
+    CHECK(q.peekNext()->song["id"] == "s3");
+    q.setRepeat(MusicQueue::Repeat::Off);
+    CHECK(q.back());
+    CHECK(currentSong(q) == "s2");
+    q.jump(q.order()[0]->id);
+    CHECK_FALSE(q.back());
+
+    // The same song twice is two entries.
+    q.add({song("s0")}, false);
+    CHECK(q.size() == 5);
+    CHECK(q.order()[0]->id != q.order()[4]->id);
+}
+
+TEST_CASE("shuffling keeps the song playing first, and turning it off goes back to the album order") {
+    MusicQueue q;
+    q.seed(42);
+    q.set(songs(10), 3, true);
+    auto order = ids(q);
+    REQUIRE(order.size() == 10);
+    CHECK(order[0] == "s3");
+    CHECK(currentSong(q) == "s3");
+    CHECK(q.currentIndex() == 0);
+    auto sorted = order;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(sorted == ids([] { MusicQueue a; a.set(songs(10), 0, false); return a; }()));
+    CHECK(order != ids([] { MusicQueue a; a.set(songs(10), 3, false); return a; }()));
+
+    // Two songs on in the shuffle, then shuffle off: the album order from where it is.
+    q.advance();
+    q.advance();
+    const std::string at = currentSong(q);
+    q.setShuffle(false);
+    CHECK(currentSong(q) == at);
+    CHECK(ids(q) == std::vector<std::string>{"s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"});
+    CHECK(q.peekNext()->song["id"] == "s" + std::to_string(std::stoi(at.substr(1)) + 1 > 9 ? 9 : std::stoi(at.substr(1)) + 1));
+}
+
+TEST_CASE("songs move, come and go while shuffled") {
+    MusicQueue q;
+    q.seed(7);
+    q.set(songs(6), 0, true);
+    auto before = ids(q);
+    // Move the last song to play next.
+    REQUIRE(q.move(5, 1));
+    auto after = ids(q);
+    CHECK(after[1] == before[5]);
+    CHECK(after[0] == "s0");
+    CHECK(q.peekNext()->song["id"] == before[5]);
+    CHECK_FALSE(q.move(0, 6));
+    CHECK_FALSE(q.move(-1, 0));
+
+    // Play next, then add to the end.
+    q.add({song("n1"), song("n2")}, true);
+    CHECK(ids(q)[1] == "n1");
+    CHECK(ids(q)[2] == "n2");
+    q.add({song("end")}, false);
+    CHECK(ids(q).back() == "end");
+    // The album order got them too: n1, n2 after the song playing, end last.
+    q.setShuffle(false);
+    CHECK(ids(q) == std::vector<std::string>{"s0", "n1", "n2", "s1", "s2", "s3", "s4", "s5", "end"});
+
+    // Removing the song playing moves on to the next.
+    REQUIRE(q.remove(q.current()->id));
+    CHECK(currentSong(q) == "n1");
+    CHECK_FALSE(q.remove("nope"));
+    // The last one removed at the end steps back.
+    q.jump(q.order().back()->id);
+    q.remove(q.current()->id);
+    CHECK(currentSong(q) == "s5");
+}
+
+TEST_CASE("the queue is saved and loaded back") {
+    MusicQueue q;
+    q.seed(3);
+    q.set(songs(5), 2, true);
+    q.move(4, 1);
+    q.setRepeat(MusicQueue::Repeat::All);
+    MusicQueue back;
+    back.load(q.save());
+    CHECK(ids(back) == ids(q));
+    CHECK(currentSong(back) == currentSong(q));
+    CHECK(back.shuffle());
+    CHECK(back.repeat() == MusicQueue::Repeat::All);
+    back.add({song("x")}, false);
+    for (const auto* e : q.order()) CHECK(back.order().back()->id != e->id);  // new ids don't clash
+    back.load(Json("garbage"));
+    CHECK(back.empty());
+}
+
+namespace {
+
+struct MusicFixture {
+    fstest::FakeJellyfin server;
+    std::unique_ptr<Core> core;
+    std::string accountId;
+    std::mutex eventsMutex;
+    std::vector<std::pair<std::string, Json>> events;
+
+    MusicFixture() {
+        CoreConfig c;
+        c.dataDir = ":memory:";
+        c.platform = "test";
+        c.deviceName = "Test phone";
+        c.audioOutput = "null";
+        core = std::make_unique<Core>(c);
+        core->setHttp(std::make_unique<fstest::Forward>(server));
+        core->setEventSink([this](const std::string& type, const std::string& json) {
+            std::lock_guard<std::mutex> g(eventsMutex);
+            events.emplace_back(type, Json::parse(json));
+        });
+        Json found = ok("server.discover", {{"address", "192.168.1.20"}});
+        accountId = ok("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["id"];
+    }
+
+    Json ok(const std::string& method, const Json& params = Json::object()) {
+        Json r = core->call(method, params);
+        INFO(method << " -> " << r.dump().substr(0, 2000));
+        REQUIRE(r["ok"] == true);
+        return r["result"];
+    }
+    Json fail(const std::string& method, const Json& params = Json::object()) {
+        Json r = core->call(method, params);
+        INFO(method << " -> " << r.dump());
+        REQUIRE(r["ok"] == false);
+        return r["error"];
+    }
+    Json with(Json p) {
+        p["accountId"] = accountId;
+        return p;
+    }
+    int eventCount(const std::string& type) {
+        std::lock_guard<std::mutex> g(eventsMutex);
+        int n = 0;
+        for (const auto& e : events) n += e.first == type;
+        return n;
+    }
+};
+
+std::vector<std::string> itemIds(const Json& items) {
+    std::vector<std::string> out;
+    for (const auto& i : items) out.push_back(i["id"]);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("the music library is copied and browsed") {
+    MusicFixture f;
+    CHECK(f.ok("music.status", f.with({}))["songs"] == 0);
+    Json status = f.ok("music.sync", f.with({}));
+    CHECK(status["artists"] == 6);
+    CHECK(status["albums"] == 30);
+    CHECK(status["songs"] == 630);
+    REQUIRE(status["libraries"].size() == 1);
+    CHECK(status["libraries"][0]["libraryId"] == fstest::FakeJellyfin::kMusicLibrary);
+    CHECK(status["libraries"][0]["syncedAt"].get<int64_t>() > 1700000000);
+    // 630 songs came in two pages of 500.
+    CHECK(f.server.count("/Items?") >= 3);
+    CHECK(f.eventCount("music.sync") == 2);
+
+    // Albums: by name, a page at a time; by year, newest first; by artist.
+    Json page = f.ok("music.albums", f.with({{"limit", 10}, {"start", 10}}));
+    CHECK(page["total"] == 30);
+    CHECK(page["start"] == 10);
+    REQUIRE(page["items"].size() == 10);
+    CHECK(page["items"][0]["id"] == "album-11");
+    CHECK(page["items"][0]["accountId"] == f.accountId);
+    CHECK(page["items"][0]["images"]["primary"].get<std::string>().find("tag11") != std::string::npos);
+    CHECK(f.ok("music.albums", f.with({{"sortBy", "year"}, {"descending", true}, {"limit", 1}}))["items"][0]["id"] == "album-30");
+    CHECK(itemIds(f.ok("music.albums", f.with({{"artistId", "artist-2"}}))["items"]) ==
+          std::vector<std::string>{"album-02", "album-08", "album-14", "album-20", "album-26"});
+    CHECK(f.ok("music.albums", f.with({{"favorite", true}}))["items"][0]["id"] == "album-03");
+    CHECK(f.fail("music.albums", f.with({{"sortBy", "loudness"}}))["code"] == "invalid_argument");
+
+    // Artists, with how many albums each has.
+    Json artists = f.ok("music.artists", f.with({}));
+    CHECK(artists["total"] == 6);
+    CHECK(artists["items"][0]["name"] == "Artist 1");
+
+    // An album: its songs by disc and track.
+    Json album = f.ok("music.album", f.with({{"id", "album-04"}}));
+    CHECK(album["album"]["name"] == "Album 04");
+    REQUIRE(album["songs"].size() == 21);
+    CHECK(album["songs"][0]["id"] == "song-0401");
+    CHECK(album["songs"][11]["id"] == "song-0412");
+    CHECK(album["songs"][11]["parentIndex"] == 2);
+    CHECK(album["songs"][11]["index"] == 1);
+    CHECK(album["songs"][0]["normalizationGain"] == -4.5);
+    CHECK_FALSE(album["songs"][0].contains("overview"));
+    CHECK(f.fail("music.album", f.with({{"id", "album-99"}}))["code"] == "not_found");
+
+    // An artist: their albums, newest first, the albums they sing on, and the songs played most.
+    Json artist = f.ok("music.artist", f.with({{"id", "artist-3"}}));
+    CHECK(itemIds(artist["albums"]) == std::vector<std::string>{"album-27", "album-21", "album-15", "album-09", "album-03"});
+    CHECK(itemIds(artist["appearsOn"]) == std::vector<std::string>{"album-26", "album-20", "album-14", "album-08", "album-02"});
+    CHECK(artist["topSongs"].size() == 10);
+
+    // Songs and search.
+    CHECK(f.ok("music.songs", f.with({{"albumId", "album-01"}, {"sortBy", "album"}}))["total"] == 21);
+    CHECK(f.ok("music.songs", f.with({{"favorite", true}}))["total"] == 30);
+    CHECK(f.ok("music.songs", f.with({{"search", "Song 07-1"}}))["total"] == 10);
+    Json found = f.ok("music.search", f.with({{"query", "12"}}));
+    CHECK(found["albums"][0]["id"] == "album-12");
+    CHECK(found["songs"].size() == 20);
+    // The user's % is a percent sign, not "anything".
+    CHECK(f.ok("music.songs", f.with({{"search", "%"}}))["total"] == 0);
+
+    // A second sync replaces the copy rather than adding to it.
+    CHECK(f.ok("music.sync", f.with({}))["songs"] == 630);
+    CHECK(f.ok("music.songs", f.with({}))["total"] == 630);
+    CHECK(f.fail("music.sync", f.with({{"libraryId", "nope"}}))["code"] == "not_found");
+}
+
+#if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
+
+namespace {
+
+/** Serves the same short WAV for every song. */
+struct WavStreams : StreamTransport {
+    std::string wav;
+    std::atomic<int> opens{0};
+
+    explicit WavStreams(double seconds) {
+        const int rate = 44100;
+        const int frames = static_cast<int>(seconds * rate);
+        auto put32 = [&](uint32_t v) { wav.append(reinterpret_cast<const char*>(&v), 4); };
+        auto put16 = [&](uint16_t v) { wav.append(reinterpret_cast<const char*>(&v), 2); };
+        wav += "RIFF";
+        put32(36 + frames * 4);
+        wav += "WAVEfmt ";
+        put32(16);
+        put16(1);
+        put16(2);
+        put32(rate);
+        put32(rate * 4);
+        put16(4);
+        put16(16);
+        wav += "data";
+        put32(frames * 4);
+        for (int i = 0; i < frames; i++) {
+            const int16_t v = static_cast<int16_t>(8000 * std::sin(i * 0.05));
+            put16(static_cast<uint16_t>(v));
+            put16(static_cast<uint16_t>(v));
+        }
+    }
+
+    struct Source : ByteSource {
+        const std::string& data;
+        size_t at;
+        Source(const std::string& d, size_t a) : data(d), at(a) {}
+        long long read(void* buf, size_t n) override {
+            const size_t take = std::min(n, data.size() - at);
+            std::memcpy(buf, data.data() + at, take);
+            at += take;
+            return static_cast<long long>(take);
+        }
+    };
+
+    StreamOpen open(const std::string& url, const Headers& headers, long long offset, int) override {
+        ++opens;
+        StreamOpen o;
+        bool auth = false;
+        for (const auto& [k, v] : headers) auth = auth || (k == "Authorization" && v.find("Token=") != std::string::npos);
+        if (url.find("/Audio/song-") == std::string::npos || !auth) {
+            o.status = 404;
+            return o;
+        }
+        const long long size = static_cast<long long>(wav.size());
+        o.status = offset > 0 ? 206 : 200;
+        if (offset > 0)
+            o.headers = {{"Content-Range", "bytes " + std::to_string(offset) + "-" + std::to_string(size - 1) + "/" +
+                                               std::to_string(size)}};
+        else
+            o.headers = {{"Content-Length", std::to_string(size)}};
+        o.source = std::make_unique<Source>(wav, static_cast<size_t>(offset));
+        return o;
+    }
+};
+
+template <class Fn>
+bool waitFor(Fn&& fn, int ms) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (std::chrono::steady_clock::now() < end) {
+        if (fn()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return fn();
+}
+
+int countPath(fstest::FakeJellyfin& s, const std::string& path, const std::string& bodyPart = "") {
+    std::lock_guard<std::mutex> lock(s.mutex);
+    int n = 0;
+    for (const auto& r : s.seen) {
+        const std::string p = r.url.substr(s.base.size());
+        if (p == path && (bodyPart.empty() || r.body.find(bodyPart) != std::string::npos)) n++;
+    }
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("an album plays through the queue, and the server hears about it") {
+    MusicFixture f;
+    f.core->setStreams(std::make_unique<WavStreams>(0.8));
+    f.ok("music.sync", f.with({}));
+
+    Json state = f.ok("music.play", f.with({{"ids", {"song-0101", "song-0102", "song-0103"}}}));
+    CHECK(state["entryId"].get<std::string>().size() > 0);
+    CHECK(state["song"]["id"] == "song-0101");
+    CHECK(state["count"] == 3);
+    CHECK(state["index"] == 0);
+    CHECK(state["hasNext"] == true);
+
+    // Moving on by itself: the second song becomes current.
+    REQUIRE(waitFor([&] { return f.ok("music.state")["song"]["id"] == "song-0102"; }, 4000));
+    CHECK(f.ok("music.state")["index"] == 1);
+    // To the end of the third.
+    REQUIRE(waitFor([&] { Json s = f.ok("music.state"); return s["song"]["id"] == "song-0103" && s["playing"] == false; }, 6000));
+    CHECK(f.eventCount("music.state") >= 3);
+
+    // Every song was started and stopped on the server; the ones that played out with their whole length.
+    REQUIRE(waitFor([&] { return countPath(f.server, "/Sessions/Playing/Stopped") == 3; }, 3000));
+    CHECK(countPath(f.server, "/Sessions/Playing") == 3);
+    CHECK(countPath(f.server, "/Sessions/Playing/Stopped", "\"PositionTicks\":8000000") == 3);
+    CHECK(countPath(f.server, "/Sessions/Playing", "\"PlaySessionId\":\"ps-song-0102\"") == 1);
+}
+
+TEST_CASE("the queue is changed through the command bus while playing") {
+    MusicFixture f;
+    f.core->setStreams(std::make_unique<WavStreams>(5.0));
+    f.ok("music.sync", f.with({}));
+    f.ok("music.play", f.with({{"albumId", "album-02"}, {"startId", "song-0203"}}));
+    Json q = f.ok("music.queue");
+    REQUIRE(q["entries"].size() == 21);
+    CHECK(q["index"] == 2);
+    CHECK(q["entries"][2]["song"]["id"] == "song-0203");
+
+    // Play next, move, remove.
+    q = f.ok("music.queue.add", f.with({{"ids", {"song-3001"}}, {"next", true}}));
+    CHECK(q["entries"][3]["song"]["id"] == "song-3001");
+    q = f.ok("music.queue.move", {{"from", 20}, {"to", 4}});
+    CHECK(q["entries"][4]["song"]["id"] == "song-0220");
+    q = f.ok("music.queue.remove", {{"entryId", q["entries"][0]["entryId"]}});
+    CHECK(q["entries"].size() == 21);
+    CHECK(f.fail("music.queue.move", {{"from", 0}, {"to", 99}})["code"] == "invalid_argument");
+
+    // Shuffle keeps the song playing; repeat; next and previous.
+    Json s = f.ok("music.setShuffle", {{"on", true}});
+    CHECK(s["shuffle"] == true);
+    CHECK(s["song"]["id"] == "song-0203");
+    CHECK(s["index"] == 0);
+    CHECK(f.ok("music.setRepeat", {{"mode", "all"}})["repeat"] == "all");
+    CHECK(f.fail("music.setRepeat", {{"mode", "twice"}})["code"] == "invalid_argument");
+    s = f.ok("music.next");
+    CHECK(s["index"] == 1);
+    s = f.ok("music.previous");
+    CHECK(s["index"] == 0);
+    REQUIRE(waitFor([&] { return f.ok("music.state")["playing"] == true; }, 3000));
+    s = f.ok("music.pause");
+    CHECK(s["playing"] == false);
+    s = f.ok("music.seek", {{"positionMs", 2000}});
+    CHECK(s["positionMs"].get<int64_t>() >= 2000);
+    f.ok("music.resume");
+    REQUIRE(waitFor([&] { return f.ok("music.state")["playing"] == true; }, 3000));
+    f.ok("music.queue.clear");
+    CHECK(f.ok("music.queue")["entries"].size() == 1);
+    f.ok("music.stop");
+    CHECK(f.ok("music.state")["playing"] == false);
+}
+
+TEST_CASE("the queue and the audio settings come back after a restart") {
+    const std::string dir = (std::filesystem::temp_directory_path() / "finstack-music-restart").string();
+    std::filesystem::remove_all(dir);
+    std::string accountId;
+    {
+        fstest::FakeJellyfin server;
+        CoreConfig c;
+        c.dataDir = dir;
+        c.audioOutput = "null";
+        Core core(c);
+        core.setHttp(std::make_unique<fstest::Forward>(server));
+        core.setStreams(std::make_unique<WavStreams>(5.0));
+        Json found = core.call("server.discover", {{"address", "192.168.1.20"}})["result"];
+        accountId = core.call("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["result"]["id"];
+        REQUIRE(core.call("music.sync", {{"accountId", accountId}})["ok"] == true);
+        REQUIRE(core.call("music.settings.set", {{"crossfadeSec", 4}, {"volume", 0.5}})["ok"] == true);
+        REQUIRE(core.call("music.play", {{"accountId", accountId}, {"albumId", "album-05"}, {"start", 4}})["ok"] == true);
+        REQUIRE(core.call("music.seek", {{"positionMs", 1500}})["ok"] == true);
+        REQUIRE(core.call("music.pause", Json::object())["ok"] == true);
+    }
+    {
+        fstest::FakeJellyfin server;
+        CoreConfig c;
+        c.dataDir = dir;
+        c.audioOutput = "null";
+        Core core(c);
+        core.setHttp(std::make_unique<fstest::Forward>(server));
+        Json settings = core.call("music.settings.get", Json::object())["result"];
+        CHECK(settings["crossfadeSec"] == 4);
+        CHECK(settings["volume"] == 0.5);
+        CHECK(settings["leveling"] == "track");
+        Json s = core.call("music.state", Json::object())["result"];
+        CHECK(s["song"]["id"] == "song-0505");
+        CHECK(s["playing"] == false);
+        CHECK(s["positionMs"].get<int64_t>() >= 1400);
+        CHECK(s["count"] == 21);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+#else
+
+TEST_CASE("builds without the players say so") {
+    MusicFixture f;
+    CHECK(f.fail("music.state")["code"] == "unsupported");
+}
+
+#endif

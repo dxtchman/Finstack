@@ -1,0 +1,682 @@
+// The music player: the queue played through the Sonica engine. Songs are fetched through the app's own HTTP
+// (ByteStream), the next song is always handed to the engine ahead of time (so it can join gaplessly, or blend
+// when a crossfade is on), and a ticker tells the server what's playing: started, every 10 seconds, paused, and
+// stopped (with the whole length when a song played to its end, so it counts as played).
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+
+#include "finstack/error.hpp"
+#include "finstack/log.hpp"
+#include "finstack/music.hpp"
+
+#if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
+#define FINSTACK_MUSIC_PLAYER 1
+#include "sonica/automix.hpp"
+#include "sonica/decoder.hpp"
+#include "sonica/player.hpp"
+#endif
+
+namespace finstack {
+
+namespace {
+
+float num(const Json& j, const char* key, float fallback) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_number() ? it->get<float>() : fallback;
+}
+
+bool flagOf(const Json& j, const char* key, bool fallback) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_boolean() ? it->get<bool>() : fallback;
+}
+
+std::string str(const Json& j, const char* key) {
+    const auto it = j.find(key);
+    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+} // namespace
+
+MusicSettings MusicSettings::fromJson(const Json& j) {
+    MusicSettings s;
+    if (!j.is_object()) return s;
+    s.crossfadeSec = std::clamp(static_cast<int>(num(j, "crossfadeSec", 0)), 0, 12);
+    s.crossfadeSameAlbum = flagOf(j, "crossfadeSameAlbum", false);
+    s.automix = flagOf(j, "automix", false);
+    s.leveling = str(j, "leveling");
+    if (s.leveling != "off" && s.leveling != "track") s.leveling = "track";
+    s.volume = std::clamp(num(j, "volume", 1.f), 0.f, 1.f);
+    if (auto it = j.find("sound"); it != j.end() && it->is_object()) s.sound = *it;
+    return s;
+}
+
+Json MusicSettings::toJson() const {
+    return Json{{"crossfadeSec", crossfadeSec},
+                {"crossfadeSameAlbum", crossfadeSameAlbum},
+                {"automix", automix},
+                {"leveling", leveling},
+                {"volume", volume},
+                {"sound", sound}};
+}
+
+#ifdef FINSTACK_MUSIC_PLAYER
+
+namespace {
+
+int64_t runtimeOf(const Json& song) {
+    const auto it = song.find("runtimeMs");
+    return it != song.end() && it->is_number() ? it->get<int64_t>() : 0;
+}
+
+/** A song's bytes for the decoder, read through the app's HTTP. */
+class StreamReader : public sonica::ByteReader {
+public:
+    explicit StreamReader(std::unique_ptr<ByteStream> s) : s_(std::move(s)) {}
+    int64_t read(uint8_t* buf, int n) override { return s_->read(buf, static_cast<size_t>(n)); }
+    bool seek(int64_t offset) override { return s_->seek(offset); }
+    int64_t size() const override { return s_->size(); }
+    void abort() override { s_->cancel(); }
+
+private:
+    std::unique_ptr<ByteStream> s_;
+};
+
+/** The sound chain's settings from the Profile's JSON. */
+sonica::SoundSettings soundFrom(const Json& j) {
+    sonica::SoundSettings s;
+    if (!j.is_object()) return s;
+    if (auto eq = j.find("eq"); eq != j.end() && eq->is_object()) {
+        s.eqOn = flagOf(*eq, "on", false);
+        if (auto b = eq->find("bands"); b != eq->end() && b->is_array() && b->size() == s.bands.size())
+            for (size_t i = 0; i < s.bands.size(); i++)
+                s.bands[i] = (*b)[i].is_number() ? std::clamp((*b)[i].get<float>(), -12.f, 12.f) : 0.f;
+        s.preamp = std::clamp(num(*eq, "preamp", 0.f), -12.f, 12.f);
+        s.bass = std::clamp(num(*eq, "bass", 0.f), -12.f, 12.f);
+        s.treble = std::clamp(num(*eq, "treble", 0.f), -12.f, 12.f);
+    }
+    s.mono = flagOf(j, "mono", false);
+    s.balance = std::clamp(num(j, "balance", 0.f), -1.f, 1.f);
+    s.width = std::clamp(num(j, "width", 1.f), 0.f, 2.f);
+    s.crossfeed = flagOf(j, "crossfeed", false);
+    return s;
+}
+
+/** The server's side of one song being played. */
+struct Played {
+    std::string accountId;
+    std::string itemId;
+    std::string mediaSourceId;
+    std::string playSessionId;
+    PlayMethod method = PlayMethod::DirectPlay;
+    int64_t runtimeMs = 0;
+};
+
+using Clock = std::chrono::steady_clock;
+
+} // namespace
+
+struct MusicPlayer::Impl {
+    Impl(MusicHost h, const std::string& output) : host(std::move(h)) {
+        sonica::Player::Config c;
+        c.nullBackend = output == "null";
+        player = std::make_unique<sonica::Player>(c);
+        player->setListener([this](const sonica::PlayerEvent& e) { onEvent(e); });
+        ticker = std::thread([this] { tickLoop(); });
+    }
+
+    ~Impl() {
+        {
+            std::lock_guard<std::mutex> g(m);
+            stopping = true;
+        }
+        tickCv.notify_all();
+        if (ticker.joinable()) ticker.join();
+        // Not under the lock: an event being delivered may be waiting for it.
+        player->setListener(nullptr);
+        player.reset();
+    }
+
+    MusicHost host;
+    mutable std::mutex m;
+    MusicQueue queue;
+    MusicSettings settings;
+    std::unique_ptr<sonica::Player> player;
+    sonica::automix::StylePicker picker;
+    /** The engine has a song (playing or paused); false after the end or a stop. */
+    bool loaded = false;
+    /** Where to start when play is pressed with nothing loaded (a restored queue). */
+    int64_t resumeAt = 0;
+    std::map<std::string, Played> sessions;  // by queue entry
+    /** Entries that played to their end (their stop report says the whole length). */
+    std::map<std::string, bool> finished;
+
+    // What the server was last told.
+    std::string reportedEntry;
+    bool reportedPlaying = false;
+    int64_t reportedPos = 0;
+    Clock::time_point lastProgress{};
+    std::string lastStateKey;
+    bool lastBuffering = false;
+
+    bool stopping = false;
+    std::condition_variable tickCv;
+    std::thread ticker;
+
+    // ---------------------------------------------------------------- (lock held)
+
+    sonica::PlayerItem itemFor(const MusicQueue::Entry& e) {
+        sonica::PlayerItem it;
+        it.key = e.id;
+        it.durationMs = runtimeOf(e.song);
+        if (settings.leveling == "track")
+            if (auto g = e.song.find("normalizationGain"); g != e.song.end() && g->is_number())
+                it.gainDb = std::clamp(g->get<float>(), -24.f, 24.f);
+        const std::string entryId = e.id;
+        const std::string accountId = str(e.song, "accountId");
+        const std::string itemId = str(e.song, "id");
+        const int64_t runtime = it.durationMs;
+        it.open = [this, entryId, accountId, itemId, runtime](int64_t startMs, std::string* error)
+            -> std::unique_ptr<sonica::Decoder> {
+            try {
+                PlaybackInfo info = host.playbackInfo(accountId, itemId, 0);
+                {
+                    std::lock_guard<std::mutex> g(m);
+                    sessions[entryId] = Played{accountId, itemId, info.mediaSourceId, info.playSessionId,
+                                               info.method, info.runtimeMs > 0 ? info.runtimeMs : runtime};
+                }
+                auto stream = host.openStream(info.url, info.headers);
+                if (!stream->open()) {
+                    if (error) *error = stream->error();
+                    return nullptr;
+                }
+                sonica::Decoder::Options o;
+                o.startMs = startMs;
+                return sonica::Decoder::open(std::make_unique<StreamReader>(std::move(stream)), o, error);
+            } catch (const std::exception& ex) {
+                if (error) *error = ex.what();
+                return nullptr;
+            }
+        };
+        return it;
+    }
+
+    /** Hands the engine the song after the current one, and how to get there. */
+    void setNextLocked() {
+        const MusicQueue::Entry* cur = queue.current();
+        const MusicQueue::Entry* next = queue.peekNext();
+        if (!cur || !next || !loaded) {
+            player->setNext(std::nullopt);
+            return;
+        }
+        sonica::automix::Options o;
+        o.automix = settings.automix;
+        o.crossfadeSec = settings.crossfadeSec;
+        o.crossfadeSameAlbum = settings.crossfadeSameAlbum;
+        o.style = "blend";
+        const bool sameAlbum = !str(cur->song, "albumId").empty() && str(cur->song, "albumId") == str(next->song, "albumId");
+        const sonica::PlayerStatus s = player->status();
+        const int64_t pos = s.key == cur->id ? s.positionMs : 0;
+        const int64_t dur = runtimeOf(cur->song);
+        auto plan = sonica::automix::plan(o, std::nullopt, std::nullopt, pos, dur, sameAlbum, false, picker,
+                                          runtimeOf(next->song));
+        player->setNext(itemFor(*next), plan);
+    }
+
+    void startCurrentLocked(int64_t ms, bool autoPlay = true) {
+        const MusicQueue::Entry* cur = queue.current();
+        if (!cur) {
+            player->stop();
+            loaded = false;
+            return;
+        }
+        finished.erase(cur->id);
+        player->play(itemFor(*cur), ms, autoPlay);
+        loaded = true;
+        resumeAt = 0;
+        setNextLocked();
+    }
+
+    void saveLocked(int64_t positionMs) {
+        if (!host.saveQueue) return;
+        Json saved = queue.save();
+        saved["positionMs"] = positionMs;
+        host.saveQueue(saved);
+    }
+
+    int64_t positionLocked() const {
+        if (!loaded) return resumeAt;
+        return player->positionMs();
+    }
+
+    Json stateLocked() const {
+        const sonica::PlayerStatus s = player->status();
+        const MusicQueue::Entry* cur = nullptr;
+        if (loaded && !s.key.empty()) cur = queue.find(s.key);
+        if (!cur) cur = queue.current();
+        Json j{{"playing", loaded && s.playing},
+               {"buffering", loaded && s.buffering},
+               {"positionMs", cur && loaded && s.key == cur->id ? s.positionMs : (loaded ? 0 : resumeAt)},
+               {"durationMs", cur ? (loaded && s.key == cur->id && s.durationMs > 0 ? s.durationMs : runtimeOf(cur->song)) : 0},
+               {"index", queue.currentIndex()},
+               {"count", static_cast<int64_t>(queue.size())},
+               {"shuffle", queue.shuffle()},
+               {"repeat", repeatId(queue.repeat())},
+               {"volume", settings.volume},
+               {"hasNext", queue.peekNext() != nullptr},
+               {"format", s.format},
+               {"output", s.output}};
+        j["entryId"] = cur ? cur->id : std::string();
+        j["song"] = cur ? cur->song : Json(nullptr);
+        if (s.blend) {
+            j["blend"] = Json{{"fromEntryId", s.blend->fromKey},
+                              {"toEntryId", s.blend->toKey},
+                              {"progress", s.blend->progress},
+                              {"style", s.blend->style}};
+        } else {
+            j["blend"] = nullptr;
+        }
+        return j;
+    }
+
+    void emitState() {
+        if (host.emit) host.emit("music.state", stateLocked());
+    }
+
+    void emitQueue() {
+        if (host.emit) host.emit("music.queue", queue.toJson());
+    }
+
+    // ---------------------------------------------------------------- the engine's events (its own thread)
+
+    void onEvent(const sonica::PlayerEvent& e) {
+        std::lock_guard<std::mutex> g(m);
+        if (stopping) return;
+        switch (e.type) {
+        case sonica::PlayerEvent::Type::Advanced: {
+            // The one before played to its end.
+            if (!reportedEntry.empty() && reportedEntry != e.key) finished[reportedEntry] = true;
+            queue.jump(e.key);
+            setNextLocked();
+            saveLocked(0);
+            emitState();
+            emitQueue();
+            break;
+        }
+        case sonica::PlayerEvent::Type::Ended:
+            if (!reportedEntry.empty()) finished[reportedEntry] = true;
+            loaded = false;
+            resumeAt = 0;
+            saveLocked(0);
+            emitState();
+            break;
+        case sonica::PlayerEvent::Type::Error:
+            log::warn("music", "Couldn't play " + e.key + ": " + e.message);
+            if (host.emit) host.emit("music.error", Json{{"entryId", e.key}, {"message", e.message}});
+            break;
+        }
+        tickCv.notify_all();
+    }
+
+    // ---------------------------------------------------------------- the ticker
+
+    using Job = std::function<void()>;
+
+    Job reportJob(const Played& p, PlaybackReport::Event ev, int64_t pos, bool paused) {
+        PlaybackReport r;
+        r.event = ev;
+        r.itemId = p.itemId;
+        r.mediaSourceId = p.mediaSourceId;
+        r.playSessionId = p.playSessionId;
+        r.method = p.method;
+        r.positionMs = pos;
+        r.paused = paused;
+        r.audioOnly = true;
+        const std::string accountId = p.accountId;
+        return [this, accountId, r] {
+            try {
+                if (host.report) host.report(accountId, r);
+            } catch (const std::exception& ex) {
+                log::warn("music", std::string("Couldn't tell the server what's playing: ") + ex.what());
+            }
+        };
+    }
+
+    std::vector<Job> tickLocked() {
+        std::vector<Job> jobs;
+        const sonica::PlayerStatus s = player->status();
+        const std::string audible = loaded ? s.key : std::string();
+        const auto now = Clock::now();
+        if (audible != reportedEntry) {
+            if (!reportedEntry.empty()) {
+                const auto it = sessions.find(reportedEntry);
+                if (it != sessions.end()) {
+                    const bool done = finished.count(reportedEntry) > 0;
+                    jobs.push_back(reportJob(it->second, PlaybackReport::Event::Stop,
+                                             done && it->second.runtimeMs > 0 ? it->second.runtimeMs : reportedPos,
+                                             false));
+                }
+                finished.erase(reportedEntry);
+            }
+            reportedEntry.clear();
+            if (!audible.empty()) {
+                const auto it = sessions.find(audible);
+                // Told once the song has started and the server's session for it is known.
+                if (it != sessions.end() && s.playing && !s.buffering) {
+                    reportedEntry = audible;
+                    reportedPlaying = true;
+                    reportedPos = s.positionMs;
+                    lastProgress = now;
+                    jobs.push_back(reportJob(it->second, PlaybackReport::Event::Start, s.positionMs, false));
+                }
+            }
+        } else if (!reportedEntry.empty()) {
+            const auto it = sessions.find(reportedEntry);
+            if (it != sessions.end()) {
+                if (s.playing != reportedPlaying) {
+                    reportedPlaying = s.playing;
+                    lastProgress = now;
+                    jobs.push_back(reportJob(it->second,
+                                             s.playing ? PlaybackReport::Event::Unpause : PlaybackReport::Event::Pause,
+                                             s.positionMs, !s.playing));
+                } else if (s.playing && now - lastProgress >= std::chrono::seconds(10)) {
+                    lastProgress = now;
+                    jobs.push_back(reportJob(it->second, PlaybackReport::Event::Progress, s.positionMs, false));
+                }
+            }
+            reportedPos = s.positionMs;
+        }
+        // Old sessions (songs long gone) are forgotten.
+        for (auto it = sessions.begin(); it != sessions.end();) {
+            if (it->first != reportedEntry && it->first != audible && !queue.find(it->first))
+                it = sessions.erase(it);
+            else
+                ++it;
+        }
+        if (loaded && s.buffering != lastBuffering) {
+            lastBuffering = s.buffering;
+            emitState();
+        }
+        return jobs;
+    }
+
+    void tickLoop() {
+        std::unique_lock<std::mutex> lk(m);
+        while (!stopping) {
+            tickCv.wait_for(lk, std::chrono::milliseconds(500));
+            if (stopping) break;
+            std::vector<Job> jobs = tickLocked();
+            if (jobs.empty()) continue;
+            lk.unlock();
+            for (auto& j : jobs) j();
+            lk.lock();
+        }
+    }
+};
+
+MusicPlayer::MusicPlayer(MusicHost host, const std::string& output)
+    : impl_(std::make_unique<Impl>(std::move(host), output)) {}
+
+MusicPlayer::~MusicPlayer() = default;
+
+bool MusicPlayer::available() { return true; }
+
+void MusicPlayer::restore(const Json& saved) {
+    std::lock_guard<std::mutex> g(impl_->m);
+    impl_->queue.load(saved);
+    impl_->resumeAt = saved.is_object() ? saved.value("positionMs", int64_t{0}) : 0;
+}
+
+void MusicPlayer::play(std::vector<Json> songs, int start, bool shuffle) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    i.queue.set(std::move(songs), start, shuffle);
+    i.startCurrentLocked(0);
+    i.saveLocked(0);
+    i.emitQueue();
+    i.emitState();
+}
+
+void MusicPlayer::pause() {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    if (!i.loaded) return;
+    i.player->pause();
+    i.saveLocked(i.player->positionMs());
+    i.emitState();
+    i.tickCv.notify_all();
+}
+
+void MusicPlayer::resume() {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    if (i.loaded)
+        i.player->resume();
+    else
+        i.startCurrentLocked(i.resumeAt);
+    i.emitState();
+    i.tickCv.notify_all();
+}
+
+void MusicPlayer::toggle() {
+    bool playing;
+    {
+        std::lock_guard<std::mutex> g(impl_->m);
+        playing = impl_->loaded && impl_->player->isPlaying();
+    }
+    if (playing)
+        pause();
+    else
+        resume();
+}
+
+void MusicPlayer::next() {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    // Repeat-one still skips to the next song when asked.
+    const auto repeat = i.queue.repeat();
+    if (repeat == MusicQueue::Repeat::One) i.queue.setRepeat(MusicQueue::Repeat::All);
+    const bool moved = i.queue.advance();
+    i.queue.setRepeat(repeat);
+    if (!moved) return;
+    i.startCurrentLocked(0);
+    i.saveLocked(0);
+    i.emitState();
+    i.emitQueue();
+}
+
+void MusicPlayer::previous() {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    // Past the first few seconds, back to the start of the song; else the song before.
+    if (i.positionLocked() > 3000 || !i.queue.back()) {
+        if (i.loaded)
+            i.player->seek(0);
+        else
+            i.resumeAt = 0;
+    } else {
+        i.startCurrentLocked(0);
+        i.saveLocked(0);
+        i.emitQueue();
+    }
+    i.emitState();
+}
+
+void MusicPlayer::seek(int64_t ms) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    if (i.loaded) {
+        i.player->seek(std::max<int64_t>(0, ms));
+        i.setNextLocked();
+    } else {
+        i.resumeAt = std::max<int64_t>(0, ms);
+    }
+    i.emitState();
+}
+
+void MusicPlayer::stop() {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    if (i.loaded) i.saveLocked(i.player->positionMs());
+    i.player->stop();
+    i.loaded = false;
+    i.emitState();
+    i.tickCv.notify_all();
+}
+
+bool MusicPlayer::jump(const std::string& entryId) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    if (!i.queue.jump(entryId)) return false;
+    i.startCurrentLocked(0);
+    i.saveLocked(0);
+    i.emitState();
+    i.emitQueue();
+    return true;
+}
+
+void MusicPlayer::add(std::vector<Json> songs, bool next) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    const bool wasEmpty = i.queue.empty();
+    i.queue.add(std::move(songs), next);
+    if (wasEmpty && !i.queue.empty()) {
+        // Adding to an empty queue starts it.
+        i.startCurrentLocked(0);
+        i.emitState();
+    } else {
+        i.setNextLocked();
+    }
+    i.saveLocked(i.positionLocked());
+    i.emitQueue();
+}
+
+bool MusicPlayer::move(int from, int to) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    if (!i.queue.move(from, to)) return false;
+    i.setNextLocked();
+    i.saveLocked(i.positionLocked());
+    i.emitQueue();
+    i.emitState();
+    return true;
+}
+
+bool MusicPlayer::remove(const std::string& entryId) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    const MusicQueue::Entry* cur = i.queue.current();
+    const bool wasCurrent = cur && cur->id == entryId;
+    const bool wasPlaying = i.loaded && i.player->isPlaying();
+    if (!i.queue.remove(entryId)) return false;
+    if (wasCurrent) {
+        if (i.queue.empty()) {
+            i.player->stop();
+            i.loaded = false;
+        } else if (i.loaded) {
+            i.startCurrentLocked(0, wasPlaying);
+        } else {
+            i.resumeAt = 0;
+        }
+        i.emitState();
+    } else {
+        i.setNextLocked();
+    }
+    i.saveLocked(i.positionLocked());
+    i.emitQueue();
+    return true;
+}
+
+void MusicPlayer::clearQueue() {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    // Everything but the song playing.
+    const MusicQueue::Entry* cur = i.queue.current();
+    const std::string keep = cur ? cur->id : std::string();
+    std::vector<std::string> drop;
+    for (const auto* e : i.queue.order())
+        if (e->id != keep) drop.push_back(e->id);
+    for (const auto& id : drop) i.queue.remove(id);
+    i.setNextLocked();
+    i.saveLocked(i.positionLocked());
+    i.emitQueue();
+    i.emitState();
+}
+
+void MusicPlayer::setShuffle(bool on) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    i.queue.setShuffle(on);
+    i.setNextLocked();
+    i.saveLocked(i.positionLocked());
+    i.emitQueue();
+    i.emitState();
+}
+
+void MusicPlayer::setRepeat(MusicQueue::Repeat repeat) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    i.queue.setRepeat(repeat);
+    i.setNextLocked();
+    i.saveLocked(i.positionLocked());
+    i.emitState();
+}
+
+void MusicPlayer::setSettings(const MusicSettings& settings) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    i.settings = settings;
+    i.player->setVolume(settings.volume);
+    i.player->setSound(soundFrom(settings.sound));
+    i.setNextLocked();
+}
+
+MusicSettings MusicPlayer::settings() const {
+    std::lock_guard<std::mutex> g(impl_->m);
+    return impl_->settings;
+}
+
+Json MusicPlayer::state() const {
+    std::lock_guard<std::mutex> g(impl_->m);
+    return impl_->stateLocked();
+}
+
+Json MusicPlayer::queue() const {
+    std::lock_guard<std::mutex> g(impl_->m);
+    return impl_->queue.toJson();
+}
+
+#else  // builds without the players
+
+struct MusicPlayer::Impl {};
+
+MusicPlayer::MusicPlayer(MusicHost, const std::string&) {
+    throw Error(ErrorCode::Unsupported, "This build has no music player");
+}
+MusicPlayer::~MusicPlayer() = default;
+bool MusicPlayer::available() { return false; }
+void MusicPlayer::restore(const Json&) {}
+void MusicPlayer::play(std::vector<Json>, int, bool) {}
+void MusicPlayer::pause() {}
+void MusicPlayer::resume() {}
+void MusicPlayer::toggle() {}
+void MusicPlayer::next() {}
+void MusicPlayer::previous() {}
+void MusicPlayer::seek(int64_t) {}
+void MusicPlayer::stop() {}
+bool MusicPlayer::jump(const std::string&) { return false; }
+void MusicPlayer::add(std::vector<Json>, bool) {}
+bool MusicPlayer::move(int, int) { return false; }
+bool MusicPlayer::remove(const std::string&) { return false; }
+void MusicPlayer::clearQueue() {}
+void MusicPlayer::setShuffle(bool) {}
+void MusicPlayer::setRepeat(MusicQueue::Repeat) {}
+void MusicPlayer::setSettings(const MusicSettings&) {}
+MusicSettings MusicPlayer::settings() const { return {}; }
+Json MusicPlayer::state() const { return Json::object(); }
+Json MusicPlayer::queue() const { return Json::object(); }
+
+#endif
+
+} // namespace finstack

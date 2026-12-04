@@ -63,6 +63,10 @@ add_library(finstack_core STATIC
     src/jellyfin.cpp
     src/media.cpp
     src/media_commands.cpp
+    src/music_commands.cpp
+    src/music_library.cpp
+    src/music_player.cpp
+    src/music_queue.cpp
     src/stream.cpp
     src/log.cpp
     src/model.cpp

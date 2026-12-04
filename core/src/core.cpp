@@ -115,6 +115,7 @@ CoreConfig CoreConfig::fromJson(const Json& j) {
     c.deviceId = optString(j, "deviceId");
     c.clientName = optString(j, "clientName", "Finstack");
     c.clientVersion = optString(j, "clientVersion", FINSTACK_VERSION);
+    c.audioOutput = optString(j, "audioOutput", "default");
     return c;
 }
 
@@ -149,6 +150,7 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
     http_ = makeBuiltinTransport();
     streams_ = makeBuiltinStreamTransport();
     secrets_ = std::make_unique<DatabaseSecretStore>(*db_);
+    musicLibrary_ = std::make_unique<MusicLibrary>(*db_);
     registerCommands();
     log::info(kTag, "Finstack core " + std::string(FINSTACK_VERSION) + " started on " + config_.platform);
 }
@@ -600,6 +602,7 @@ void Core::registerCommands() {
     };
 
     registerMediaCommands();
+    registerMusicCommands();
 
     // ---- settings
     commands_["settings.get"] = [this](const Json& p) {

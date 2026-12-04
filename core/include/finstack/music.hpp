@@ -1,0 +1,201 @@
+#pragma once
+
+// Music: the libraries copied into the database (so browsing is instant and works offline), the play queue, and
+// the player that plays it through the Sonica engine and tells the server what was played.
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "finstack/connector.hpp"
+#include "finstack/database.hpp"
+#include "finstack/json.hpp"
+#include "finstack/playback.hpp"
+#include "finstack/stream.hpp"
+
+namespace finstack {
+
+// What a song needs to be listed, queued and played: the item JSON, trimmed.
+Json songJson(const MediaItem& song);
+
+// ---------------------------------------------------------------- the library copy
+
+class MusicLibrary {
+public:
+    explicit MusicLibrary(Database& db) : db_(db) {}
+
+    struct Counts {
+        int artists = 0;
+        int albums = 0;
+        int songs = 0;
+    };
+
+    // Copies one music library from the server: every album artist, album and song, replacing what was there.
+    // progress(done, total) is called as the songs come in.
+    Counts sync(Connector& connector, const Session& session, const std::string& accountId,
+                const std::string& libraryId, const std::function<void(int, int)>& progress);
+
+    // When each library of the account was last copied, and how much it holds.
+    Json status(const std::string& accountId);
+
+    // Lists, read from the copy. Each takes start, limit, search and sort from p.
+    Json artists(const std::string& accountId, const Json& p);
+    Json albums(const std::string& accountId, const Json& p);
+    Json songs(const std::string& accountId, const Json& p);
+    Json album(const std::string& accountId, const std::string& id);
+    Json artist(const std::string& accountId, const std::string& id);
+    Json search(const std::string& accountId, const std::string& query, int limit);
+    // The songs of an album, an artist (all their albums, in order) or exactly these ids, ready to queue.
+    std::vector<Json> songsOf(const std::string& accountId, const std::string& albumId, const std::string& artistId,
+                              const std::vector<std::string>& ids);
+    bool hasSongs(const std::string& accountId);
+
+private:
+    Database& db_;
+};
+
+// ---------------------------------------------------------------- the queue
+
+// The songs to play, in order. Shuffling makes a second order (the song playing first, the rest mixed up) and
+// keeps the first: songs can be moved, added and removed in either, and turning shuffle off goes back to the
+// album order from the song playing. Each entry has its own id, so the same song can be queued twice.
+class MusicQueue {
+public:
+    enum class Repeat { Off, All, One };
+
+    struct Entry {
+        std::string id;
+        Json song;
+    };
+
+    MusicQueue();
+    // Starts over with songs, playing songs[start] first.
+    void set(std::vector<Json> songs, int start, bool shuffle);
+    // Adds songs after the one playing (next) or at the end.
+    void add(std::vector<Json> songs, bool next);
+    // Moves the entry at position from to position to, in the order the queue plays (the shuffled one when
+    // shuffled). False when either is outside the queue.
+    bool move(int from, int to);
+    bool remove(const std::string& entryId);
+    void clear();
+    void setShuffle(bool on);
+    void setRepeat(Repeat repeat);
+    bool shuffle() const { return shuffle_; }
+    Repeat repeat() const { return repeat_; }
+
+    bool empty() const { return original_.empty(); }
+    size_t size() const { return original_.size(); }
+    const Entry* current() const;
+    int currentIndex() const;
+    const Entry* find(const std::string& entryId) const;
+    bool jump(const std::string& entryId);
+    // What plays after the current entry (the same one with Repeat::One; the first again with Repeat::All).
+    const Entry* peekNext() const;
+    // Moves on to peekNext(); false at the end.
+    bool advance();
+    // Back one (to the last with Repeat::All); false at the start.
+    bool back();
+    // The entries in the order they play.
+    std::vector<const Entry*> order() const;
+
+    Json toJson() const;
+    // For the database: everything, to be loaded back after the app restarts.
+    Json save() const;
+    void load(const Json& saved);
+    void seed(uint32_t seed) { rng_.seed(seed); }
+
+private:
+    const std::vector<std::string>& playOrder() const { return shuffle_ ? shuffled_ : original_; }
+    std::vector<std::string>& playOrder() { return shuffle_ ? shuffled_ : original_; }
+    int positionOf(const std::string& id) const;
+    std::string newId();
+    void reshuffle();
+
+    std::map<std::string, Entry> entries_;
+    std::vector<std::string> original_;
+    std::vector<std::string> shuffled_;
+    std::string current_;
+    bool shuffle_ = false;
+    Repeat repeat_ = Repeat::Off;
+    uint64_t nextId_ = 1;
+    std::mt19937 rng_;
+};
+
+const char* repeatId(MusicQueue::Repeat r);  // "off", "all", "one"
+std::optional<MusicQueue::Repeat> repeatFromId(const std::string& id);
+
+// ---------------------------------------------------------------- the player
+
+// The audio settings (Profile): the sound chain, leveling, crossfade and the volume.
+struct MusicSettings {
+    int crossfadeSec = 0;            // 0 = gapless, back to back
+    bool crossfadeSameAlbum = false;  // also blend songs of the same album
+    bool automix = false;            // always blend, fitted to each change
+    std::string leveling = "track";   // "off", "track" (the server's per-song gain)
+    float volume = 1.f;
+    // The sound chain, as Sonica's SoundSettings: eq {on, bands[10], preamp, bass, treble}, mono, balance, width,
+    // crossfeed.
+    Json sound = Json::object();
+
+    static MusicSettings fromJson(const Json& j);
+    Json toJson() const;
+};
+
+// What the music player needs from the core.
+struct MusicHost {
+    std::function<PlaybackInfo(const std::string& accountId, const std::string& itemId, int64_t startMs)> playbackInfo;
+    std::function<void(const std::string& accountId, const PlaybackReport& report)> report;
+    std::function<std::unique_ptr<ByteStream>(const std::string& url, const Headers& headers)> openStream;
+    std::function<void(const std::string& type, const Json& data)> emit;
+    std::function<void(const Json& saved)> saveQueue;
+};
+
+class MusicPlayer {
+public:
+    // output: "default" (the phone's speakers or headphones), "null" (testing: a pretend sound card).
+    MusicPlayer(MusicHost host, const std::string& output);
+    ~MusicPlayer();
+    MusicPlayer(const MusicPlayer&) = delete;
+    MusicPlayer& operator=(const MusicPlayer&) = delete;
+
+    // False on builds without the players (they answer Unsupported).
+    static bool available();
+
+    // Brings back the queue saved before the app last closed (paused, where it was).
+    void restore(const Json& saved);
+
+    void play(std::vector<Json> songs, int start, bool shuffle);
+    void pause();
+    void resume();
+    void toggle();
+    void next();
+    void previous();
+    void seek(int64_t ms);
+    void stop();
+    bool jump(const std::string& entryId);
+
+    void add(std::vector<Json> songs, bool next);
+    bool move(int from, int to);
+    bool remove(const std::string& entryId);
+    void clearQueue();
+    void setShuffle(bool on);
+    void setRepeat(MusicQueue::Repeat repeat);
+
+    void setSettings(const MusicSettings& settings);
+    MusicSettings settings() const;
+
+    Json state() const;
+    Json queue() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace finstack

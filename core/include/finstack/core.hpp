@@ -12,6 +12,7 @@
 #include "finstack/http.hpp"
 #include "finstack/json.hpp"
 #include "finstack/model.hpp"
+#include "finstack/music.hpp"
 #include "finstack/secrets.hpp"
 #include "finstack/stream.hpp"
 
@@ -24,6 +25,7 @@ struct CoreConfig {
     std::string deviceId;     // optional
     std::string clientName = "Finstack";
     std::string clientVersion;
+    std::string audioOutput = "default";  // the music player's sound card: "default", or "null" for tests
 
     static CoreConfig fromJson(const Json& j);
 };
@@ -62,6 +64,9 @@ private:
     using Handler = std::function<Json(const Json&)>;
     void registerCommands();
     void registerMediaCommands();
+    void registerMusicCommands();
+    MusicPlayer& musicPlayer();
+    std::vector<Json> songsFor(const std::string& accountId, const Json& p);
 
     // One signed-in account, ready to talk to its server.
     struct Open {
@@ -98,6 +103,10 @@ private:
     std::mutex eventMutex_;
     std::mutex setupMutex_;
     std::map<std::string, Handler> commands_;
+    std::unique_ptr<MusicLibrary> musicLibrary_;
+    std::mutex musicMutex_;
+    // Last, so it goes first: its threads call back into everything above.
+    std::unique_ptr<MusicPlayer> musicPlayer_;
 };
 
 Json toJson(const ServerInfo& s);

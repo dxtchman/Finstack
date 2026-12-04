@@ -3,6 +3,7 @@ add_executable(finstack_core_tests
     core/main.cpp
     core/unit_tests.cpp
     core/core_tests.cpp
+    core/music_tests.cpp
     core/http_tests.cpp
     core/media_tests.cpp
     core/stream_tests.cpp)
