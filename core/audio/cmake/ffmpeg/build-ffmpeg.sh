@@ -12,6 +12,8 @@
 #   ios*, macos: run on a Mac with Xcode
 #   wasm: needs Emscripten (emcc) on the PATH
 #
+# The source comes from ffmpeg.org, or from the GitHub mirror (tag n$FFMPEG_VERSION) when that download fails.
+#
 # Then configure Sonica with -DFFMPEG_ROOT=<install dir>.
 set -euo pipefail
 
@@ -24,8 +26,11 @@ work="${FFMPEG_WORK:-${TMPDIR:-/tmp}/sonica-ffmpeg-$platform}"
 mkdir -p "$work"
 cd "$work"
 if [ ! -d "ffmpeg-$FFMPEG_VERSION" ]; then
-    curl -sSfL -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
-    tar xf ffmpeg.tar.xz
+    if ! { curl -sSfL -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" && tar xf ffmpeg.tar.xz; }; then
+        echo "Could not download FFmpeg from ffmpeg.org; cloning tag n$FFMPEG_VERSION from GitHub instead" >&2
+        rm -rf ffmpeg.tar.xz "ffmpeg-$FFMPEG_VERSION"
+        git clone -q --depth 1 --branch "n$FFMPEG_VERSION" https://github.com/FFmpeg/FFmpeg "ffmpeg-$FFMPEG_VERSION"
+    fi
 fi
 cd "ffmpeg-$FFMPEG_VERSION"
 make distclean >/dev/null 2>&1 || true
