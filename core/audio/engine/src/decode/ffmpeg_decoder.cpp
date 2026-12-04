@@ -128,6 +128,30 @@ public:
         av_channel_layout_uninit(&swrLayout_);
         avcodec_free_context(&codec_);
         avformat_close_input(&fmt_);
+        // Our own reads: FFmpeg leaves a custom AVIOContext (and the buffer it may have replaced) to us.
+        if (io_) {
+            av_freep(&io_->buffer);
+            avio_context_free(&io_);
+        }
+    }
+
+    /** Reads through reader instead of a path or address. */
+    bool open(std::unique_ptr<ByteReader> reader, const Options& o, std::string* error) {
+        reader_ = std::move(reader);
+        constexpr int kBuffer = 64 * 1024;
+        auto* buffer = static_cast<unsigned char*>(av_malloc(kBuffer));
+        if (!buffer) return failed(error, "Out of memory");
+        io_ = avio_alloc_context(buffer, kBuffer, 0, this, &FfmpegDecoder::readPacket, nullptr,
+                                 &FfmpegDecoder::seekPacket);
+        if (!io_) {
+            av_free(buffer);
+            return failed(error, "Out of memory");
+        }
+        io_->seekable = reader_->size() >= 0 ? AVIO_SEEKABLE_NORMAL : 0;
+        Options plain = o;
+        plain.headers.clear();
+        plain.fastSeek = false;
+        return open(std::string(), plain, error);
     }
 
     bool open(const std::string& url, const Options& o, std::string* error) {
@@ -137,6 +161,7 @@ public:
         // Lets abort() (from another thread) cancel anything FFmpeg is waiting on.
         fmt_->interrupt_callback.callback = &FfmpegDecoder::interrupted;
         fmt_->interrupt_callback.opaque = this;
+        if (io_) fmt_->pb = io_;
         AVDictionary* opts = nullptr;
         // With an FFmpeg that has network protocols (Linux distributions, vcpkg) FFmpeg can read an address itself
         // and reconnect if the network drops. Sonica's own small FFmpeg reads files; the engine fetches songs.
@@ -151,7 +176,7 @@ public:
         // the file), but then labels the landing with the asked-for time, so it can be a frame (26 ms) off.
         // Exact by default; fast only when asked (a song still downloading, where reading through would wait).
         if (o.fastSeek) av_dict_set(&opts, "fflags", "fastseek", 0);
-        int err = avformat_open_input(&fmt_, url.c_str(), nullptr, &opts);
+        int err = avformat_open_input(&fmt_, io_ ? "" : url.c_str(), nullptr, &opts);
         av_dict_free(&opts);
         if (err < 0) return failed(error, "Can't open: " + avError(err)); // fmt_ is freed and nulled on failure
         // FFmpeg keeps probing until it is sure. Still unsure about a file bigger than 64 KB means it isn't sound
@@ -202,7 +227,10 @@ public:
     const SourceFormat& format() const override { return format_; }
     std::optional<float> tagGainDb() const override { return tagGain_; }
     const std::string& error() const override { return error_; }
-    void abort() override { aborted_.store(true, std::memory_order_relaxed); }
+    void abort() override {
+        aborted_.store(true, std::memory_order_relaxed);
+        if (reader_) reader_->abort();
+    }
 
     double positionMs() const override {
         const double p = baseMs_ + (rate_ > 0 ? framesOut_ * 1000.0 / rate_ : 0.0);
@@ -261,6 +289,30 @@ public:
     }
 
 private:
+    static int readPacket(void* opaque, uint8_t* buf, int size) {
+        auto* self = static_cast<FfmpegDecoder*>(opaque);
+        if (self->aborted_.load(std::memory_order_relaxed)) return AVERROR_EXIT;
+        const int64_t n = self->reader_->read(buf, size);
+        if (n > 0) return static_cast<int>(n);
+        if (n == 0) return AVERROR_EOF;
+        return self->aborted_.load(std::memory_order_relaxed) ? AVERROR_EXIT : AVERROR(EIO);
+    }
+
+    static int64_t seekPacket(void* opaque, int64_t offset, int whence) {
+        auto* self = static_cast<FfmpegDecoder*>(opaque);
+        ByteReader& r = *self->reader_;
+        whence &= ~AVSEEK_FORCE;
+        if (whence == AVSEEK_SIZE) return r.size() >= 0 ? r.size() : AVERROR(ENOSYS);
+        int64_t target = offset;
+        if (whence == SEEK_END) {
+            if (r.size() < 0) return AVERROR(ENOSYS);
+            target = r.size() + offset;
+        } else if (whence != SEEK_SET) {
+            return AVERROR(EINVAL);  // FFmpeg turns SEEK_CUR into SEEK_SET itself
+        }
+        return r.seek(target) ? target : AVERROR(EIO);
+    }
+
     static int interrupted(void* opaque) {
         return static_cast<FfmpegDecoder*>(opaque)->aborted_.load(std::memory_order_relaxed) ? 1 : 0;
     }
@@ -421,6 +473,8 @@ private:
         return n;
     }
 
+    std::unique_ptr<ByteReader> reader_;
+    AVIOContext* io_ = nullptr;
     AVFormatContext* fmt_ = nullptr;
     AVCodecContext* codec_ = nullptr;
     SwrContext* swr_ = nullptr;
@@ -462,6 +516,18 @@ std::unique_ptr<Decoder> Decoder::open(const std::string& url, const Options& op
     (void)quiet;
     auto d = std::make_unique<FfmpegDecoder>();
     if (!d->open(url, options, error)) return nullptr;
+    return d;
+}
+
+std::unique_ptr<Decoder> Decoder::open(std::unique_ptr<ByteReader> reader, const Options& options,
+                                       std::string* error) {
+    if (!reader) {
+        if (error) *error = "Nothing to read";
+        return nullptr;
+    }
+    av_log_set_level(AV_LOG_FATAL);
+    auto d = std::make_unique<FfmpegDecoder>();
+    if (!d->open(std::move(reader), options, error)) return nullptr;
     return d;
 }
 

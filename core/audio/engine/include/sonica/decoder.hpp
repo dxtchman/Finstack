@@ -27,6 +27,21 @@ struct SourceFormat {
     std::string label() const;
 };
 
+/**
+ * Where a song's bytes come from when the engine fetches them itself (inside Finstack: through the app's own
+ * HTTP, so Sonica's small FFmpeg needs no network code). Reads block; abort() from another thread stops one.
+ */
+class ByteReader {
+public:
+    virtual ~ByteReader() = default;
+    /** Up to n bytes: the count, 0 at the end, -1 on failure. */
+    virtual int64_t read(uint8_t* buf, int n) = 0;
+    virtual bool seek(int64_t offset) = 0;
+    /** The whole size in bytes, -1 when unknown. */
+    virtual int64_t size() const = 0;
+    virtual void abort() {}
+};
+
 class Decoder {
 public:
     struct Options {
@@ -46,6 +61,9 @@ public:
      * fetched itself. Returns null and sets error when it can't be played.
      */
     static std::unique_ptr<Decoder> open(const std::string& url, const Options& options, std::string* error);
+    /** Opens a song read through reader (headers and fastSeek don't apply). */
+    static std::unique_ptr<Decoder> open(std::unique_ptr<ByteReader> reader, const Options& options,
+                                         std::string* error);
 
     virtual ~Decoder() = default;
     /** Sample rate (the song's own). */
