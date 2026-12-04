@@ -53,6 +53,17 @@ class Item(val json: JSONObject) {
 
     val sources: List<JSONObject> get() = objects(json.optJSONArray("mediaSources"))
 
+    // Music: a song's album and artists, an album's artist.
+    val album: String get() = json.optString("album")
+    val albumId: String get() = json.optString("albumId")
+    val albumArtist: String get() = json.optString("albumArtist")
+    val albumArtistId: String get() = objects(json.optJSONArray("albumArtists")).firstOrNull()?.optString("id") ?: ""
+
+    /** "Artist A, Artist B", else the album's artist. */
+    val artistLine: String
+        get() = objects(json.optJSONArray("artists")).map { it.optString("name") }.filter { it.isNotBlank() }
+            .joinToString(", ").ifBlank { albumArtist }
+
     val isEpisode: Boolean get() = type == "episode"
     val isPlayable: Boolean get() = type in setOf("movie", "episode", "video", "music_video", "track")
 

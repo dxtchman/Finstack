@@ -2,11 +2,17 @@ package com.andy.finstack.ui
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.andy.finstack.core.CoreException
 import com.andy.finstack.core.FinstackCore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -37,6 +43,31 @@ data class ThemeChoice(val id: String, val name: String, val tagline: String, va
  * function runs core calls off the main thread and updates state on return.
  */
 class AppModel(val core: FinstackCore) {
+    /** For work that outlives a screen (playback commands, reloading after the player closes). */
+    val scope: CoroutineScope = MainScope()
+
+    /** What's playing: music and video. */
+    val playback = Playback(core, scope)
+
+    /** The Profile's playback (video) and sound (music) settings, as the core keeps them. */
+    var videoSettings by mutableStateOf(JSONObject())
+        private set
+    var musicSettings by mutableStateOf(JSONObject())
+        private set
+
+    /** The music library's sync progress (done, total), while a sync runs. */
+    var musicSync by mutableStateOf<Pair<Int, Int>?>(null)
+        private set
+    var musicStatus by mutableStateOf(JSONObject())
+        private set
+
+    /** Goes up each time the music library is copied again, so the lists reload. */
+    var musicVersion by mutableIntStateOf(0)
+        private set
+
+    /** The Music tab's lists and search. */
+    val musicHome = MusicHome()
+
     var started by mutableStateOf(false)
         private set
     var theme by mutableStateOf(ThemeSpec.Default)
@@ -112,6 +143,8 @@ class AppModel(val core: FinstackCore) {
                 ThemeSpec.fromJson(core.obj("themes.get", JSONObject().put("id", id))))
         }
         about = core.obj("core.info")
+        playback.start()
+        loadSettings()
         loadAccounts()
         loadLibraries(refresh = false)
         started = true
@@ -180,6 +213,110 @@ class AppModel(val core: FinstackCore) {
     }
 
     fun librariesFor(tab: String): List<LibraryUi> = libraries.filter { it.tab == tab }
+
+    /** The account whose music library the Music tab shows: the first with one. */
+    val musicAccount: String? get() = librariesFor("music").firstOrNull()?.accountId
+
+    private suspend fun loadSettings() {
+        videoSettings = try { core.obj("video.settings.get") } catch (e: CoreException) { JSONObject() }
+        musicSettings = try { core.obj("music.settings.get") } catch (e: CoreException) { JSONObject() }
+    }
+
+    /** Settings changes go to the core one at a time, in the order they were made. */
+    private val settingsLock = Mutex()
+
+    /** Changes some of the playback settings (only the keys given). Shown at once; the core's answer follows. */
+    fun setVideoSetting(key: String, value: Any) {
+        videoSettings = JSONObject(videoSettings.toString()).put(key, value)
+        scope.launch {
+            settingsLock.withLock {
+                try {
+                    videoSettings = core.obj("video.settings.set", JSONObject().put(key, value))
+                } catch (e: CoreException) {
+                    playback.problem = e.message
+                }
+            }
+        }
+    }
+
+    /** Changes some of the sound settings (only the keys given). Shown at once; the core's answer follows. */
+    fun setMusicSetting(key: String, value: Any) {
+        musicSettings = JSONObject(musicSettings.toString()).put(key, value)
+        scope.launch {
+            settingsLock.withLock {
+                try {
+                    musicSettings = core.obj("music.settings.set", JSONObject().put(key, value))
+                } catch (e: CoreException) {
+                    playback.problem = e.message
+                }
+            }
+        }
+    }
+
+    /** Changes one part of the sound chain ("sound": the EQ, mono, balance, width, crossfeed). */
+    fun setSound(key: String, value: Any) {
+        val sound = JSONObject((musicSettings.optJSONObject("sound") ?: JSONObject()).toString()).put(key, value)
+        setMusicSetting("sound", sound)
+    }
+
+    /** Changes one part of the EQ (on, bands, preamp, bass, treble). */
+    fun setEq(key: String, value: Any) {
+        val eq = JSONObject((musicSettings.optJSONObject("sound")?.optJSONObject("eq") ?: JSONObject()).toString())
+            .put(key, value)
+        setSound("eq", eq)
+    }
+
+    /** True until the music library has been copied to the phone once. */
+    val musicNeverSynced: Boolean
+        get() = (musicStatus.optJSONArray("libraries")?.length() ?: 0) == 0
+
+    /** Plays the whole music library shuffled (up to 1000 songs picked at random). */
+    fun shuffleLibrary(accountId: String) {
+        scope.launch {
+            try {
+                val songs = items(core.obj("music.songs", JSONObject().put("accountId", accountId)
+                    .put("sortBy", "random").put("limit", 1000)).optJSONArray("items"))
+                if (songs.isNotEmpty()) playback.playMusic(accountId, idsJson(songs.map { it.id }))
+            } catch (e: CoreException) {
+                playback.problem = e.message
+            }
+        }
+    }
+
+    suspend fun loadMusicStatus() {
+        val account = musicAccount ?: return
+        musicStatus = try { core.obj("music.status", JSONObject().put("accountId", account)) } catch (e: CoreException) { JSONObject() }
+    }
+
+    /** Copies the music library from the server (progress in [musicSync]). */
+    suspend fun syncMusic() {
+        val account = musicAccount ?: return
+        if (musicSync != null) return
+        musicSync = 0 to 0
+        val progress = scope.launch {
+            core.events.collect { e ->
+                if (e.type == "music.sync") musicSync = e.data.optInt("done") to e.data.optInt("total")
+            }
+        }
+        try {
+            musicStatus = core.obj("music.sync", JSONObject().put("accountId", account))
+            musicVersion++
+        } catch (e: CoreException) {
+            playback.problem = e.message
+        } finally {
+            progress.cancel()
+            musicSync = null
+        }
+    }
+
+    /** After the video player closes: what's under it shows the new position and watched marks. */
+    fun afterVideo() {
+        scope.launch {
+            playback.stopVideo()
+            (pages.lastOrNull() as? DetailsPage)?.reload(core)
+            if (tabs.any { it.id == "movies_tv" }) loadHome()
+        }
+    }
 
     private suspend fun loadAccounts() {
         val list = core.array("accounts.list")
