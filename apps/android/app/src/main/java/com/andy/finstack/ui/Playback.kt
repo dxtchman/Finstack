@@ -48,26 +48,26 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
         scope.launch {
             core.events.collect { e ->
                 when (e.type) {
-                    "music.state" -> setMusic(e.data)
+                    "music.state" -> showMusic(e.data)
                     "music.queue" -> {
                         queue = e.data
                         changed()
                     }
                     "music.error" -> problem = e.data.optString("message")
-                    "video.state" -> setVideo(e.data)
+                    "video.state" -> showVideo(e.data)
                     "video.error" -> problem = e.data.optString("message")
                 }
             }
         }
     }
 
-    private fun setMusic(state: JSONObject) {
+    private fun showMusic(state: JSONObject) {
         music = state
         musicAt = SystemClock.elapsedRealtime()
         changed()
     }
 
-    private fun setVideo(state: JSONObject) {
+    private fun showVideo(state: JSONObject) {
         video = state
         videoAt = SystemClock.elapsedRealtime()
         changed()
@@ -93,7 +93,7 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
     suspend fun loadMusic() {
         if (musicReady) return
         try {
-            setMusic(core.obj("music.state"))
+            showMusic(core.obj("music.state"))
             queue = core.obj("music.queue")
             musicReady = true
             changed()
@@ -106,7 +106,7 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
         scope.launch {
             try {
                 val r = core.obj(method, params)
-                if (method.startsWith("music.queue")) queue = r else setMusic(r)
+                if (method.startsWith("music.queue")) queue = r else showMusic(r)
                 if (thenQueue) queue = core.obj("music.queue")
                 musicReady = true
                 changed()
@@ -159,7 +159,7 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
     /** Asks the core for the video's state (the position moves on its own; events say when anything else did). */
     suspend fun refreshVideo() {
         try {
-            setVideo(core.obj("video.state"))
+            showVideo(core.obj("video.state"))
         } catch (e: CoreException) {
             // No video player in this build: nothing to show.
         }
@@ -167,16 +167,16 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
 
     /** Opens a film or episode; throws CoreException when the server won't play it. */
     suspend fun openVideo(accountId: String, itemId: String, startMs: Long) {
-        setVideo(core.obj("video.open", JSONObject().put("accountId", accountId).put("itemId", itemId)
+        showVideo(core.obj("video.open", JSONObject().put("accountId", accountId).put("itemId", itemId)
             .put("startMs", startMs)))
         // Music pauses for video.
-        if (musicReady) setMusic(core.obj("music.state"))
+        if (musicReady) showMusic(core.obj("music.state"))
     }
 
     fun videoCommand(method: String, params: JSONObject = JSONObject()) {
         scope.launch {
             try {
-                setVideo(core.obj(method, params))
+                showVideo(core.obj(method, params))
             } catch (e: CoreException) {
                 problem = e.message
             }
@@ -192,7 +192,7 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
 
     suspend fun stopVideo() {
         try {
-            setVideo(core.obj("video.stop"))
+            showVideo(core.obj("video.stop"))
         } catch (e: CoreException) {
             // Nothing was playing.
         }
