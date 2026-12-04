@@ -40,9 +40,10 @@ Every platform talks to the core with `fs_core_call(core, "<command>", "<params 
 | `accounts.list` | none | Accounts: `id`, `server`, `userId`, `userName`, `createdAt` |
 | `accounts.remove` | `accountId` | `removed`. Signs out on the server, forgets the token and the cached libraries |
 
-Server kinds: `jellyfin`, `emby`, `plex`, `silo`, `navidrome`, `audiobookshelf`, `unknown`. Phase 0 signs in to
-Jellyfin and Silo; discovery also recognises Emby, Plex, Navidrome/Subsonic and Audiobookshelf, so the app can
-say what it found.
+Server kinds: `jellyfin`, `emby`, `plex`, `silo`, `navidrome`, `audiobookshelf`, `unknown`. Finstack signs in to
+Jellyfin, Emby and Silo; discovery also recognises Plex, Navidrome/Subsonic and Audiobookshelf, so the app can
+say what it found. Emby is spoken to with its own header names (`X-Emby-Authorization`, `X-Emby-Token`) and its
+own routes (the ones Jellyfin calls legacy), and has no Quick Connect.
 
 ## Libraries and tabs
 

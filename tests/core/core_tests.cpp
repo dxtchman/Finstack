@@ -122,14 +122,32 @@ TEST_CASE("discover, sign in, tabs, libraries, sign out") {
     CHECK(f.fail("accounts.remove", {{"accountId", accountId}})["code"] == "not_found");
 }
 
-TEST_CASE("servers Finstack can't use yet are named, not signed in to") {
+TEST_CASE("Emby: signed in with its own headers, asked by its own routes first") {
     Fixture f;
     f.server.productName = "Emby Server";
+    f.server.legacy = true;  // Emby has only the routes Jellyfin calls legacy
     Json found = f.ok("server.discover", {{"address", "192.168.1.20:8096"}});
     CHECK(found["kind"] == "emby");
-    CHECK(found["supported"] == false);
-    CHECK(found["note"] == "Emby support arrives in Phase 2");
-    CHECK(f.fail("auth.signIn", {{"server", found}, {"username", "a"}})["code"] == "unsupported");
+    CHECK(found["supported"] == true);
+    Json account = f.ok("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}});
+    CHECK(account["server"]["kind"] == "emby");
+    const std::string id = account["id"];
+    CHECK(f.ok("libraries.list", {{"refresh", true}})["errors"].empty());
+    const size_t before = f.server.seen.size();
+    Json home = f.ok("home.rows");
+    CHECK(home["errors"].empty());
+    CHECK(home["rows"].size() >= 3);
+    // No 404 round trips: every home request went straight to a route Emby has.
+    for (size_t i = before; i < f.server.seen.size(); i++) {
+        const auto& r = f.server.seen[i];
+        CHECK(r.url.find("/UserItems/") == std::string::npos);
+        bool token = false;
+        for (const auto& [k, v] : r.headers)
+            if (k == "X-Emby-Token" && v == fstest::FakeJellyfin::kToken) token = true;
+        CHECK(token);
+    }
+    // No Quick Connect on Emby.
+    CHECK(f.ok("auth.quickConnect.available", {{"server", found}})["available"] == false);
 }
 
 TEST_CASE("a revoked token shows up as auth, with the cache kept") {

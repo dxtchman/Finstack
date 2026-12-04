@@ -250,9 +250,10 @@ struct FakeJellyfin : finstack::HttpTransport {
         return reply(404, "");
     }
 
+    // Emby's own header name counts too (both servers read it the same way).
     static std::string authorization(const finstack::HttpRequest& r) {
         for (const auto& [k, v] : r.headers)
-            if (k == "Authorization") return v;
+            if (k == "Authorization" || k == "X-Emby-Authorization") return v;
         return {};
     }
     static std::string authToken(const finstack::HttpRequest& r) {

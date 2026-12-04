@@ -77,13 +77,15 @@ const char* platformName() {
 #endif
 }
 
-bool isSupported(ServerKind kind) { return kind == ServerKind::Jellyfin || kind == ServerKind::Silo; }
+bool isSupported(ServerKind kind) {
+    return kind == ServerKind::Jellyfin || kind == ServerKind::Silo || kind == ServerKind::Emby;
+}
 
 std::string supportNote(ServerKind kind) {
     switch (kind) {
     case ServerKind::Jellyfin:
-    case ServerKind::Silo: return "";
-    case ServerKind::Emby:
+    case ServerKind::Silo:
+    case ServerKind::Emby: return "";
     case ServerKind::Plex:
     case ServerKind::Navidrome: return std::string(serverKindName(kind)) + " support arrives in Phase 2";
     case ServerKind::Audiobookshelf: return "Audiobookshelf support arrives with the Books tab in Phase 4";

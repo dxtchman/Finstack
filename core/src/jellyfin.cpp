@@ -263,7 +263,6 @@ public:
     }
 
     SignInResult signIn(const ServerInfo& server, const std::string& username, const std::string& password) override {
-        if (server.kind == ServerKind::Emby) throw Error(ErrorCode::Unsupported, "Emby sign-in arrives in Phase 2");
         if (username.empty()) throw Error(ErrorCode::InvalidArgument, "Enter a username");
 
         HttpResponse r = anonymous(server, "POST", "/Users/AuthenticateByName",
@@ -321,7 +320,7 @@ public:
         HttpRequest req;
         req.method = "POST";
         req.url = joinUrl(session.server.url, "/Sessions/Logout");
-        req.headers = {{"Authorization", authorization(session.token)}};
+        req.headers = authHeaders(session.server.kind, session.token);
         req.timeoutMs = 5000;
         http_.send(req);
     }
@@ -603,8 +602,12 @@ public:
 
     std::string createPlaylist(const Session& session, const std::string& name,
                                const std::vector<std::string>& itemIds) override {
+        // Jellyfin takes a body; Emby takes the same as query parameters.
         Json body{{"Name", name}, {"Ids", itemIds}, {"UserId", session.userId}, {"MediaType", "Audio"}};
-        HttpResponse r = send(session, "POST", "/Playlists", body.dump());
+        HttpResponse r = session.server.kind == ServerKind::Emby
+                             ? send(session, "POST", "/Playlists" + Query().add("Name", name).add("Ids", join(itemIds, ","))
+                                                                       .add("UserId", session.userId).add("MediaType", "Audio").str())
+                             : send(session, "POST", "/Playlists", body.dump());
         check(r, "the new playlist");
         const std::string id = str(parseBody(r, "the new playlist"), "Id");
         if (id.empty()) throw Error(ErrorCode::Parse, "The server made the playlist but didn't say its id");
@@ -675,7 +678,7 @@ public:
         info.mediaSourceId = info.source.id;
         info.container = info.source.container;
         info.runtimeMs = info.source.runtimeMs;
-        info.headers = {{"Authorization", authorization(session.token)}};
+        info.headers = authHeaders(session.server.kind, session.token);
         info.audioIndex = req.audioIndex >= 0 ? req.audioIndex : info.source.defaultAudioIndex;
         info.subtitleIndex = req.subtitleIndex >= 0 ? req.subtitleIndex
                              : req.subtitleIndex == -2 ? -1
@@ -738,12 +741,24 @@ private:
         return s;
     }
 
+    // Jellyfin reads the Authorization header. Emby reads its own header names (and the token on its own).
+    Headers authHeaders(ServerKind kind, const std::string& token) const {
+        if (kind != ServerKind::Emby) return {{"Authorization", authorization(token)}};
+        Headers h{{"X-Emby-Authorization", authorization(token)}};
+        if (!token.empty()) h.emplace_back("X-Emby-Token", token);
+        return h;
+    }
+
+    // Emby only has the routes Jellyfin calls legacy: ask those first there, rather than after a 404 each time.
+    static bool legacyFirst(const Session& session) { return session.server.kind == ServerKind::Emby; }
+
     HttpResponse anonymous(const ServerInfo& server, const std::string& method, const std::string& path,
                            const std::string& body) {
         HttpRequest req;
         req.method = method;
         req.url = joinUrl(server.url, path);
-        req.headers = {{"Accept", "application/json"}, {"Authorization", authorization("")}};
+        req.headers = authHeaders(server.kind, "");
+        req.headers.emplace_back("Accept", "application/json");
         if (!body.empty()) req.headers.emplace_back("Content-Type", "application/json");
         req.body = body;
         return http_.send(req);
@@ -754,7 +769,8 @@ private:
         HttpRequest req;
         req.method = method;
         req.url = joinUrl(session.server.url, path);
-        req.headers = {{"Accept", "application/json"}, {"Authorization", authorization(session.token)}};
+        req.headers = authHeaders(session.server.kind, session.token);
+        req.headers.emplace_back("Accept", "application/json");
         if (!body.empty()) req.headers.emplace_back("Content-Type", "application/json");
         req.body = body;
         req.timeoutMs = timeoutMs;
@@ -773,6 +789,11 @@ private:
     // GETs path; on 404 tries legacyPath (the pre-10.9 route) when there is one.
     Json getJson(const Session& session, const std::string& path, const std::string& legacyPath,
                  const std::string& what, int timeoutMs = kTimeoutMs) {
+        if (legacyFirst(session) && !legacyPath.empty()) {
+            HttpResponse r = send(session, "GET", legacyPath, "", timeoutMs);
+            check(r, what);
+            return parseBody(r, what);
+        }
         HttpResponse r = send(session, "GET", path, "", timeoutMs);
         if (r.status == 404 && !legacyPath.empty()) r = send(session, "GET", legacyPath, "", timeoutMs);
         check(r, what);
@@ -781,8 +802,8 @@ private:
 
     UserData changeUserData(const Session& session, const std::string& method, const std::string& path,
                             const std::string& legacyPath) {
-        HttpResponse r = send(session, method, path);
-        if (r.status == 404) r = send(session, method, legacyPath);
+        HttpResponse r = send(session, method, legacyFirst(session) ? legacyPath : path);
+        if (r.status == 404 && !legacyFirst(session)) r = send(session, method, legacyPath);
         check(r, "the change");
         try {
             return parseUserData(Json::parse(r.body));
