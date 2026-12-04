@@ -55,6 +55,49 @@ music to Music; books to Books; photos and home videos to Photos; mixed librarie
 "rom" or "emulat" to Games (Moonfin's rule), other mixed libraries to Movies/TV. Playlists aren't a library of
 their own.
 
+## Movies/TV
+
+Items come back in one shape whatever the server (`MediaItem`):
+
+- Always: `accountId`, `id`, `type`, `name`, `userData` (`played`, `favorite`, `positionMs`, `playCount`, and when
+  known `playedPercent`, `unplayedCount`, `lastPlayed`), `images` (whichever of `primary`, `backdrop`, `thumb`,
+  `logo`, `seriesPrimary` exist, as full URLs).
+- When known: `originalTitle`, `sortName`, `overview`, `tagline`, `year`, `premiereDate`, `endDate`, `status`,
+  `officialRating`, `communityRating`, `criticRating`, `runtimeMs`, `genres`, `studios`, `seriesId`, `seriesName`,
+  `seasonId`, `seasonName`, `index` (episode or track number), `indexEnd` (double episodes), `parentIndex` (season
+  or disc), `childCount`, `itemCount`, `isFolder`, `collectionType`, `albumId`, `album`, `albumArtist`, `artists`,
+  `albumArtists`, `mediaType`, `container`, `dateCreated`, `primaryAspect`.
+- On details only: `people` (`id`, `name`, `role`, `type`, `image`), `chapters` (`startMs`, `name`), `trailerUrls`,
+  `mediaSources` (`id`, `name`, `container`, `size`, `bitrate`, `runtimeMs`, `defaultAudioIndex`,
+  `defaultSubtitleIndex`, `streams`). A stream has `kind` (`video`, `audio`, `subtitle`), `index`, and when known
+  `codec`, `language`, `title`, `displayTitle`, `default`, `forced`, `external`, `hearingImpaired`, `deliveryUrl`
+  (external subtitles), `channels`, `width`, `height`, `bitDepth`, `bitrate`, `videoRange`, `videoRangeType`.
+
+Item types: `movie`, `series`, `season`, `episode`, `boxset`, `person`, `album`, `artist`, `track`, `playlist`,
+`music_video`, `video`, `folder`, `unknown`. Images inherit: an episode without art borrows its show's backdrop,
+thumb and logo; a season borrows its show's poster; a song its album's cover.
+
+| Command | Params | Result |
+|---|---|---|
+| `home.rows` | `tab` (default `movies_tv`), `limit` (default 16) | `rows` (`id`, `accountId`, `title`, `style`: `wide` or `poster`, `items`), `stale`, `errors`. Movies/TV has Continue watching, Next up, then Latest in each library; empty rows are left out. With several servers each title ends " · server name". When every server fails, last time's rows come back with `stale` true |
+| `items.list` | `accountId`; optional `parentId`, `types`, `recursive` (default true), `sortBy` (default `name`), `descending`, `played` (true / false / absent), `favorite`, `resumable`, `genres`, `years`, `search`, `startsWith` (a letter, or `#` for digits and symbols), `personId`, `artistId`, `albumId`, `ids`, `start`, `limit` (1–500, default 100) | `items`, `total`, `start`. With a library as `parentId` and no `types`, lists what that library is browsed by (movies, shows, collections...); mixed folders are browsed one level at a time. `types: ["person"]` lists people |
+| `items.get` | `accountId`, `id` | One item with details |
+| `items.similar` | `accountId`, `id`, `limit` (default 12) | `items` |
+| `items.genres` | `accountId`, `parentId` (optional), `types` (optional) | `genres`: names |
+| `items.setPlayed` | `accountId`, `id`, `played` | `userData` as the server now has it |
+| `items.setFavorite` | `accountId`, `id`, `favorite` | `userData` |
+| `tv.seasons` | `accountId`, `seriesId` | `items` |
+| `tv.episodes` | `accountId`, `seriesId`, `seasonId` (optional: all seasons) | `items` |
+| `tv.nextUp` | `accountId`, `seriesId` | `item`: what the show's Play button starts (the server's next up, else the first episode in progress or unwatched outside the specials, else the first), or `null` |
+| `search` | `query`, `limit` (default 24 per group), `accountId` (optional: every server) | `results` (`movies`, `series`, `episodes`, `collections`, `people`), `errors` |
+
+Sorts: `name`, `dateAdded`, `year`, `premiereDate`, `rating`, `criticRating`, `runtime`, `datePlayed`,
+`playCount`, `random`, `album`, `artist`, `index`.
+
+Jellyfin 10.9 and later are asked at their current addresses (`/Items?userId=`, `/UserItems/Resume`,
+`/UserPlayedItems`...); a server that answers 404 is asked again at the older `/Users/{userId}/...` address, so
+10.8 works too.
+
 ## Themes
 
 | Command | Params | Result |
@@ -71,4 +114,5 @@ their own.
 | `settings.get` | `key`, `default` (optional) | The stored JSON value, or `default` |
 | `settings.set` | `key`, `value` (`null` deletes) | `key`, `value`. `ui.theme` must name a theme |
 
-Known keys: `ui.theme` (theme id), `device.id` (set by the core).
+Known keys: `ui.theme` (theme id), `device.id` (set by the core), `cache.home.<tab>` (the last home rows, set by
+the core).

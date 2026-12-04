@@ -5,7 +5,9 @@
 #include <vector>
 
 #include "finstack/http.hpp"
+#include "finstack/media.hpp"
 #include "finstack/model.hpp"
+#include "finstack/playback.hpp"
 
 namespace finstack {
 
@@ -16,27 +18,78 @@ struct SignInResult {
     std::string token;
 };
 
+// A Quick Connect request: the code to type on a device that is already signed in, and the secret this device
+// polls with.
+struct QuickConnectCode {
+    std::string code;
+    std::string secret;
+};
+
 // One server type. Adding a server to Finstack means writing one of these; screens do not change.
+//
+// Every call that reaches the server throws Error (Network, Http, Auth, NotFound, Parse, Unsupported). Calls a
+// server type can't do throw Unsupported; the defaults below do exactly that, so a new connector can start small.
 class Connector {
 public:
     virtual ~Connector() = default;
 
     virtual ServerKind kind() const = 0;
 
-    // Asks the server at this exact base URL who it is. Throws Error (Network, Http, Parse, Unsupported).
+    // ---------------------------------------------------------------- servers and sign-in
+
+    // Asks the server at this exact base URL who it is.
     virtual ServerInfo probe(const std::string& baseUrl) = 0;
 
     virtual SignInResult signIn(const ServerInfo& server, const std::string& username,
                                 const std::string& password) = 0;
 
+    // Quick Connect: sign in by approving a code on a device that is already signed in.
+    virtual bool quickConnectEnabled(const ServerInfo& server);
+    virtual QuickConnectCode quickConnectStart(const ServerInfo& server);
+    // True once the code has been approved.
+    virtual bool quickConnectCheck(const ServerInfo& server, const std::string& secret);
+    virtual SignInResult quickConnectSignIn(const ServerInfo& server, const std::string& secret);
+
     // Tells the server the token is no longer needed. Failures are ignored by callers.
     virtual void signOut(const Session& session) = 0;
+
+    // ---------------------------------------------------------------- libraries
 
     // The user's top-level libraries, with their tab assigned.
     virtual std::vector<Library> libraries(const Session& session) = 0;
 
     // The artwork URL for a library ("" when none). Width in pixels, 0 for the original size.
     virtual std::string libraryImageUrl(const Session& session, const Library& library, int width) = 0;
+
+    // ---------------------------------------------------------------- browsing
+
+    virtual ItemPage items(const Session& session, const ItemQuery& query);
+    // One item with everything about it: people, studios, its files and their tracks, chapters.
+    virtual MediaItem item(const Session& session, const std::string& id);
+    // Started and not finished (Continue watching / listening). audio: songs and audiobooks instead of video.
+    virtual std::vector<MediaItem> resume(const Session& session, int limit, bool audio);
+    // The next episode of each show in progress; one show only when seriesId is given.
+    virtual std::vector<MediaItem> nextUp(const Session& session, int limit, const std::string& seriesId);
+    // Newest in a library (episodes are grouped into their show).
+    virtual std::vector<MediaItem> latest(const Session& session, const std::string& libraryId, int limit);
+    virtual std::vector<MediaItem> seasons(const Session& session, const std::string& seriesId);
+    // A show's episodes, in order; one season only when seasonId is given.
+    virtual std::vector<MediaItem> episodes(const Session& session, const std::string& seriesId,
+                                            const std::string& seasonId);
+    virtual std::vector<MediaItem> similar(const Session& session, const std::string& id, int limit);
+    // Genre names in a library (for the filter list).
+    virtual std::vector<std::string> genres(const Session& session, const std::string& parentId,
+                                            const std::vector<ItemType>& types);
+
+    // Returns the item's user data after the change.
+    virtual UserData setPlayed(const Session& session, const std::string& id, bool played);
+    virtual UserData setFavorite(const Session& session, const std::string& id, bool favorite);
+
+    // ---------------------------------------------------------------- playback
+
+    virtual PlaybackInfo playbackInfo(const Session& session, const PlaybackRequest& request);
+    // Failures are the caller's to ignore: a lost report must never stop playback.
+    virtual void report(const Session& session, const PlaybackReport& report);
 };
 
 // Picks the tab for a Jellyfin/Emby library from its collection type and name. Mixed libraries whose names say

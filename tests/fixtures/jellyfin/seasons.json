@@ -1,0 +1,16 @@
+{
+  "Items": [
+    { "Name": "Specials", "Id": "5ea00000000000000000000000000000", "Type": "Season", "IndexNumber": 0,
+      "SeriesId": "5e000000000000000000000000000001", "SeriesName": "Breaking Bad", "SeriesPrimaryImageTag": "sp1",
+      "UserData": { "UnplayedItemCount": 2, "Played": false, "IsFavorite": false, "PlayCount": 0,
+                    "PlaybackPositionTicks": 0 },
+      "ImageTags": {} },
+    { "Name": "Season 1", "Id": "5ea00000000000000000000000000001", "Type": "Season", "IndexNumber": 1,
+      "SeriesId": "5e000000000000000000000000000001", "SeriesName": "Breaking Bad", "SeriesPrimaryImageTag": "sp1",
+      "ChildCount": 7,
+      "UserData": { "UnplayedItemCount": 0, "Played": true, "IsFavorite": false, "PlayCount": 0,
+                    "PlaybackPositionTicks": 0 },
+      "ImageTags": { "Primary": "s1p" } }
+  ],
+  "TotalRecordCount": 2, "StartIndex": 0
+}

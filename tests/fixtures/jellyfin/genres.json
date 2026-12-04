@@ -1,0 +1,2 @@
+{ "Items": [ { "Name": "Comedy", "Id": "g1", "Type": "Genre" }, { "Name": "Horror", "Id": "g2", "Type": "Genre" } ],
+  "TotalRecordCount": 2, "StartIndex": 0 }

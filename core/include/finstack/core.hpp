@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "finstack/connector.hpp"
@@ -48,6 +49,16 @@ public:
 private:
     using Handler = std::function<Json(const Json&)>;
     void registerCommands();
+    void registerMediaCommands();
+
+    // One signed-in account, ready to talk to its server.
+    struct Open {
+        Account account;
+        Session session;
+        std::unique_ptr<Connector> connector;
+    };
+    Open open(const std::string& accountId);
+    std::optional<Library> cachedLibrary(const std::string& accountId, const std::string& libraryId);
 
     HttpTransport& http();
     SecretStore& secrets();

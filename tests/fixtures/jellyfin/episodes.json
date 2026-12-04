@@ -1,0 +1,19 @@
+{
+  "Items": [
+    { "Name": "Good Cop Bad Cop", "Id": "e00000000000000000000000000000a0", "Type": "Episode", "IndexNumber": 1,
+      "ParentIndexNumber": 0, "SeriesId": "5e000000000000000000000000000001", "SeasonId": "5ea00000000000000000000000000000",
+      "UserData": { "Played": false, "PlaybackPositionTicks": 0, "IsFavorite": false, "PlayCount": 0 },
+      "ImageTags": {} },
+    { "Name": "Pilot", "Id": "e00000000000000000000000000000a1", "Type": "Episode", "IndexNumber": 1,
+      "ParentIndexNumber": 1, "SeriesId": "5e000000000000000000000000000001", "SeasonId": "5ea00000000000000000000000000001",
+      "RunTimeTicks": 34800000000,
+      "UserData": { "Played": true, "PlaybackPositionTicks": 0, "IsFavorite": false, "PlayCount": 1 },
+      "ImageTags": { "Primary": "pa1" } },
+    { "Name": "Cat's in the Bag...", "Id": "e00000000000000000000000000000a2", "Type": "Episode", "IndexNumber": 2,
+      "IndexNumberEnd": 3, "ParentIndexNumber": 1, "SeriesId": "5e000000000000000000000000000001",
+      "SeasonId": "5ea00000000000000000000000000001", "RunTimeTicks": 28800000000,
+      "UserData": { "Played": false, "PlaybackPositionTicks": 0, "IsFavorite": false, "PlayCount": 0 },
+      "ImageTags": { "Primary": "pa2" } }
+  ],
+  "TotalRecordCount": 3, "StartIndex": 0
+}

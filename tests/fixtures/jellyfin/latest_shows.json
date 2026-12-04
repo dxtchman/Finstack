@@ -1,0 +1,7 @@
+[
+  { "Name": "Severance", "Id": "5e000000000000000000000000000002", "Type": "Series", "ProductionYear": 2022,
+    "ChildCount": 2, "Status": "Continuing",
+    "UserData": { "UnplayedItemCount": 3, "Played": false, "IsFavorite": false, "PlayCount": 0,
+                  "PlaybackPositionTicks": 0 },
+    "ImageTags": { "Primary": "sv1" }, "BackdropImageTags": [] }
+]

@@ -1,0 +1,22 @@
+{
+  "Items": [
+    { "Name": "Alien", "ServerId": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "Id": "0a1b2c3d4e5f60718293a4b5c6d7e8f1",
+      "SortName": "alien", "OriginalTitle": "Alien", "PremiereDate": "1979-05-25T00:00:00.0000000Z",
+      "CriticRating": 98, "OfficialRating": "R", "CommunityRating": 8.5, "RunTimeTicks": 70176000000,
+      "ProductionYear": 1979, "IsFolder": false, "Type": "Movie", "Overview": "In space, no one can hear you scream.",
+      "Genres": ["Horror", "Science Fiction"], "DateCreated": "2024-03-01T10:00:00.0000000Z",
+      "UserData": { "PlaybackPositionTicks": 0, "PlayCount": 2, "IsFavorite": true, "Played": true,
+                    "LastPlayedDate": "2025-10-31T21:00:00.0000000Z", "Key": "348" },
+      "PrimaryImageAspectRatio": 0.6666666666666666, "MediaType": "Video",
+      "ImageTags": { "Primary": "p1", "Logo": "l1", "Thumb": "t1" }, "BackdropImageTags": ["b1"] },
+    { "Name": "Amélie 🎬", "ServerId": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "Id": "0a1b2c3d4e5f60718293a4b5c6d7e8f2",
+      "SortName": "amelie", "OriginalTitle": "Le Fabuleux Destin d'Amélie Poulain",
+      "PremiereDate": "2001-04-25T00:00:00.0000000Z", "RunTimeTicks": 73200000000, "IsFolder": false,
+      "Type": "Movie", "Genres": ["Comedy", "Romance"],
+      "UserData": { "PlaybackPositionTicks": 18000000000, "PlayCount": 0, "IsFavorite": false, "Played": false,
+                    "PlayedPercentage": 24.59 },
+      "MediaType": "Video", "ImageTags": { "Primary": "p2" }, "BackdropImageTags": [] }
+  ],
+  "TotalRecordCount": 212,
+  "StartIndex": 40
+}

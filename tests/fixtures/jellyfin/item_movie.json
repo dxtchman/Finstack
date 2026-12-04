@@ -1,0 +1,39 @@
+{
+  "Name": "Alien", "ServerId": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "Id": "0a1b2c3d4e5f60718293a4b5c6d7e8f1",
+  "SortName": "alien", "PremiereDate": "1979-05-25T00:00:00.0000000Z", "OfficialRating": "R",
+  "CommunityRating": 8.5, "CriticRating": 98, "RunTimeTicks": 70176000000, "ProductionYear": 1979,
+  "Type": "Movie", "IsFolder": false, "MediaType": "Video", "Container": "mkv",
+  "Overview": "In space, no one can hear you scream.", "Taglines": ["In space no one can hear you scream."],
+  "Genres": ["Horror", "Science Fiction"], "Studios": [{ "Name": "20th Century Fox", "Id": "s1" }],
+  "RemoteTrailers": [{ "Url": "https://www.youtube.com/watch?v=LjLamj-b0I8" }],
+  "People": [
+    { "Name": "Sigourney Weaver", "Id": "f00d", "Role": "Ellen Ripley", "Type": "Actor", "PrimaryImageTag": "pw" },
+    { "Name": "Ridley Scott", "Id": "beef", "Role": "Director", "Type": "Director" }
+  ],
+  "Chapters": [
+    { "StartPositionTicks": 0, "Name": "Opening" },
+    { "StartPositionTicks": 6000000000, "Name": "The signal" }
+  ],
+  "MediaSources": [
+    { "Protocol": "File", "Id": "0a1b2c3d4e5f60718293a4b5c6d7e8f1", "Type": "Default", "Container": "mkv",
+      "Size": 31457280000, "Name": "Alien (1979) - 2160p", "Bitrate": 58000000, "RunTimeTicks": 70176000000,
+      "SupportsDirectPlay": true, "SupportsDirectStream": true, "SupportsTranscoding": true,
+      "DefaultAudioStreamIndex": 1, "DefaultSubtitleStreamIndex": -1,
+      "MediaStreams": [
+        { "Codec": "hevc", "Type": "Video", "Index": 0, "Width": 3840, "Height": 2160, "BitDepth": 10,
+          "BitRate": 52000000, "VideoRange": "HDR", "VideoRangeType": "HDR10", "IsDefault": true,
+          "DisplayTitle": "4K HEVC HDR10" },
+        { "Codec": "truehd", "Type": "Audio", "Index": 1, "Language": "eng", "Channels": 8, "IsDefault": true,
+          "DisplayTitle": "English - TRUEHD - 7.1 - Default" },
+        { "Codec": "ac3", "Type": "Audio", "Index": 2, "Language": "fre", "Channels": 6,
+          "DisplayTitle": "French - Dolby Digital - 5.1" },
+        { "Codec": "PGSSUB", "Type": "Subtitle", "Index": 3, "Language": "eng", "IsForced": true,
+          "DisplayTitle": "English (Forced) - PGSSUB" },
+        { "Codec": "subrip", "Type": "Subtitle", "Index": 4, "Language": "spa", "IsExternal": true,
+          "DisplayTitle": "Spanish - SUBRIP - External" },
+        { "Codec": "mjpeg", "Type": "EmbeddedImage", "Index": 5 }
+      ] }
+  ],
+  "UserData": { "PlaybackPositionTicks": 0, "PlayCount": 2, "IsFavorite": true, "Played": true },
+  "ImageTags": { "Primary": "p1", "Logo": "l1" }, "BackdropImageTags": ["b1", "b2"]
+}

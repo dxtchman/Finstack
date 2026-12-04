@@ -1,0 +1,14 @@
+{
+  "Items": [
+    { "Name": "Ozymandias", "Id": "e00000000000000000000000000000e1", "Type": "Episode", "IndexNumber": 14,
+      "ParentIndexNumber": 5, "SeriesName": "Breaking Bad", "SeriesId": "5e000000000000000000000000000001",
+      "SeasonId": "5ea00000000000000000000000000005", "SeasonName": "Season 5", "RunTimeTicks": 28200000000,
+      "UserData": { "PlaybackPositionTicks": 9000000000, "PlayedPercentage": 31.9, "Played": false,
+                    "IsFavorite": false, "PlayCount": 0 },
+      "MediaType": "Video", "ImageTags": { "Primary": "ep1" }, "SeriesPrimaryImageTag": "sp1",
+      "ParentBackdropItemId": "5e000000000000000000000000000001", "ParentBackdropImageTags": ["sb1"],
+      "ParentThumbItemId": "5e000000000000000000000000000001", "ParentThumbImageTag": "st1",
+      "ParentLogoItemId": "5e000000000000000000000000000001", "ParentLogoImageTag": "sl1" }
+  ],
+  "TotalRecordCount": 1, "StartIndex": 0
+}

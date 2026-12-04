@@ -1,0 +1,16 @@
+{
+  "MediaSources": [
+    { "Protocol": "File", "Id": "0a1b2c3d4e5f60718293a4b5c6d7e8f1", "Container": "mkv", "Size": 31457280000,
+      "Name": "Alien (1979) - 2160p", "Bitrate": 58000000, "RunTimeTicks": 70176000000,
+      "SupportsDirectPlay": true, "SupportsDirectStream": true, "SupportsTranscoding": true,
+      "DefaultAudioStreamIndex": 1,
+      "MediaStreams": [
+        { "Codec": "hevc", "Type": "Video", "Index": 0, "Width": 3840, "Height": 2160, "VideoRangeType": "HDR10" },
+        { "Codec": "truehd", "Type": "Audio", "Index": 1, "Language": "eng", "Channels": 8, "IsDefault": true },
+        { "Codec": "subrip", "Type": "Subtitle", "Index": 4, "Language": "spa", "IsExternal": true,
+          "DeliveryMethod": "External",
+          "DeliveryUrl": "/Videos/0a1b2c3d4e5f60718293a4b5c6d7e8f1/0a1b2c3d4e5f60718293a4b5c6d7e8f1/Subtitles/4/0/Stream.srt" }
+      ] }
+  ],
+  "PlaySessionId": "9f8e7d6c5b4a39281706f5e4d3c2b1a0"
+}

@@ -10,6 +10,7 @@
 #include "finstack/log.hpp"
 #include "finstack/theme.hpp"
 #include "finstack/version.hpp"
+#include "params.hpp"
 #include "sonica/sonica.h"
 
 #if defined(__APPLE__)
@@ -39,22 +40,10 @@ long long nowSeconds() {
         .count();
 }
 
-const Json& requireField(const Json& params, const char* key) {
-    if (!params.is_object() || !params.contains(key) || params[key].is_null())
-        throw Error(ErrorCode::InvalidArgument, std::string("Missing parameter \"") + key + "\"");
-    return params[key];
-}
+using params::optString;
+using params::requireString;
 
-std::string requireString(const Json& params, const char* key) {
-    const Json& v = requireField(params, key);
-    if (!v.is_string()) throw Error(ErrorCode::InvalidArgument, std::string("\"") + key + "\" must be text");
-    return v.get<std::string>();
-}
-
-std::string optString(const Json& params, const char* key, const std::string& fallback = {}) {
-    if (!params.is_object() || !params.contains(key) || !params[key].is_string()) return fallback;
-    return params[key].get<std::string>();
-}
+const Json& requireField(const Json& p, const char* key) { return params::required(p, key); }
 
 ServerInfo serverFromJson(const Json& j) {
     ServerInfo s;
@@ -252,6 +241,21 @@ Session Core::session(const Account& a) {
     if (!token || token->empty())
         throw Error(ErrorCode::Auth, "Signed out of " + a.server.name + ". Sign in again.");
     return Session{a.server, a.userId, *token};
+}
+
+Core::Open Core::open(const std::string& accountId) {
+    if (accountId.empty()) throw Error(ErrorCode::InvalidArgument, "Missing parameter \"accountId\"");
+    Open o;
+    o.account = account(accountId);
+    o.session = session(o.account);
+    o.connector = connectorFor(o.account.server.kind);
+    return o;
+}
+
+std::optional<Library> Core::cachedLibrary(const std::string& accountId, const std::string& libraryId) {
+    for (auto& l : cachedLibraries(accountId))
+        if (l.id == libraryId) return l;
+    return std::nullopt;
 }
 
 void Core::saveLibraries(const std::string& accountId, const std::vector<Library>& libraries) {
@@ -483,6 +487,8 @@ void Core::registerCommands() {
         for (const auto& s : validateTheme(requireField(p, "theme"))) problems.push_back(s);
         return Json{{"valid", problems.empty()}, {"problems", problems}};
     };
+
+    registerMediaCommands();
 
     // ---- settings
     commands_["settings.get"] = [this](const Json& p) {

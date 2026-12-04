@@ -61,6 +61,8 @@ add_library(finstack_core STATIC
     src/http.cpp
     src/http_builtin.cpp
     src/jellyfin.cpp
+    src/media.cpp
+    src/media_commands.cpp
     src/log.cpp
     src/model.cpp
     src/theme.cpp

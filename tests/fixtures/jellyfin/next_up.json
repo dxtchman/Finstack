@@ -1,0 +1,10 @@
+{
+  "Items": [
+    { "Name": "Granite State", "Id": "e00000000000000000000000000000e2", "Type": "Episode", "IndexNumber": 15,
+      "ParentIndexNumber": 5, "SeriesName": "Breaking Bad", "SeriesId": "5e000000000000000000000000000001",
+      "SeasonId": "5ea00000000000000000000000000005", "RunTimeTicks": 45000000000,
+      "UserData": { "PlaybackPositionTicks": 0, "Played": false, "IsFavorite": false, "PlayCount": 0 },
+      "MediaType": "Video", "ImageTags": { "Primary": "ep2" }, "SeriesPrimaryImageTag": "sp1" }
+  ],
+  "TotalRecordCount": 1, "StartIndex": 0
+}
