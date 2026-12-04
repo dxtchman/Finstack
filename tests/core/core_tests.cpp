@@ -256,3 +256,38 @@ TEST_CASE("finstack.h with the host's HTTP and secret store") {
     CHECK(g_secrets.empty());
     fs_core_destroy(core);
 }
+
+TEST_CASE("Quick Connect: show a code, approve it elsewhere, signed in") {
+    Fixture f;
+    Json found = f.ok("server.discover", {{"address", "192.168.1.20"}});
+    CHECK(f.ok("auth.quickConnect.available", {{"server", found}})["available"] == true);
+
+    Json start = f.ok("auth.quickConnect.start", {{"server", found}});
+    CHECK(start["code"] == "482913");
+    CHECK(start["server"]["url"] == "http://192.168.1.20:8096");
+    CHECK(f.server.last("/QuickConnect/Initiate").method == "POST");
+    const std::string secret = start["secret"];
+
+    // Not approved yet: nothing stored.
+    CHECK(f.ok("auth.quickConnect.check", {{"server", start["server"]}, {"secret", secret}})["approved"] == false);
+    CHECK(f.ok("accounts.list").empty());
+
+    f.server.quickConnectApproved = true;
+    Json done = f.ok("auth.quickConnect.check", {{"server", start["server"]}, {"secret", secret}});
+    CHECK(done["approved"] == true);
+    CHECK(done["account"]["userName"] == "andy");
+    CHECK(f.ok("accounts.list").size() == 1);
+    CHECK(tabIds(f.ok("tabs.available")) == std::vector<std::string>{"movies_tv", "music", "games", "profile"});
+
+    // A code that ran out.
+    CHECK(f.fail("auth.quickConnect.check", {{"server", found}, {"secret", "old"}})["code"] == "not_found");
+    CHECK(f.fail("auth.quickConnect.check", {{"server", found}})["code"] == "invalid_argument");
+}
+
+TEST_CASE("Quick Connect on Jellyfin 10.8 starts with a GET") {
+    Fixture f;
+    f.server.quickConnectGetOnly = true;
+    Json start = f.ok("auth.quickConnect.start", {{"address", "192.168.1.20"}});
+    CHECK(start["code"] == "482913");
+    CHECK(f.server.last("/QuickConnect/Initiate").method == "GET");
+}

@@ -34,6 +34,9 @@ Every platform talks to the core with `fs_core_call(core, "<command>", "<params 
 |---|---|---|
 | `server.discover` | `address`: what the person typed ("192.168.1.20", "media.example.com", a full URL) | A server: `kind`, `kindName`, `id`, `name`, `version`, `product`, `url`, plus `supported` and `note` (why not, when unsupported) |
 | `auth.signIn` | `server` (from `server.discover`) or `address`; `username`; `password` | The account. Also caches its libraries, so `tabs.available` is right straight away |
+| `auth.quickConnect.available` | `server` or `address` | `available`: whether the server has Quick Connect turned on |
+| `auth.quickConnect.start` | `server` or `address` | `code` (show it large), `secret` (keep it for checking), `server` |
+| `auth.quickConnect.check` | `server`, `secret` | `approved`; once approved, also `account`: the sign-in is finished as with `auth.signIn`. Poll every few seconds; a code that ran out (about 10 minutes) is `not_found` |
 | `accounts.list` | none | Accounts: `id`, `server`, `userId`, `userName`, `createdAt` |
 | `accounts.remove` | `accountId` | `removed`. Signs out on the server, forgets the token and the cached libraries |
 

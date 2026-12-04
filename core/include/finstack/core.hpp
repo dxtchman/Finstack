@@ -67,6 +67,10 @@ private:
     Session session(const Account& account);
     std::vector<Account> accounts();
     void saveLibraries(const std::string& accountId, const std::vector<Library>& libraries);
+    // The server named by a command's "server" (from server.discover) or "address" parameter, checked usable.
+    ServerInfo serverParam(const Json& p);
+    // Stores a signed-in account and its token, and caches its libraries.
+    Account finishSignIn(Connector& connector, const SignInResult& r);
     std::vector<Library> cachedLibraries(const std::string& accountId);
 
     Json getSetting(const std::string& key, const Json& fallback);

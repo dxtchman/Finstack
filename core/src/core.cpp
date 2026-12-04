@@ -269,6 +269,46 @@ void Core::saveLibraries(const std::string& accountId, const std::vector<Library
     });
 }
 
+ServerInfo Core::serverParam(const Json& p) {
+    ServerInfo server;
+    if (p.is_object() && p.contains("server") && p["server"].is_object())
+        server = serverFromJson(p["server"]);
+    else
+        server = discoverServer(http(), identity_, requireString(p, "address"));
+    if (server.url.empty()) throw Error(ErrorCode::InvalidArgument, "The server has no address");
+    if (!isSupported(server.kind)) throw Error(ErrorCode::Unsupported, supportNote(server.kind));
+    return server;
+}
+
+Account Core::finishSignIn(Connector& connector, const SignInResult& r) {
+    Account a;
+    a.server = r.server;
+    a.userId = r.userId;
+    a.userName = r.userName;
+    a.id = (a.server.id.empty() ? a.server.url : a.server.id) + "." + a.userId;
+    a.createdAt = nowSeconds();
+
+    db_->run(std::string("INSERT INTO accounts(") + kAccountColumns +
+                 ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                 "server_name = excluded.server_name, server_url = excluded.server_url, "
+                 "server_version = excluded.server_version, server_product = excluded.server_product, "
+                 "user_name = excluded.user_name",
+             {a.id, serverKindId(a.server.kind), a.server.id, a.server.name, a.server.url, a.server.version,
+              a.server.product, a.userId, a.userName, static_cast<std::int64_t>(a.createdAt)});
+    secrets().put("token." + a.id, r.token);
+    log::info(kTag, "Signed in to " + a.server.name + " as " + a.userName);
+
+    // Fetch the libraries now, so the bottom bar is right the moment sign-in finishes.
+    try {
+        auto libs = connector.libraries(Session{a.server, a.userId, r.token});
+        for (auto& l : libs) l.accountId = a.id;
+        saveLibraries(a.id, libs);
+    } catch (const Error& e) {
+        log::warn(kTag, std::string("Signed in, but the libraries didn't load: ") + e.what());
+    }
+    return account(a.id);
+}
+
 std::vector<Library> Core::cachedLibraries(const std::string& accountId) {
     std::vector<Library> out;
     for (const auto& r : db_->query("SELECT id, name, collection_type, tab, image_tag, sort_index FROM libraries "
@@ -348,44 +388,32 @@ void Core::registerCommands() {
     };
 
     commands_["auth.signIn"] = [this](const Json& p) {
-        ServerInfo server;
-        if (p.contains("server") && p["server"].is_object()) {
-            server = serverFromJson(p["server"]);
-        } else {
-            server = discoverServer(http(), identity_, requireString(p, "address"));
-        }
-        if (server.url.empty()) throw Error(ErrorCode::InvalidArgument, "The server has no address");
-        if (!isSupported(server.kind)) throw Error(ErrorCode::Unsupported, supportNote(server.kind));
-
+        ServerInfo server = serverParam(p);
         auto connector = connectorFor(server.kind);
         SignInResult r = connector->signIn(server, requireString(p, "username"), optString(p, "password"));
+        return toJson(finishSignIn(*connector, r));
+    };
 
-        Account a;
-        a.server = r.server;
-        a.userId = r.userId;
-        a.userName = r.userName;
-        a.id = (a.server.id.empty() ? a.server.url : a.server.id) + "." + a.userId;
-        a.createdAt = nowSeconds();
+    // Quick Connect: the app shows a code, the person approves it on a device that is already signed in, and the
+    // app's polling of auth.quickConnect.check then finishes the sign-in.
+    commands_["auth.quickConnect.available"] = [this](const Json& p) {
+        ServerInfo server = serverParam(p);
+        return Json{{"available", connectorFor(server.kind)->quickConnectEnabled(server)}};
+    };
 
-        db_->run(std::string("INSERT INTO accounts(") + kAccountColumns +
-                     ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
-                     "server_name = excluded.server_name, server_url = excluded.server_url, "
-                     "server_version = excluded.server_version, server_product = excluded.server_product, "
-                     "user_name = excluded.user_name",
-                 {a.id, serverKindId(a.server.kind), a.server.id, a.server.name, a.server.url, a.server.version,
-                  a.server.product, a.userId, a.userName, static_cast<std::int64_t>(a.createdAt)});
-        secrets().put("token." + a.id, r.token);
-        log::info(kTag, "Signed in to " + a.server.name + " as " + a.userName);
+    commands_["auth.quickConnect.start"] = [this](const Json& p) {
+        ServerInfo server = serverParam(p);
+        QuickConnectCode c = connectorFor(server.kind)->quickConnectStart(server);
+        return Json{{"code", c.code}, {"secret", c.secret}, {"server", toJson(server)}};
+    };
 
-        // Fetch the libraries now, so the bottom bar is right the moment sign-in finishes.
-        try {
-            auto libs = connector->libraries(Session{a.server, a.userId, r.token});
-            for (auto& l : libs) l.accountId = a.id;
-            saveLibraries(a.id, libs);
-        } catch (const Error& e) {
-            log::warn(kTag, std::string("Signed in, but the libraries didn't load: ") + e.what());
-        }
-        return toJson(account(a.id));
+    commands_["auth.quickConnect.check"] = [this](const Json& p) {
+        ServerInfo server = serverParam(p);
+        const std::string secret = requireString(p, "secret");
+        auto connector = connectorFor(server.kind);
+        if (!connector->quickConnectCheck(server, secret)) return Json{{"approved", false}};
+        SignInResult r = connector->quickConnectSignIn(server, secret);
+        return Json{{"approved", true}, {"account", toJson(finishSignIn(*connector, r))}};
     };
 
     commands_["accounts.list"] = [this](const Json&) {

@@ -25,6 +25,9 @@ data class FoundServer(val json: JSONObject) {
     val note: String get() = json.optString("note")
 }
 
+/** A Quick Connect request: [code] to show, [secret] and [server] to check with. */
+data class QuickConnectRequest(val code: String, val secret: String, val server: JSONObject)
+
 data class ThemeChoice(val id: String, val name: String, val tagline: String, val spec: ThemeSpec)
 
 /**
@@ -91,6 +94,29 @@ class AppModel(private val core: FinstackCore) {
         loadAccounts()
         loadLibraries(refresh = false)
         addingServer = false
+    }
+
+    /** Whether the server lets people sign in by approving a code; false when it can't be asked. */
+    suspend fun quickConnectAvailable(server: FoundServer): Boolean = try {
+        core.obj("auth.quickConnect.available", JSONObject().put("server", server.json)).optBoolean("available")
+    } catch (e: CoreException) {
+        false
+    }
+
+    suspend fun quickConnectStart(server: FoundServer): QuickConnectRequest {
+        val r = core.obj("auth.quickConnect.start", JSONObject().put("server", server.json))
+        return QuickConnectRequest(r.optString("code"), r.optString("secret"), r.optJSONObject("server") ?: server.json)
+    }
+
+    /** True once the code was approved and the account is signed in. Throws when the code ran out. */
+    suspend fun quickConnectCheck(request: QuickConnectRequest): Boolean {
+        val r = core.obj("auth.quickConnect.check",
+            JSONObject().put("server", request.server).put("secret", request.secret))
+        if (!r.optBoolean("approved")) return false
+        loadAccounts()
+        loadLibraries(refresh = false)
+        addingServer = false
+        return true
     }
 
     suspend fun signOut(accountId: String) {

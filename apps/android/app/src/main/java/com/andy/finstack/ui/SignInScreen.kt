@@ -27,12 +27,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,10 +43,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -57,7 +62,51 @@ fun SignInScreen(model: AppModel) {
     var found by remember { mutableStateOf<FoundServer?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var quickConnect by remember { mutableStateOf(false) }
+    var request by remember { mutableStateOf<QuickConnectRequest?>(null) }
     val canCancel = model.accounts.isNotEmpty()
+
+    // Once a server is found, ask whether it offers Quick Connect.
+    LaunchedEffect(found) {
+        quickConnect = false
+        request = null
+        val server = found
+        if (server != null && server.supported) quickConnect = model.quickConnectAvailable(server)
+    }
+
+    // While a code is showing, check every few seconds whether it was approved.
+    LaunchedEffect(request) {
+        val r = request ?: return@LaunchedEffect
+        while (true) {
+            delay(3000)
+            try {
+                if (model.quickConnectCheck(r)) {
+                    request = null
+                    return@LaunchedEffect
+                }
+            } catch (e: Exception) {
+                error = e.message
+                request = null
+                return@LaunchedEffect
+            }
+        }
+    }
+
+    fun startQuickConnect() {
+        val server = found ?: return
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                request = model.quickConnectStart(server)
+            } catch (e: Exception) {
+                error = e.message
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     BackHandler(enabled = canCancel) { model.addingServer = false }
 
@@ -150,7 +199,10 @@ fun SignInScreen(model: AppModel) {
                     }
                 } else {
                     ServerCard(server)
-                    if (server.supported) {
+                    val pending = request
+                    if (pending != null) {
+                        QuickConnectCard(pending.code) { request = null }
+                    } else if (server.supported) {
                         OutlinedTextField(
                             value = username,
                             onValueChange = { username = it; error = null },
@@ -183,6 +235,16 @@ fun SignInScreen(model: AppModel) {
                             if (busy) CircularProgressIndicator(Modifier.size(22.dp),
                                 color = theme.onAccent.toColor(), strokeWidth = 2.dp)
                             else Text("Sign in")
+                        }
+                        if (quickConnect) {
+                            OutlinedButton(
+                                onClick = { startQuickConnect() },
+                                enabled = !busy,
+                                shape = buttonShape,
+                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
+                            ) {
+                                Text("Use Quick Connect", color = theme.text.toColor())
+                            }
                         }
                     }
                 }
@@ -219,6 +281,44 @@ private fun ServerCard(server: FoundServer) {
                     Text(server.note, style = MaterialTheme.typography.bodyMedium, color = theme.text.toColor(),
                         modifier = Modifier.padding(top = 8.dp))
                 }
+            }
+        }
+    }
+}
+
+/** The code to approve on a device that is already signed in, shown while the screen waits for it. */
+@Composable
+private fun QuickConnectCard(code: String, onCancel: () -> Unit) {
+    val theme = LocalTheme.current
+    Surface(
+        color = theme.surface.toColor(),
+        shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(8f).dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+    ) {
+        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Quick Connect code", style = MaterialTheme.typography.titleSmall, color = theme.textDim.toColor())
+            Text(
+                code.chunked(3).joinToString(" "),
+                fontSize = 44.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 4.sp,
+                color = theme.accent.toColor(),
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+            Text(
+                "On a phone, TV or browser that's already signed in, open your profile, choose Quick Connect " +
+                    "and enter this code.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = theme.text.toColor(),
+            )
+            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = theme.accent.toColor(), strokeWidth = 2.dp)
+                Text("Waiting for approval", style = MaterialTheme.typography.bodySmall,
+                    color = theme.textDim.toColor())
+            }
+            TextButton(onClick = onCancel, modifier = Modifier.padding(top = 4.dp)) {
+                Text("Use a password instead", color = theme.textDim.toColor())
             }
         }
     }
