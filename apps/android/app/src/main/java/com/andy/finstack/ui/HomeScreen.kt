@@ -90,32 +90,53 @@ fun HomeScreen(model: AppModel) {
     val top = model.pages.lastOrNull()
     BackHandler(enabled = top != null) { model.back() }
     if (top != null) {
-        when (top) {
-            is LibraryPage -> LibraryScreen(model, top)
-            is DetailsPage -> DetailsScreen(model, top)
-            is SearchPage -> SearchScreen(model, top)
-            is PlayerPage -> PlayerScreen(model, top)
+        // The song playing stays at the bottom of every page but the players and the queue.
+        val mini = model.playback.musicActive && top !is PlayerPage && top !is NowPlayingPage && top !is QueuePage
+        Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (top) {
+                    is LibraryPage -> LibraryScreen(model, top)
+                    is DetailsPage -> DetailsScreen(model, top)
+                    is SearchPage -> SearchScreen(model, top)
+                    is PlayerPage -> PlayerScreen(model, top)
+                    is AlbumPage -> AlbumScreen(model, top)
+                    is ArtistPage -> ArtistScreen(model, top)
+                    is NowPlayingPage -> NowPlayingScreen(model)
+                    is QueuePage -> QueueScreen(model, top)
+                }
+            }
+            if (mini) MiniPlayer(model, Modifier.navigationBarsPadding())
         }
         return
     }
+    val music = selected.id == "music"
 
     Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
         Column(Modifier.fillMaxSize()) {
-            Header(selected.title, refreshing = model.refreshing, showRefresh = selected.id != "profile",
+            // On the Music tab, Refresh copies the music library again.
+            Header(selected.title, refreshing = if (music) model.musicSync != null else model.refreshing,
+                showRefresh = selected.id != "profile",
                 onSearch = if (selected.id == "movies_tv") ({ model.open(SearchPage()) }) else null) {
-                scope.launch { model.refresh() }
+                scope.launch { if (music) model.syncMusic() else model.refresh() }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (selected.id) {
                     "profile" -> ProfileTab(model)
                     "movies_tv" -> MoviesTvTab(model)
+                    "music" -> MusicTab(model)
                     else -> LibraryTab(model, selected.id)
                 }
             }
-            if (!theme.floatingBar) BottomBar(tabs, selected.id) { chosen = it }
+            if (!theme.floatingBar) {
+                MiniPlayer(model)
+                BottomBar(tabs, selected.id) { chosen = it }
+            }
         }
         if (theme.floatingBar) {
-            Box(Modifier.align(Alignment.BottomCenter)) { BottomBar(tabs, selected.id) { chosen = it } }
+            Column(Modifier.align(Alignment.BottomCenter)) {
+                MiniPlayer(model, Modifier.padding(horizontal = 8.dp))
+                BottomBar(tabs, selected.id) { chosen = it }
+            }
         }
     }
 }
@@ -319,6 +340,15 @@ private fun ProfileTab(model: AppModel) {
         SectionTitle("Theme")
         for (choice in model.themes) {
             ThemeRow(choice, selected = choice.id == theme.id) { scope.launch { model.chooseTheme(choice.id) } }
+        }
+
+        SectionTitle("Playback")
+        PlaybackSettings(model)
+        if (model.musicAccount != null) {
+            SectionTitle("Sound")
+            SoundSettings(model)
+            SectionTitle("Music library")
+            MusicLibrarySettings(model)
         }
 
         SectionTitle("About")
