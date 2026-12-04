@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only what shows before Compose draws: the screens take their colours from the Finstack theme. -->
+    <style name="Theme.Finstack" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/finstack_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

@@ -1,0 +1,349 @@
+package com.andy.finstack.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.andy.finstack.core.FinstackCore
+import kotlinx.coroutines.launch
+
+fun tabIcon(id: String): ImageVector = when (id) {
+    "movies_tv" -> Icons.Filled.Movie
+    "music" -> Icons.Filled.MusicNote
+    "books" -> Icons.AutoMirrored.Filled.MenuBook
+    "games" -> Icons.Filled.SportsEsports
+    "photos" -> Icons.Filled.PhotoLibrary
+    "drive" -> Icons.Filled.Folder
+    else -> Icons.Filled.Person
+}
+
+@Composable
+fun HomeScreen(model: AppModel) {
+    val theme = LocalTheme.current
+    val scope = rememberCoroutineScope()
+    var chosen by rememberSaveable { mutableStateOf("") }
+    val tabs = model.tabs
+    // The first tab with content until the person picks one; a tab that disappears falls back the same way.
+    val selected = tabs.firstOrNull { it.id == chosen } ?: tabs.first()
+
+    Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+        Column(Modifier.fillMaxSize()) {
+            Header(selected.title, refreshing = model.refreshing, showRefresh = selected.id != "profile") {
+                scope.launch { model.refresh() }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (selected.id == "profile") ProfileTab(model) else LibraryTab(model, selected.id)
+            }
+            if (!theme.floatingBar) BottomBar(tabs, selected.id) { chosen = it }
+        }
+        if (theme.floatingBar) {
+            Box(Modifier.align(Alignment.BottomCenter)) { BottomBar(tabs, selected.id) { chosen = it } }
+        }
+    }
+}
+
+@Composable
+private fun Header(title: String, refreshing: Boolean, showRefresh: Boolean, onRefresh: () -> Unit) {
+    val theme = LocalTheme.current
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, color = theme.text.toColor(),
+            modifier = Modifier.weight(1f))
+        if (showRefresh) {
+            if (refreshing) {
+                CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), color = theme.accent.toColor(),
+                    strokeWidth = 2.dp)
+            } else {
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = theme.textDim.toColor())
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The bottom bar: one item per tab that has content, Profile last. When there are more than fit, it scrolls
+ * sideways. Cinema draws it edge to edge; Glass and Wave float it.
+ */
+@Composable
+private fun BottomBar(tabs: List<TabUi>, selected: String, onSelect: (String) -> Unit) {
+    val theme = LocalTheme.current
+    val shape = RoundedCornerShape(theme.barRadius.dp)
+    val surface = theme.surface.toColor().copy(alpha = if (theme.glass) 0.82f else 1f)
+    val outer = if (theme.floatingBar) Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)
+    else Modifier
+
+    Box(outer) {
+        Surface(
+            color = surface,
+            shape = if (theme.floatingBar) shape else RoundedCornerShape(0.dp),
+            border = if (theme.glass) BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)) else null,
+            modifier = if (theme.floatingBar) Modifier.shadow(12.dp, shape) else Modifier,
+        ) {
+            BoxWithConstraints(Modifier.fillMaxWidth().then(
+                if (theme.floatingBar) Modifier else Modifier.navigationBarsPadding()
+            )) {
+                val minItem = 76.dp
+                val itemWidth: Dp = if (maxWidth / tabs.size >= minItem) maxWidth / tabs.size else minItem
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                    for (tab in tabs) {
+                        BarItem(tab, tab.id == selected, itemWidth) { onSelect(tab.id) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BarItem(tab: TabUi, selected: Boolean, width: Dp, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    Column(
+        Modifier.width(width).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .then(if (selected) Modifier.background(theme.accentBrush(alpha = 0.24f)) else Modifier)
+                .padding(horizontal = 18.dp, vertical = 5.dp),
+        ) {
+            Icon(tabIcon(tab.id), contentDescription = null,
+                tint = if (selected) theme.text.toColor() else theme.textDim.toColor())
+        }
+        Text(
+            tab.title,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) theme.text.toColor() else theme.textDim.toColor(),
+            maxLines = 1,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- a content tab: its libraries
+
+@Composable
+private fun LibraryTab(model: AppModel, tab: String) {
+    val theme = LocalTheme.current
+    val libraries = model.librariesFor(tab)
+    val bottomRoom = if (theme.floatingBar) 120.dp else 16.dp
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 160.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomRoom),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        if (model.libraryProblems.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) { ProblemBanner(model.libraryProblems) }
+        }
+        items(libraries, key = { it.accountId + "/" + it.id }) { library -> LibraryCard(library, tab) }
+        if (libraries.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text("Nothing here yet.", color = theme.textDim.toColor(), modifier = Modifier.padding(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProblemBanner(problems: List<String>) {
+    val theme = LocalTheme.current
+    Surface(color = theme.surfaceHigh.toColor(), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text("Showing saved libraries", style = MaterialTheme.typography.titleSmall, color = theme.text.toColor())
+            for (p in problems) {
+                Text(p, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryCard(library: LibraryUi, tab: String) {
+    val theme = LocalTheme.current
+    val shape = RoundedCornerShape(theme.cardRadius.dp)
+    Column {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .then(if (theme.glow) Modifier.shadow(10.dp, shape, ambientColor = theme.accent.toColor(),
+                    spotColor = theme.accent.toColor()) else Modifier)
+                .clip(shape)
+                .background(theme.surfaceHigh.toColor()),
+            contentAlignment = Alignment.Center,
+        ) {
+            RemoteImage(library.imageUrl, contentDescription = library.name, modifier = Modifier.fillMaxSize()) {
+                Icon(tabIcon(tab), contentDescription = null, tint = theme.textDim.toColor(),
+                    modifier = Modifier.size(36.dp))
+            }
+        }
+        Text(library.name, style = MaterialTheme.typography.titleSmall, color = theme.text.toColor(), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+        Text(library.serverName, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+// ---------------------------------------------------------------- Profile
+
+@Composable
+private fun ProfileTab(model: AppModel) {
+    val theme = LocalTheme.current
+    val scope = rememberCoroutineScope()
+    val bottomRoom = if (theme.floatingBar) 120.dp else 24.dp
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = bottomRoom),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SectionTitle("Servers")
+        for (account in model.accounts) {
+            Surface(color = theme.surface.toColor(), shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(8f).dp)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(account.serverName, style = MaterialTheme.typography.titleMedium,
+                            color = theme.text.toColor())
+                        Text("${account.userName}  ·  ${account.serverKind} ${account.serverVersion}",
+                            style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
+                        Text(account.serverUrl, style = MaterialTheme.typography.bodySmall,
+                            color = theme.textDim.toColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { scope.launch { model.signOut(account.id) } }) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out",
+                            tint = theme.textDim.toColor())
+                    }
+                }
+            }
+        }
+        Button(
+            onClick = { model.addingServer = true },
+            shape = RoundedCornerShape(theme.buttonRadius.coerceAtMost(28f).dp),
+            colors = ButtonDefaults.buttonColors(containerColor = theme.accent.toColor(),
+                contentColor = theme.onAccent.toColor()),
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Add a server")
+        }
+
+        SectionTitle("Theme")
+        for (choice in model.themes) {
+            ThemeRow(choice, selected = choice.id == theme.id) { scope.launch { model.chooseTheme(choice.id) } }
+        }
+
+        SectionTitle("About")
+        val about = model.about
+        Text(
+            buildString {
+                append("Finstack ${FinstackCore.version}")
+                if (about != null) {
+                    append("\n${about.optString("audioEngine")}  ·  SQLite ${about.optString("sqlite")}")
+                    append("\nThis device: ${about.optString("deviceName")}")
+                }
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = theme.textDim.toColor(),
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, color = LocalTheme.current.text.toColor(),
+        modifier = Modifier.padding(top = 12.dp))
+}
+
+@Composable
+private fun ThemeRow(choice: ThemeChoice, selected: Boolean, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    val t = choice.spec
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(theme.surface.toColor())
+            .then(if (selected) Modifier.border(2.dp, theme.accent.toColor(), shape) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // A tiny preview: the theme's background, a card, and its accent.
+        Box(Modifier.size(width = 64.dp, height = 44.dp).clip(RoundedCornerShape(8.dp)).background(t.backgroundBrush())) {
+            Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(width = 30.dp, height = 18.dp)
+                .clip(RoundedCornerShape(t.cardRadius.coerceAtMost(6f).dp)).background(t.surfaceHigh.toColor()))
+            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(14.dp).clip(CircleShape)
+                .background(t.accentBrush()))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(choice.name, style = MaterialTheme.typography.titleSmall, color = theme.text.toColor())
+            Text(choice.tagline, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
+        }
+        if (selected) Text("In use", style = MaterialTheme.typography.labelSmall, color = theme.accent.toColor())
+    }
+}

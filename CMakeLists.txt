@@ -26,6 +26,7 @@ option(FINSTACK_WITH_HTTPLIB "Built-in HTTP(S) client (cpp-httplib + OpenSSL)" $
 option(FINSTACK_BUILD_TESTS "Build the tests" ${_fs_desktop})
 option(FINSTACK_BUILD_TOOLS "Build finstack-cli" ${_fs_desktop})
 option(FINSTACK_BUILD_AUDIO_TESTS "Also build Sonica's sound tests" ${_fs_desktop})
+option(FINSTACK_BUILD_JNI_HOSTTEST "Build the Android JNI layer for this computer's JVM (apps/android/hosttest)" OFF)
 
 if(FINSTACK_BUILD_TESTS OR FINSTACK_BUILD_AUDIO_TESTS)
     enable_testing()
@@ -46,6 +47,8 @@ add_subdirectory(core)
 
 if(ANDROID)
     add_subdirectory(apps/android/native)
+elseif(FINSTACK_BUILD_JNI_HOSTTEST)
+    add_subdirectory(apps/android/hosttest)
 endif()
 
 if(FINSTACK_BUILD_TOOLS)

@@ -1,0 +1,84 @@
+package com.andy.finstack
+
+import com.andy.finstack.core.CoreException
+import com.andy.finstack.core.FinstackCore
+import com.andy.finstack.core.HttpBridge
+import com.andy.finstack.ui.ThemeSpec
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.File
+
+class AppUnitTests {
+    /** The repository's theme files, read the same way the core compiles them in. */
+    private fun themeFile(id: String): JSONObject {
+        var dir: File? = File("").absoluteFile
+        while (dir != null && !File(dir, "themes/$id.json").exists()) dir = dir.parentFile
+        requireNotNull(dir) { "themes/$id.json not found above ${File("").absolutePath}" }
+        return JSONObject(File(dir, "themes/$id.json").readText())
+    }
+
+    @Test
+    fun hexColors() {
+        assertEquals(0xFFE23B3BL, ThemeSpec.parseHexColor("#E23B3B"))
+        assertEquals(0x80112233L, ThemeSpec.parseHexColor("#80112233"))
+        assertNull(ThemeSpec.parseHexColor("E23B3B"))
+        assertNull(ThemeSpec.parseHexColor("#E23B3"))
+        assertNull(ThemeSpec.parseHexColor("#GGGGGG"))
+    }
+
+    @Test
+    fun builtInThemesParse() {
+        val cinema = ThemeSpec.fromJson(themeFile("cinema"))
+        assertEquals("cinema", cinema.id)
+        assertEquals(0xFFE23B3BL, cinema.accent)
+        assertFalse(cinema.floatingBar)
+        assertEquals(800, cinema.headingWeight)
+
+        val glass = ThemeSpec.fromJson(themeFile("glass"))
+        assertTrue(glass.glass)
+        assertTrue(glass.floatingBar)
+        assertEquals(3, glass.backgroundGradient.size)
+        assertEquals(listOf(0f, 0.55f, 1f), glass.backgroundStops)
+
+        val wave = ThemeSpec.fromJson(themeFile("wave"))
+        assertEquals(listOf(0xFFB66CF0L, 0xFF00A4DCL), wave.accentGradient)
+        assertTrue(wave.glow)
+        assertEquals(16f, wave.cardRadius)
+    }
+
+    @Test
+    fun missingThemeValuesFallBack() {
+        val t = ThemeSpec.fromJson(JSONObject().put("id", "x").put("colors", JSONObject().put("accent", "nope")))
+        assertEquals(ThemeSpec.Default.accent, t.accent)
+        assertEquals(ThemeSpec.Default.background, t.background)
+    }
+
+    @Test
+    fun coreReplies() {
+        val obj = FinstackCore.parseReply("""{"ok":true,"result":{"a":1}}""") as JSONObject
+        assertEquals(1, obj.getInt("a"))
+        val arr = FinstackCore.parseReply("""{"ok":true,"result":[1,2]}""") as JSONArray
+        assertEquals(2, arr.length())
+        assertNull(FinstackCore.parseReply("""{"ok":true,"result":null}"""))
+        try {
+            FinstackCore.parseReply("""{"ok":false,"error":{"code":"auth","message":"Wrong username or password"}}""")
+            fail("expected CoreException")
+        } catch (e: CoreException) {
+            assertEquals("auth", e.code)
+            assertEquals("Wrong username or password", e.message)
+        }
+    }
+
+    @Test
+    fun headerLines() {
+        val pairs = HttpBridge.parseHeaderLines("Authorization: MediaBrowser Token=\"x\"\r\nAccept:application/json\n\nbad")
+        assertEquals(listOf("Authorization" to "MediaBrowser Token=\"x\"", "Accept" to "application/json"), pairs)
+        assertEquals("A: 1\nB: 2", HttpBridge.joinHeaderLines(listOf("A" to "1", "B" to "2")))
+    }
+}

@@ -1,6 +1,7 @@
 # Finstack on every push and pull request.
 #
-#   linux     GCC: the core, its tests (with Sonica's sound tests), finstack-cli
+#   linux     GCC: the core, its tests (with Sonica's sound tests), finstack-cli, and the Android JNI layer
+#             checked on the runner's JVM (apps/android/hosttest)
 #   windows   MSVC, OpenSSL from vcpkg: the same
 #   macos     Apple Silicon, Homebrew OpenSSL: the same
 #   ios       the core for the iPhone, built only (CI can't run iPhone code): proves it compiles and links
@@ -62,6 +63,9 @@ jobs:
           "$cli" --data "$RUNNER_TEMP/cli" tabs
           # Nothing listens on port 1: a clear network error, not a crash.
           if "$cli" --data "$RUNNER_TEMP/cli" find 127.0.0.1:1; then exit 1; fi
+
+      - name: The Android JNI layer on this computer's JVM
+        run: apps/android/hosttest/run.sh "$RUNNER_TEMP/hosttest"
 
       - uses: actions/upload-artifact@v7
         with:

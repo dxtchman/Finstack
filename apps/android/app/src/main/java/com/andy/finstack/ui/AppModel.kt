@@ -1,0 +1,144 @@
+package com.andy.finstack.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.andy.finstack.core.CoreException
+import com.andy.finstack.core.FinstackCore
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class AccountUi(val id: String, val userName: String, val serverName: String, val serverUrl: String,
+                     val serverKind: String, val serverVersion: String)
+
+data class TabUi(val id: String, val title: String, val libraryCount: Int)
+
+data class LibraryUi(val accountId: String, val id: String, val name: String, val serverName: String,
+                     val tab: String, val imageUrl: String)
+
+data class FoundServer(val json: JSONObject) {
+    val name: String get() = json.optString("name")
+    val kindName: String get() = json.optString("kindName")
+    val version: String get() = json.optString("version")
+    val url: String get() = json.optString("url")
+    val supported: Boolean get() = json.optBoolean("supported")
+    val note: String get() = json.optString("note")
+}
+
+data class ThemeChoice(val id: String, val name: String, val tagline: String, val spec: ThemeSpec)
+
+/**
+ * Everything the screens show, read from the core. One for the whole app (it survives rotation); every
+ * function runs core calls off the main thread and updates state on return.
+ */
+class AppModel(private val core: FinstackCore) {
+    var started by mutableStateOf(false)
+        private set
+    var theme by mutableStateOf(ThemeSpec.Default)
+        private set
+    var themes by mutableStateOf<List<ThemeChoice>>(emptyList())
+        private set
+    var accounts by mutableStateOf<List<AccountUi>>(emptyList())
+        private set
+    var tabs by mutableStateOf(listOf(TabUi("profile", "Profile", 0)))
+        private set
+    var libraries by mutableStateOf<List<LibraryUi>>(emptyList())
+        private set
+    var libraryProblems by mutableStateOf<List<String>>(emptyList())
+        private set
+    var refreshing by mutableStateOf(false)
+        private set
+    var about by mutableStateOf<JSONObject?>(null)
+        private set
+
+    /** Shows the sign-in screen over Home ("Add a server"). */
+    var addingServer by mutableStateOf(false)
+
+    suspend fun start() {
+        if (started) return
+        theme = ThemeSpec.fromJson(core.obj("themes.current"))
+        val list = core.array("themes.list")
+        themes = (0 until list.length()).map { i ->
+            val t = list.getJSONObject(i)
+            val id = t.optString("id")
+            ThemeChoice(id, t.optString("name"), t.optString("tagline"),
+                ThemeSpec.fromJson(core.obj("themes.get", JSONObject().put("id", id))))
+        }
+        about = core.obj("core.info")
+        loadAccounts()
+        loadLibraries(refresh = false)
+        started = true
+        // Then quietly check the servers for changes.
+        if (accounts.isNotEmpty()) refresh()
+    }
+
+    suspend fun refresh() {
+        refreshing = true
+        try {
+            loadLibraries(refresh = true)
+        } finally {
+            refreshing = false
+        }
+    }
+
+    /** Throws CoreException with a message to show. */
+    suspend fun discover(address: String): FoundServer =
+        FoundServer(core.obj("server.discover", JSONObject().put("address", address)))
+
+    suspend fun signIn(server: FoundServer, username: String, password: String) {
+        core.obj("auth.signIn", JSONObject().put("server", server.json).put("username", username)
+            .put("password", password))
+        loadAccounts()
+        loadLibraries(refresh = false)
+        addingServer = false
+    }
+
+    suspend fun signOut(accountId: String) {
+        core.call("accounts.remove", JSONObject().put("accountId", accountId))
+        loadAccounts()
+        loadLibraries(refresh = false)
+    }
+
+    suspend fun chooseTheme(id: String) {
+        core.call("settings.set", JSONObject().put("key", "ui.theme").put("value", id))
+        theme = ThemeSpec.fromJson(core.obj("themes.current"))
+    }
+
+    fun librariesFor(tab: String): List<LibraryUi> = libraries.filter { it.tab == tab }
+
+    private suspend fun loadAccounts() {
+        val list = core.array("accounts.list")
+        accounts = (0 until list.length()).map { i ->
+            val a = list.getJSONObject(i)
+            val s = a.optJSONObject("server") ?: JSONObject()
+            AccountUi(a.optString("id"), a.optString("userName"), s.optString("name"), s.optString("url"),
+                s.optString("kindName"), s.optString("version"))
+        }
+    }
+
+    private suspend fun loadLibraries(refresh: Boolean) {
+        val result = try {
+            core.obj("libraries.list", JSONObject().put("refresh", refresh).put("imageWidth", 640))
+        } catch (e: CoreException) {
+            libraryProblems = listOf(e.message ?: e.code)
+            return
+        }
+        val list: JSONArray = result.optJSONArray("libraries") ?: JSONArray()
+        libraries = (0 until list.length()).map { i ->
+            val l = list.getJSONObject(i)
+            LibraryUi(l.optString("accountId"), l.optString("id"), l.optString("name"), l.optString("serverName"),
+                l.optString("tab"), l.optString("imageUrl"))
+        }
+        val errors = result.optJSONArray("errors") ?: JSONArray()
+        libraryProblems = (0 until errors.length()).map { i ->
+            val e = errors.getJSONObject(i)
+            val server = accounts.firstOrNull { it.id == e.optString("accountId") }?.serverName ?: "A server"
+            "$server: ${e.optString("message")}"
+        }
+        val t = core.obj("tabs.available").optJSONArray("tabs") ?: JSONArray()
+        tabs = (0 until t.length()).map { i ->
+            val o = t.getJSONObject(i)
+            TabUi(o.optString("id"), o.optString("title"), o.optInt("libraryCount"))
+        }
+    }
+}

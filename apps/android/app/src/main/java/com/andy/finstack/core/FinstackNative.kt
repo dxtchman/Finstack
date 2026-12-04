@@ -1,0 +1,19 @@
+package com.andy.finstack.core
+
+/**
+ * The C++ core (libfinstack.so, built from core/ and apps/android/native/). Strings cross as UTF-8 byte arrays.
+ * Use [FinstackCore] rather than this directly.
+ */
+object FinstackNative {
+    init {
+        System.loadLibrary("finstack")
+    }
+
+    @JvmStatic external fun version(): ByteArray
+    @JvmStatic external fun setLogLevel(level: Int)
+    @JvmStatic external fun create(configJson: ByteArray): Long
+    @JvmStatic external fun destroy(handle: Long)
+    @JvmStatic external fun setHttp(handle: Long, bridge: HttpBridge?)
+    @JvmStatic external fun setSecrets(handle: Long, bridge: SecretBridge?)
+    @JvmStatic external fun call(handle: Long, method: ByteArray, paramsJson: ByteArray): ByteArray
+}
