@@ -114,6 +114,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // The media session: notification, lock screen, headphone buttons (the core does the playing).
+    implementation("androidx.media3:media3-session:1.5.1")
 
     testImplementation("junit:junit:4.13.2")
     // The real org.json for unit tests (Android's copy is only stubs off the phone).
