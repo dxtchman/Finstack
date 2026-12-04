@@ -855,7 +855,9 @@ private:
             m.bitrate = num(st, "BitRate");
             m.videoRange = str(st, "VideoRange");
             m.videoRangeType = str(st, "VideoRangeType");
-            if (m.kind == MediaStream::Kind::Subtitle && m.isExternal) {
+            // External files, and subtitles a converted stream leaves out (the server sends them on their own).
+            if (m.kind == MediaStream::Kind::Subtitle &&
+                (m.isExternal || (str(st, "DeliveryMethod") == "External" && !str(st, "DeliveryUrl").empty()))) {
                 std::string url = str(st, "DeliveryUrl");
                 if (url.empty()) {
                     const std::string format = m.codec == "subrip" || m.codec.empty() ? "srt" : m.codec;
