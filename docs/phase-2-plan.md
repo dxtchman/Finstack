@@ -1,0 +1,65 @@
+# Phase 2 plan: the order of work
+
+Phase 2's checklist is in [roadmap.md](roadmap.md). This page says what gets built in what order, and why.
+
+The reference for the Music tab is the Sonica app, [dxtchman/sonica](https://github.com/dxtchman/sonica)
+(package `com.andy.sonica`). It has about 14,000 lines of logic and 9,000 lines of screens. Its sound chain is
+already C++ in `core/audio` (bit-identical, with golden tests). Everything else is still Kotlin there.
+[dxtchman/sonica-cpp](https://github.com/dxtchman/sonica-cpp)'s `docs/port-map/` maps every Sonica feature to the
+module it becomes. Read the matching page before porting a feature.
+
+Rules for the port:
+
+- Logic goes in the core, as `music.*` commands (and new areas where they fit), listed in
+  [core-commands.md](core-commands.md). The Compose screens draw what the core says.
+- Storage is the core's SQLite database, not Sonica's JSON files. Each new table gets a new migration.
+- The features that need the PC go through Sidecar: DJ voices, karaoke stems, the sound map, credits and
+  merging taste across devices. Without it they switch off quietly, as in Sonica.
+- Each step ends with it working on the phone, then a roadmap tick.
+
+## Order
+
+1. **Speed (done).** Connections reused, home rows asked for together and drawn from last time's copy, artwork
+   kept on the phone, the library copied four pages at a time with retries. The rest of speed comes with step 2:
+   copying only what changed.
+2. **The library.**
+   - Copy only what changed since last time (`MinDateLastSaved`), plus a full copy now and then to catch
+     deletions.
+   - Playlists (yours and the server's), Folders and Genres.
+   - Sorting and the letter scrubber.
+   - Smart lists: Favorites, Recently added, Recently played, Most played, Downloaded.
+   - Favorites both ways, plays reported to the server.
+   - The Music tab usable while the library copies.
+3. **Now playing as Sonica has it.**
+   - Tinted by the album art (the colour is picked in the core).
+   - Swipe to change songs.
+   - Synced lyrics: the server's first, then LRCLIB, with tap-to-seek.
+   - The waveform seek bar, read from the analyzer's `analysis.json` and waves file, else measured on the phone.
+4. **Playback.** Speed and pitch, skip silence, the sleep timer (fade out, or stop at the end of the song), a
+   separate stream quality on mobile data.
+5. **Sound.**
+   - EQ with 10, 15 and 31 bands, presets and your own (the DSP is already in `core/audio`; this is settings and
+     screens).
+   - Prevent clipping and the limiter.
+   - Headphone correction (AutoEQ).
+   - Karaoke: the on-device vocal cut, then Sidecar's stems.
+   - Room Tune: the phone records, the core measures.
+6. **For You.**
+   - The listening log and taste model.
+   - The daylist, mood mixes, song radio, Instant mix and the taste page.
+   - Block and dislike, honoured by every mix.
+7. **Automix and the DJ.**
+   - Beat analysis (read from the analyzer, else measured on the phone) and beat-matched blends in the player.
+   - The DJ Deck and DJ voices through Sidecar.
+8. **The rest of Sonica.** Stats and Wrapped; importing history, liked songs and playlists from other apps;
+   podcasts; internet radio; credits and artist info.
+9. **More servers.** These don't depend on the steps above, so they can be built alongside them.
+   - Emby (close to Jellyfin)
+   - Navidrome and any Subsonic server
+   - Plex (a code at plex.tv/link)
+   - Silo
+   - Then several servers at once: Continue watching, Next up and search merged across them.
+10. **Android.** Downloads and an offline mode, Chromecast, Android Auto, the theme editor and per-tab themes.
+
+Phase 2 is done when one phone plays from Jellyfin, Plex and Navidrome in one session and the Music tab does
+everything the Sonica app does.
