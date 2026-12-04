@@ -101,6 +101,63 @@ Jellyfin 10.9 and later are asked at their current addresses (`/Items?userId=`, 
 `/UserPlayedItems`...); a server that answers 404 is asked again at the older `/Users/{userId}/...` address, so
 10.8 works too.
 
+## Music
+
+The core keeps its own copy of each music library (artists, albums, songs) so browsing is instant and works
+offline; `music.sync` refreshes it. Songs, albums and artists come back as `MediaItem`s (see Movies/TV), without
+the details-only fields. A song's `normalizationGain` (dB, when the server measured it) drives volume leveling.
+
+| Command | Params | Result |
+|---|---|---|
+| `music.sync` | `accountId`, `libraryId` (optional: every music library) | As `music.status`. Replaces the copy in one go, 500 at a time; sends `music.sync` events as it goes |
+| `music.status` | `accountId` | `libraries` (`libraryId`, `syncedAt` (unix seconds), `artists`, `albums`, `songs`), and the totals `artists`, `albums`, `songs` |
+| `music.artists` | `accountId`; optional `favorite`, `search`, `descending`, `start`, `limit` (1–1000, default 100) | `items`, `total`, `start`. Album artists, by name |
+| `music.albums` | `accountId`; optional `sortBy` (`name`, `artist`, `year`, `dateAdded`, `random`), `descending`, `artistId`, `favorite`, `search`, `start`, `limit` | `items`, `total`, `start` |
+| `music.songs` | `accountId`; optional `sortBy` (`name`, `album`, `artist`, `dateAdded`, `playCount`, `random`), `descending`, `albumId`, `artistId`, `favorite`, `search`, `start`, `limit` | `items`, `total`, `start` |
+| `music.album` | `accountId`, `id` | `album`, `songs` (by disc and track) |
+| `music.artist` | `accountId`, `id` | `artist`, `albums` (their own, newest first), `appearsOn` (others' albums they're on), `topSongs` (most played) |
+| `music.search` | `accountId`, `query`, `limit` (default 20 per group) | `artists`, `albums`, `songs` |
+
+Playing. Which songs: `albumId`, `artistId` or `ids` (songs missing from the copy are asked of the server). The
+queue survives a restart (setting `music.queue`); the player picks it up paused where it left off.
+
+| Command | Params | Result |
+|---|---|---|
+| `music.play` | `accountId`, which songs, optional `start` (index) or `startId` (song id), `shuffle` | The state. Replaces the queue. Shuffle with no song picked starts anywhere |
+| `music.state` | none | The state (below) |
+| `music.pause`, `music.resume`, `music.toggle` | none | The state |
+| `music.next` | none | The state |
+| `music.previous` | none | The state. More than 3 seconds in, back to the start of the song; otherwise the song before |
+| `music.seek` | `positionMs` | The state |
+| `music.stop` | none | The state. Stops and tells the server; the queue stays |
+| `music.jump` | `entryId` | The state. Plays that queue entry; `not_found` if it isn't there |
+| `music.queue` | none | The queue (below) |
+| `music.queue.add` | `accountId`, which songs, `next` (default false: at the end) | The queue |
+| `music.queue.move` | `from`, `to`: positions in the order shown | The queue. Works while shuffled: it moves the song in the shuffled order |
+| `music.queue.remove` | `entryId` | The queue. Removing the song playing moves on to the next |
+| `music.queue.clear` | none | The queue: only the song playing is left |
+| `music.setShuffle` | `on` | The state. On: the song playing stays, everything else is mixed up after it. Off: back to the order it was added in, carrying on from the song playing |
+| `music.setRepeat` | `mode`: `off`, `all`, `one` | The state |
+| `music.settings.get` | none | The audio settings (below) |
+| `music.settings.set` | any of the audio settings | The audio settings. Only what's given changes; applied straight away |
+
+The state: `playing`, `buffering`, `positionMs` (now: screens move it on themselves while `playing`), `durationMs`,
+`entryId`, `song` (or `null`), `index` (in the queue's order), `count`, `hasNext`, `shuffle`, `repeat`, `volume`,
+`format` (the song as decoded, e.g. "FLAC 24-bit 96 kHz" or "MP3 320 kbps"), `output` (the device), and `blend` while two songs
+overlap (`fromEntryId`, `toEntryId`, `progress` 0–1, `style`), else `null`.
+
+The queue: `entries` (`entryId`, `song`) in play order (the shuffled order while shuffled), `current` (entry id),
+`index`, `shuffle`, `repeat`. The same song can be in it more than once; entries are told apart by `entryId`.
+
+The audio settings (setting `music.settings`): `crossfadeSec` (0–12, 0 = gapless), `crossfadeSameAlbum` (default
+false: songs from one album always play gapless), `automix` (beat-matched blends), `leveling` (`track` or `off`),
+`volume` (0–1), `sound`: `eq` (`on`, `bands`: 10 gains in dB, −12 to 12, at 31 Hz to 16 kHz, `preamp`, `bass`,
+`treble`), `mono`, `balance` (−1 to 1), `width` (0–2, 1 = as recorded), `crossfeed`.
+
+Songs that play through to the end, are skipped, paused or stopped are reported to the server (started, every 10
+seconds, paused, resumed, stopped) so play counts, "recently played" and resume points stay right everywhere. A
+song that can't be played is skipped, with a `music.error` event.
+
 ## Diagnostics
 
 | Command | Params | Result |
@@ -115,6 +172,10 @@ Each event has a type and JSON data.
 | Type | Data | When |
 |---|---|---|
 | `diagnostics.streamCheck` | as the command's result | A stream check finished |
+| `music.sync` | `accountId`, `libraryId`, `done`, `total` | Progress while a music library syncs |
+| `music.state` | as `music.state` | Something about playing changed: song, playing or paused, seek, buffering, shuffle, repeat |
+| `music.queue` | as `music.queue` | The queue changed |
+| `music.error` | `entryId`, `message` | A song couldn't be played (it's skipped) |
 
 ## Themes
 
@@ -133,4 +194,4 @@ Each event has a type and JSON data.
 | `settings.set` | `key`, `value` (`null` deletes) | `key`, `value`. `ui.theme` must name a theme |
 
 Known keys: `ui.theme` (theme id), `device.id` (set by the core), `cache.home.<tab>` (the last home rows, set by
-the core).
+the core), `music.settings` (the audio settings), `music.queue` (the saved queue, set by the core).
