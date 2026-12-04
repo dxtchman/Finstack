@@ -147,6 +147,7 @@ struct MediaItem {
     std::vector<NamedRef> artists;
     std::vector<NamedRef> albumArtists;
     std::optional<double> normalizationGain;  // dB, the server's loudness leveling for a song or album
+    std::string playlistItemId;  // a song inside a playlist: its entry there (the same song can be in twice)
 
     std::string mediaType;       // "Video", "Audio", ""
     std::string container;

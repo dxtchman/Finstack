@@ -572,6 +572,64 @@ public:
                               "/Users/" + urlEncode(session.userId) + "/FavoriteItems/" + urlEncode(id));
     }
 
+    // ---------------------------------------------------------------- playlists
+
+    std::vector<MediaItem> playlists(const Session& session, bool audio) override {
+        Query q;
+        q.add("userId", session.userId)
+            .add("includeItemTypes", "Playlist")
+            .flag("recursive", true)
+            .add("sortBy", "SortName")
+            .add("fields", "ChildCount,DateCreated,SortName")
+            .add("enableImageTypes", "Primary")
+            .add("imageTypeLimit", 1);
+        // Not filtered by media type: older playlists often don't say theirs. Each one's own type says it when it
+        // can; the caller looks inside the rest.
+        Json j = getJson(session, "/Items" + q.str(), "", "the playlists");
+        std::vector<MediaItem> out;
+        for (auto& p : parseList(session, arrayAt(j, "Items")))
+            if (p.mediaType.empty() || (p.mediaType == "Audio") == audio) out.push_back(std::move(p));
+        return out;
+    }
+
+    std::vector<MediaItem> playlistItems(const Session& session, const std::string& playlistId) override {
+        Query q;
+        q.add("userId", session.userId).add("fields", kLeanFields).add("enableImageTypes", "Primary")
+            .add("imageTypeLimit", 1);
+        Json j = getJson(session, "/Playlists/" + urlEncode(playlistId) + "/Items" + q.str(), "", "the playlist",
+                         kLeanTimeoutMs);
+        return parseList(session, arrayAt(j, "Items"));
+    }
+
+    std::string createPlaylist(const Session& session, const std::string& name,
+                               const std::vector<std::string>& itemIds) override {
+        Json body{{"Name", name}, {"Ids", itemIds}, {"UserId", session.userId}, {"MediaType", "Audio"}};
+        HttpResponse r = send(session, "POST", "/Playlists", body.dump());
+        check(r, "the new playlist");
+        const std::string id = str(parseBody(r, "the new playlist"), "Id");
+        if (id.empty()) throw Error(ErrorCode::Parse, "The server made the playlist but didn't say its id");
+        return id;
+    }
+
+    void addToPlaylist(const Session& session, const std::string& playlistId,
+                       const std::vector<std::string>& itemIds) override {
+        HttpResponse r = send(session, "POST", "/Playlists/" + urlEncode(playlistId) + "/Items" +
+                                                   Query().add("ids", join(itemIds, ",")).add("userId", session.userId).str());
+        check(r, "the playlist");
+    }
+
+    void removeFromPlaylist(const Session& session, const std::string& playlistId,
+                            const std::vector<std::string>& entryIds) override {
+        HttpResponse r = send(session, "DELETE", "/Playlists/" + urlEncode(playlistId) + "/Items" +
+                                                     Query().add("entryIds", join(entryIds, ",")).str());
+        check(r, "the playlist");
+    }
+
+    void deletePlaylist(const Session& session, const std::string& playlistId) override {
+        HttpResponse r = send(session, "DELETE", "/Items/" + urlEncode(playlistId));
+        check(r, "the playlist");
+    }
+
     // ---------------------------------------------------------------- playback
 
     PlaybackInfo playbackInfo(const Session& session, const PlaybackRequest& req) override {
@@ -780,6 +838,7 @@ private:
         m.criticRating = real(j, "CriticRating");
         m.runtimeMs = ticksToMs(num(j, "RunTimeTicks"));
         m.genres = strings(arrayAt(j, "Genres"));
+        m.playlistItemId = str(j, "PlaylistItemId");
         for (const Json& s : arrayAt(j, "Studios"))
             if (auto name = str(s, "Name"); !name.empty()) m.studios.push_back(name);
         m.seriesId = str(j, "SeriesId");

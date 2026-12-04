@@ -356,6 +356,16 @@ struct MusicPlayer::Impl {
                     jobs.push_back(reportJob(it->second, PlaybackReport::Event::Stop,
                                              done && it->second.runtimeMs > 0 ? it->second.runtimeMs : reportedPos,
                                              false));
+                    if (done && host.played) {
+                        const std::string account = it->second.accountId, item = it->second.itemId;
+                        jobs.push_back([this, account, item] {
+                            try {
+                                host.played(account, item);
+                            } catch (const std::exception& ex) {
+                                log::warn("music", std::string("Couldn't count the play: ") + ex.what());
+                            }
+                        });
+                    }
                 }
                 finished.erase(reportedEntry);
             }

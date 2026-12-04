@@ -60,8 +60,24 @@ public:
                               const std::vector<std::string>& ids);
     bool hasSongs(const std::string& accountId);
 
-    // How long the copy waits before asking again for a page that got no answer; it waits this, then twice
-    // and four times as long (then gives up). Tests make it short.
+    // The server's playlists of songs and what's in them, replacing the copy.
+    void syncPlaylists(Connector& connector, const Session& session, const std::string& accountId);
+    // One playlist again, after it was changed.
+    void syncPlaylist(Connector& connector, const Session& session, const std::string& accountId,
+                      const std::string& playlistId);
+    void forgetPlaylist(const std::string& accountId, const std::string& playlistId);
+    Json playlists(const std::string& accountId, const Json& p);
+    Json playlist(const std::string& accountId, const std::string& id);
+    // Every genre with how many songs and albums it has, most songs first.
+    Json genres(const std::string& accountId, const Json& p);
+    // Where each letter starts in a list sorted by name: [{letter, start}], "#" for digits and symbols.
+    Json letters(const std::string& accountId, const std::string& kind, const Json& p);
+    // Keeps the copy in step after the server was told.
+    void setFavorite(const std::string& accountId, const std::string& id, bool favorite);
+    void played(const std::string& accountId, const std::string& songId);
+
+    // How long the copy waits before asking again for a page that got no answer; each pause after is twice as
+    // long, five pauses in all (then it gives up). Tests make it short.
     void setRetryDelay(std::chrono::milliseconds first) { retryDelay_ = first; }
 
 private:
@@ -170,6 +186,8 @@ struct MusicHost {
     std::function<std::unique_ptr<ByteStream>(const std::string& url, const Headers& headers)> openStream;
     std::function<void(const std::string& type, const Json& data)> emit;
     std::function<void(const Json& saved)> saveQueue;
+    // A song played to its end (for the copy's play counts and Recently played).
+    std::function<void(const std::string& accountId, const std::string& itemId)> played;
 };
 
 class MusicPlayer {

@@ -85,6 +85,21 @@ public:
     virtual UserData setPlayed(const Session& session, const std::string& id, bool played);
     virtual UserData setFavorite(const Session& session, const std::string& id, bool favorite);
 
+    // ---------------------------------------------------------------- playlists
+
+    // The user's playlists of songs (audio true) or of videos.
+    virtual std::vector<MediaItem> playlists(const Session& session, bool audio);
+    // What's in a playlist, in order; each item's playlistItemId names its entry.
+    virtual std::vector<MediaItem> playlistItems(const Session& session, const std::string& playlistId);
+    // Returns the new playlist's id.
+    virtual std::string createPlaylist(const Session& session, const std::string& name,
+                                       const std::vector<std::string>& itemIds);
+    virtual void addToPlaylist(const Session& session, const std::string& playlistId,
+                               const std::vector<std::string>& itemIds);
+    virtual void removeFromPlaylist(const Session& session, const std::string& playlistId,
+                                    const std::vector<std::string>& entryIds);
+    virtual void deletePlaylist(const Session& session, const std::string& playlistId);
+
     // ---------------------------------------------------------------- playback
 
     virtual PlaybackInfo playbackInfo(const Session& session, const PlaybackRequest& request);

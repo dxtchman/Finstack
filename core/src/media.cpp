@@ -188,6 +188,7 @@ Json toJson(const MediaItem& m) {
         j["albumArtists"] = a;
     }
     if (m.normalizationGain) j["normalizationGain"] = *m.normalizationGain;
+    putString(j, "playlistItemId", m.playlistItemId);
     putString(j, "mediaType", m.mediaType);
     putString(j, "container", m.container);
     putString(j, "dateCreated", m.dateCreated);
@@ -277,6 +278,20 @@ std::vector<std::string> Connector::genres(const Session&, const std::string&, c
 }
 UserData Connector::setPlayed(const Session&, const std::string&, bool) { throw unsupported("mark items played"); }
 UserData Connector::setFavorite(const Session&, const std::string&, bool) { throw unsupported("keep favourites"); }
+std::vector<MediaItem> Connector::playlists(const Session&, bool) { return {}; }
+std::vector<MediaItem> Connector::playlistItems(const Session&, const std::string&) {
+    throw unsupported("open playlists");
+}
+std::string Connector::createPlaylist(const Session&, const std::string&, const std::vector<std::string>&) {
+    throw unsupported("make playlists");
+}
+void Connector::addToPlaylist(const Session&, const std::string&, const std::vector<std::string>&) {
+    throw unsupported("change playlists");
+}
+void Connector::removeFromPlaylist(const Session&, const std::string&, const std::vector<std::string>&) {
+    throw unsupported("change playlists");
+}
+void Connector::deletePlaylist(const Session&, const std::string&) { throw unsupported("delete playlists"); }
 PlaybackInfo Connector::playbackInfo(const Session&, const PlaybackRequest&) { throw unsupported("play this"); }
 void Connector::report(const Session&, const PlaybackReport&) {}
 

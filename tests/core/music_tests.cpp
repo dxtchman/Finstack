@@ -18,6 +18,8 @@ using namespace finstack;
 
 namespace {
 
+bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
+
 Json song(const std::string& id) { return Json{{"id", id}, {"name", id}, {"runtimeMs", 1000}}; }
 
 std::vector<Json> songs(int n) {
@@ -215,7 +217,9 @@ TEST_CASE("the music library is copied and browsed") {
     // 630 songs came in four pages of 200, asking only for what the lists need, with a minute to answer each.
     CHECK(f.server.count("/Items?") >= 5);
     CHECK(f.eventCount("music.sync") == 4);
-    const finstack::HttpRequest songsPage = f.server.last("/Items?");
+    finstack::HttpRequest songsPage;
+    for (const auto& r : f.server.seen)
+        if (r.url.find("includeItemTypes=Audio") != std::string::npos) songsPage = r;
     CHECK(songsPage.timeoutMs == 60000);
     CHECK(songsPage.url.find("limit=200") != std::string::npos);
     CHECK(songsPage.url.find("RecursiveItemCount") == std::string::npos);
@@ -273,12 +277,12 @@ TEST_CASE("the music library is copied and browsed") {
     CHECK(f.ok("music.songs", f.with({}))["total"] == 630);
     CHECK(f.fail("music.sync", f.with({{"libraryId", "nope"}}))["code"] == "not_found");
 
-    // A short dropout (a phone changing networks) is waited out: three pages in a row with no answer.
-    f.server.dropNext = 3;
+    // A short dropout (a phone changing networks) is waited out: five pages in a row with no answer.
+    f.server.dropNext = 5;
     CHECK(f.ok("music.sync", f.with({}))["songs"] == 630);
 
     // A copy that can't finish says which library and why, and the old copy stays.
-    f.server.dropNext = 4;
+    f.server.dropNext = 6;
     Json failed = f.fail("music.sync", f.with({}));
     CHECK(failed["code"] == "network");
     CHECK(failed["message"].get<std::string>().rfind("Couldn't copy Music: No answer from the server", 0) == 0);
@@ -299,7 +303,7 @@ TEST_CASE("copying the music library again asks only for what changed") {
     CHECK(status["songs"] == 630);
     CHECK(status["albums"] == 30);
     CHECK(status["artists"] == 6);
-    CHECK(requests() - before <= 6);
+    CHECK(requests() - before <= 7);  // and the playlists
     size_t askedForChanges = 0;
     for (const auto& r : f.server.seen)
         if (r.url.find("minDateLastSaved") != std::string::npos) askedForChanges++;
@@ -316,19 +320,101 @@ TEST_CASE("copying the music library again asks only for what changed") {
     size_t beforeDelete = requests();
     CHECK(f.ok("music.sync", f.with({}))["songs"] == 629);
     CHECK(f.ok("music.songs", f.with({{"albumId", "album-01"}, {"sortBy", "album"}}))["total"] == 20);
-    CHECK(requests() - beforeDelete <= 7);
+    CHECK(requests() - beforeDelete <= 8);
 
     // A song the copy missed (added while it ran) that doesn't look new: found by id and fetched.
     f.server.removed.clear();
     beforeDelete = requests();
     CHECK(f.ok("music.sync", f.with({}))["songs"] == 630);
     CHECK(f.ok("music.songs", f.with({{"albumId", "album-01"}, {"sortBy", "album"}}))["total"] == 21);
-    CHECK(requests() - beforeDelete <= 8);
+    CHECK(requests() - beforeDelete <= 9);
 
     // Asked for whole: everything is copied, whatever changed.
     const size_t beforeFull = requests();
     CHECK(f.ok("music.sync", f.with({{"full", true}}))["songs"] == 630);
     CHECK(requests() - beforeFull >= 5);
+}
+
+TEST_CASE("the library as Sonica has it: genres, smart lists, letters, folders and favourites") {
+    MusicFixture f;
+    REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
+
+    // Genres, most songs first: 20 Jazz albums, 10 Rock and Indie.
+    Json genres = f.ok("music.genres", f.with({}))["genres"];
+    REQUIRE(genres.size() == 3);
+    CHECK(genres[0]["name"] == "Jazz");
+    CHECK(genres[0]["songs"] == 420);
+    CHECK(genres[0]["albums"] == 20);
+    CHECK(genres[1]["songs"] == 210);
+    CHECK(f.ok("music.genres", f.with({{"sortBy", "name"}}))["genres"][0]["name"] == "Indie");
+    CHECK(f.ok("music.songs", f.with({{"genre", "Rock"}}))["total"] == 210);
+    CHECK(f.ok("music.albums", f.with({{"genre", "Indie"}}))["total"] == 10);
+    CHECK(f.ok("music.songs", f.with({{"genre", "Roc"}}))["total"] == 0);  // whole names only
+
+    // Smart lists.
+    CHECK(f.ok("music.songs", f.with({{"list", "favorites"}}))["total"] == 30);
+    Json recent = f.ok("music.songs", f.with({{"list", "recentlyPlayed"}, {"limit", 3}}));
+    CHECK(recent["total"] == 30);  // track 2 of every album has been played
+    CHECK(recent["items"][0]["userData"]["lastPlayed"].get<std::string>() >= recent["items"][1]["userData"]["lastPlayed"].get<std::string>());
+    Json most = f.ok("music.songs", f.with({{"list", "mostPlayed"}, {"limit", 1}}));
+    CHECK(most["items"][0]["userData"]["playCount"] == 4);
+    CHECK(f.ok("music.songs", f.with({{"list", "recentlyAdded"}}))["total"] == 630);
+    CHECK(f.fail("music.songs", f.with({{"list", "nope"}}))["code"] == "invalid_argument");
+
+    // Letters: where each starts in the name order.
+    Json letters = f.ok("music.letters", f.with({{"kind", "albums"}}))["letters"];
+    REQUIRE(letters.size() == 1);
+    CHECK(letters[0]["letter"] == "A");
+    CHECK(letters[0]["start"] == 0);
+    CHECK(f.fail("music.letters", f.with({{"kind", "cats"}}))["code"] == "invalid_argument");
+
+    // Folders, browsed on the server.
+    Json folders = f.ok("music.folders", f.with({}));
+    CHECK(folders["items"].size() == 6);
+    CHECK(folders["items"][0]["type"] == "folder");
+
+    // A favourite set from the phone reaches the server and the copy.
+    CHECK(f.ok("music.songs", f.with({{"favorite", true}, {"albumId", "album-04"}}))["total"] == 1);
+    Json fav = f.ok("music.setFavorite", f.with({{"id", "song-0402"}, {"favorite", true}}));
+    CHECK(fav["userData"]["favorite"] == true);
+    CHECK(f.server.last("/UserFavoriteItems/song-0402").method == "POST");
+    CHECK(f.ok("music.songs", f.with({{"favorite", true}, {"albumId", "album-04"}}))["total"] == 2);
+    Json album = f.ok("music.album", f.with({{"id", "album-04"}}));
+    CHECK(album["songs"][1]["userData"]["favorite"] == true);
+}
+
+TEST_CASE("playlists: copied with the library, made and changed on the server") {
+    MusicFixture f;
+    REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
+    Json lists = f.ok("music.playlists", f.with({}));
+    REQUIRE(lists["total"] == 2);
+    CHECK(lists["items"][0]["name"] == "Calm");
+    CHECK(lists["items"][1]["name"] == "Road trip");
+    CHECK(lists["items"][1]["childCount"] == 3);
+    CHECK(lists["items"][1]["runtimeMs"] == 3 * 800);
+
+    // The same song twice is two entries.
+    Json road = f.ok("music.playlist", f.with({{"id", "pl-road"}}));
+    REQUIRE(road["songs"].size() == 3);
+    CHECK(road["songs"][0]["id"] == "song-0101");
+    CHECK(road["songs"][2]["id"] == "song-0101");
+    CHECK(road["songs"][0]["playlistItemId"] == "e1");
+    CHECK(road["songs"][2]["playlistItemId"] == "e3");
+
+    // Made, added to, taken from and deleted.
+    Json made = f.ok("music.playlist.create", f.with({{"name", "Gym"}, {"ids", {"song-0505", "song-0606"}}}));
+    const std::string id = made["playlist"]["id"];
+    CHECK(made["playlist"]["name"] == "Gym");
+    CHECK(made["songs"].size() == 2);
+    Json added = f.ok("music.playlist.add", f.with({{"id", id}, {"ids", {"song-0707"}}}));
+    CHECK(added["songs"].size() == 3);
+    CHECK(added["songs"][2]["id"] == "song-0707");
+    Json removed = f.ok("music.playlist.remove", f.with({{"id", "pl-road"}, {"entryIds", {"e3"}}}));
+    CHECK(removed["songs"].size() == 2);
+    CHECK(f.ok("music.playlists", f.with({}))["total"] == 3);
+    f.ok("music.playlist.delete", f.with({{"id", id}}));
+    CHECK(f.ok("music.playlists", f.with({}))["total"] == 2);
+    CHECK(f.fail("music.playlist", f.with({{"id", id}}))["code"] == "not_found");
 }
 
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)

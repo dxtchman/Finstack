@@ -41,23 +41,26 @@ Json parsed(const std::string& s) {
     }
 }
 
-/** A LIKE pattern matching text anywhere, with the user's %, _ and \ taken literally. */
-std::string likeAnywhere(const std::string& s) {
-    std::string out = "%";
+/** Text for a LIKE pattern with its %, _ and \ taken literally (ESCAPE '\'). */
+std::string escapeLike(const std::string& s) {
+    std::string out;
     for (char c : s) {
         if (c == '%' || c == '_' || c == '\\') out += '\\';
         out += c;
     }
-    return out + "%";
+    return out;
 }
+
+/** A LIKE pattern matching text anywhere, with the user's %, _ and \ taken literally. */
+std::string likeAnywhere(const std::string& s) { return "%" + escapeLike(s) + "%"; }
 
 std::string sortName(const MediaItem& m) { return m.sortName.empty() ? m.name : m.sortName; }
 
 /** One page, asked again once when the server didn't answer in time or stumbled (a busy server often does). */
 // A page with no answer (a phone changing networks, a server busy for a moment) is asked for again after a
-// pause, three more times with longer pauses, before the copy gives up.
+// pause, five more times with pauses twice as long each time (about 45 seconds in all), before the copy gives up.
 ItemPage pageWithRetry(Connector& c, const Session& s, const ItemQuery& q, std::chrono::milliseconds delay) {
-    constexpr int kAttempts = 4;
+    constexpr int kAttempts = 6;
     for (int attempt = 1;; attempt++) {
         try {
             return c.items(s, q);
@@ -148,6 +151,14 @@ Json songJson(const MediaItem& song) {
 
 namespace {
 
+// "|Rock|Indie|": genres stored so one can be matched with LIKE '%|Rock|%'.
+std::string genreList(const std::vector<std::string>& genres) {
+    if (genres.empty()) return {};
+    std::string out = "|";
+    for (const auto& g : genres) out += g + "|";
+    return out;
+}
+
 long long nowSeconds() {
     return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
         .count();
@@ -185,9 +196,9 @@ void MusicLibrary::storeArtist(const std::string& accountId, const std::string& 
 void MusicLibrary::storeAlbum(const std::string& accountId, const std::string& libraryId, const MediaItem& a) {
     const std::string artistId = a.albumArtists.empty() ? std::string() : a.albumArtists.front().id;
     db_.run("INSERT OR REPLACE INTO music_albums (account_id, id, library_id, name, sort_name, artist, "
-            "artist_id, year, date_created, favorite, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "artist_id, year, date_created, favorite, json, genres) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             {accountId, a.id, libraryId, a.name, sortName(a), a.albumArtist, artistId, a.year, a.dateCreated,
-             a.userData.favorite ? 1 : 0, toJson(a).dump()});
+             a.userData.favorite ? 1 : 0, toJson(a).dump(), genreList(a.genres)});
 }
 
 void MusicLibrary::storeSong(const std::string& accountId, const std::string& libraryId, const MediaItem& s) {
@@ -202,11 +213,12 @@ void MusicLibrary::storeSong(const std::string& accountId, const std::string& li
         if (artistIds.find("|" + r.id + "|") == std::string::npos) artistIds += r.id + "|";
     if (artist.empty()) artist = s.albumArtist;
     db_.run("INSERT OR REPLACE INTO music_songs (account_id, id, library_id, name, sort_name, album_id, "
-            "album, artist, artist_ids, disc, track, runtime_ms, date_created, favorite, play_count, json) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "album, artist, artist_ids, disc, track, runtime_ms, date_created, favorite, play_count, json, genres, "
+            "date_played) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             {accountId, s.id, libraryId, s.name, sortName(s), s.albumId, s.album, artist, artistIds,
              std::max(s.parentIndex, 0), std::max(s.index, 0), static_cast<int64_t>(s.runtimeMs), s.dateCreated,
-             s.userData.favorite ? 1 : 0, s.userData.playCount, songJson(s).dump()});
+             s.userData.favorite ? 1 : 0, s.userData.playCount, songJson(s).dump(), genreList(s.genres),
+             s.userData.lastPlayed});
 }
 
 void MusicLibrary::countAlbums(const std::string& accountId, const std::string& libraryId) {
@@ -440,6 +452,10 @@ Json MusicLibrary::albums(const std::string& accountId, const Json& p) {
         params.emplace_back(a);
     }
     if (params::optBool(p, "favorite", false)) where += " AND favorite = 1";
+    if (const std::string g = params::optString(p, "genre"); !g.empty()) {
+        where += " AND genres LIKE ? ESCAPE '\\'";
+        params.emplace_back("%|" + escapeLike(g) + "|%");
+    }
     const std::string sort = params::optString(p, "sortBy", "name");
     const std::string dir = params::optBool(p, "descending", false) ? " DESC" : "";
     std::string order = "sort_name COLLATE NOCASE" + dir;
@@ -467,10 +483,24 @@ Json MusicLibrary::songs(const std::string& accountId, const Json& p) {
         params.emplace_back("%|" + a + "|%");
     }
     if (params::optBool(p, "favorite", false)) where += " AND favorite = 1";
-    const std::string sort = params::optString(p, "sortBy", "name");
-    const std::string dir = params::optBool(p, "descending", false) ? " DESC" : "";
+    if (const std::string g = params::optString(p, "genre"); !g.empty()) {
+        where += " AND genres LIKE ? ESCAPE '\\'";
+        params.emplace_back("%|" + escapeLike(g) + "|%");
+    }
+    std::string sort = params::optString(p, "sortBy", "name");
+    bool descending = params::optBool(p, "descending", false);
+    // The smart lists: a filter and an order of their own.
+    if (const std::string list = params::optString(p, "list"); !list.empty()) {
+        if (list == "favorites") where += " AND favorite = 1";
+        else if (list == "recentlyAdded") sort = "dateAdded", descending = true;
+        else if (list == "recentlyPlayed") where += " AND date_played != ''", sort = "datePlayed", descending = true;
+        else if (list == "mostPlayed") where += " AND play_count > 0", sort = "playCount", descending = true;
+        else throw Error(ErrorCode::InvalidArgument, "Unknown list: " + list);
+    }
+    const std::string dir = descending ? " DESC" : "";
     std::string order = "sort_name COLLATE NOCASE" + dir;
     if (sort == "album") order = "album COLLATE NOCASE" + dir + ", disc, track";
+    else if (sort == "datePlayed") order = "date_played" + dir + ", sort_name COLLATE NOCASE";
     else if (sort == "artist") order = "artist COLLATE NOCASE" + dir + ", album COLLATE NOCASE, disc, track";
     else if (sort == "dateAdded") order = "date_created" + dir + ", album COLLATE NOCASE, disc, track";
     else if (sort == "playCount") order = "play_count" + dir + ", sort_name COLLATE NOCASE";
@@ -535,6 +565,236 @@ std::vector<Json> MusicLibrary::songsOf(const std::string& accountId, const std:
         }
     }
     return out;
+}
+
+// ---------------------------------------------------------------- playlists
+
+namespace {
+
+void storePlaylistSongs(Database& db, const std::string& accountId, const std::string& playlistId,
+                        const std::vector<MediaItem>& items) {
+    db.run("DELETE FROM music_playlist_songs WHERE account_id = ? AND playlist_id = ?", {accountId, playlistId});
+    int position = 0;
+    int64_t runtime = 0;
+    for (const auto& m : items) {
+        if (m.type != ItemType::Audio) continue;
+        MediaItem song = m;
+        song.accountId = accountId;
+        db.run("INSERT INTO music_playlist_songs (account_id, playlist_id, position, song_id, entry_id, json) "
+               "VALUES (?, ?, ?, ?, ?, ?)",
+               {accountId, playlistId, position++, song.id, song.playlistItemId, songJson(song).dump()});
+        runtime += song.runtimeMs;
+    }
+    db.run("UPDATE music_playlists SET song_count = ?, runtime_ms = ? WHERE account_id = ? AND id = ?",
+           {static_cast<int64_t>(position), runtime, accountId, playlistId});
+}
+
+void storePlaylist(Database& db, const std::string& accountId, MediaItem p) {
+    p.accountId = accountId;
+    db.run("INSERT OR REPLACE INTO music_playlists (account_id, id, name, sort_name, song_count, runtime_ms, json) "
+           "VALUES (?, ?, ?, ?, ?, ?, ?)",
+           {accountId, p.id, p.name, sortName(p), static_cast<int64_t>(std::max(p.childCount, 0)),
+            static_cast<int64_t>(p.runtimeMs), toJson(p).dump()});
+}
+
+} // namespace
+
+void MusicLibrary::syncPlaylists(Connector& connector, const Session& session, const std::string& accountId) {
+    std::vector<MediaItem> lists = connector.playlists(session, true);
+    // What's in each, four playlists at a time.
+    std::vector<std::vector<MediaItem>> contents(lists.size());
+    for (size_t at = 0; at < lists.size(); at += kParallelPages) {
+        std::vector<std::future<std::vector<MediaItem>>> batch;
+        for (size_t i = at; i < lists.size() && i < at + kParallelPages; i++)
+            batch.push_back(std::async(std::launch::async, [&, i] {
+                return connector.playlistItems(session, lists[i].id);
+            }));
+        for (size_t i = 0; i < batch.size(); i++) contents[at + i] = batch[i].get();
+    }
+    db_.transaction([&] {
+        db_.run("DELETE FROM music_playlists WHERE account_id = ?", {accountId});
+        db_.run("DELETE FROM music_playlist_songs WHERE account_id = ?", {accountId});
+        for (size_t i = 0; i < lists.size(); i++) {
+            // A playlist of only videos isn't a music playlist (an empty one might become one).
+            const bool songs = std::any_of(contents[i].begin(), contents[i].end(),
+                                           [](const MediaItem& m) { return m.type == ItemType::Audio; });
+            if (!contents[i].empty() && !songs) continue;
+            storePlaylist(db_, accountId, lists[i]);
+            storePlaylistSongs(db_, accountId, lists[i].id, contents[i]);
+        }
+    });
+}
+
+void MusicLibrary::syncPlaylist(Connector& connector, const Session& session, const std::string& accountId,
+                                const std::string& playlistId) {
+    MediaItem p;
+    for (auto& l : connector.playlists(session, true))
+        if (l.id == playlistId) p = std::move(l);
+    if (p.id.empty()) {
+        forgetPlaylist(accountId, playlistId);
+        return;
+    }
+    std::vector<MediaItem> items = connector.playlistItems(session, playlistId);
+    db_.transaction([&] {
+        storePlaylist(db_, accountId, p);
+        storePlaylistSongs(db_, accountId, playlistId, items);
+    });
+}
+
+void MusicLibrary::forgetPlaylist(const std::string& accountId, const std::string& playlistId) {
+    db_.transaction([&] {
+        db_.run("DELETE FROM music_playlists WHERE account_id = ? AND id = ?", {accountId, playlistId});
+        db_.run("DELETE FROM music_playlist_songs WHERE account_id = ? AND playlist_id = ?", {accountId, playlistId});
+    });
+}
+
+Json MusicLibrary::playlists(const std::string& accountId, const Json& p) {
+    std::string where = "account_id = ?";
+    std::vector<Database::Param> params{accountId};
+    if (const std::string s = params::optString(p, "search"); !s.empty()) {
+        where += " AND name LIKE ? ESCAPE '\\'";
+        params.emplace_back(likeAnywhere(s));
+    }
+    Json page = pageOf(db_, "music_playlists", where, params, "sort_name COLLATE NOCASE, id", p);
+    // The counts kept beside the json are the ones that are up to date.
+    const auto counts = db_.query("SELECT id, song_count, runtime_ms FROM music_playlists WHERE account_id = ?",
+                                  {accountId});
+    std::map<std::string, std::pair<int64_t, int64_t>> byId;
+    for (const auto& r : counts) byId[text(r, 0)] = {integer(r, 1), integer(r, 2)};
+    for (auto& item : page["items"]) {
+        const auto it = byId.find(item.value("id", std::string()));
+        if (it == byId.end()) continue;
+        item["childCount"] = it->second.first;
+        item["runtimeMs"] = it->second.second;
+    }
+    return page;
+}
+
+Json MusicLibrary::playlist(const std::string& accountId, const std::string& id) {
+    const auto rows = db_.query("SELECT json, song_count, runtime_ms FROM music_playlists WHERE account_id = ? AND id = ?",
+                                {accountId, id});
+    if (rows.empty()) throw Error(ErrorCode::NotFound, "That playlist isn't in the music library");
+    Json list = parsed(text(rows[0], 0));
+    list["childCount"] = integer(rows[0], 1);
+    list["runtimeMs"] = integer(rows[0], 2);
+    // The library's copy of each song when there is one (favourites and plays kept up to date there).
+    Json songs = Json::array();
+    for (const auto& r : db_.query("SELECT p.json, s.json, p.entry_id FROM music_playlist_songs p LEFT JOIN "
+                                   "music_songs s ON s.account_id = p.account_id AND s.id = p.song_id WHERE "
+                                   "p.account_id = ? AND p.playlist_id = ? ORDER BY p.position",
+                                   {accountId, id})) {
+        Json song = text(r, 1).empty() ? parsed(text(r, 0)) : parsed(text(r, 1));
+        song["playlistItemId"] = text(r, 2);
+        songs.push_back(std::move(song));
+    }
+    return Json{{"playlist", list}, {"songs", songs}};
+}
+
+// ---------------------------------------------------------------- genres and letters
+
+Json MusicLibrary::genres(const std::string& accountId, const Json& p) {
+    struct Count {
+        int songs = 0;
+        std::set<std::string> albums;
+    };
+    std::map<std::string, Count> byName;
+    for (const auto& r : db_.query("SELECT genres, album_id FROM music_songs WHERE account_id = ? AND genres != ''",
+                                   {accountId})) {
+        const std::string list = text(r, 0);
+        size_t start = 1;
+        while (start < list.size()) {
+            const size_t end = list.find('|', start);
+            if (end == std::string::npos) break;
+            if (end > start) {
+                Count& c = byName[list.substr(start, end - start)];
+                c.songs++;
+                c.albums.insert(text(r, 1));
+            }
+            start = end + 1;
+        }
+    }
+    std::vector<std::pair<std::string, Count*>> sorted;
+    for (auto& [name, c] : byName) sorted.emplace_back(name, &c);
+    const bool byNameOrder = params::optString(p, "sortBy", "songs") == "name";
+    std::stable_sort(sorted.begin(), sorted.end(), [&](const auto& a, const auto& b) {
+        return byNameOrder ? false : a.second->songs > b.second->songs;
+    });
+    Json out = Json::array();
+    for (const auto& [name, c] : sorted)
+        out.push_back(Json{{"name", name}, {"songs", c->songs}, {"albums", static_cast<int>(c->albums.size())}});
+    return Json{{"genres", out}};
+}
+
+Json MusicLibrary::letters(const std::string& accountId, const std::string& kind, const Json& p) {
+    std::string table;
+    if (kind == "artists") table = "music_artists";
+    else if (kind == "albums") table = "music_albums";
+    else if (kind == "songs") table = "music_songs";
+    else if (kind == "playlists") table = "music_playlists";
+    else throw Error(ErrorCode::InvalidArgument, "Letters of what? \"" + kind + "\"");
+    std::string where = "account_id = ?";
+    std::vector<Database::Param> params{accountId};
+    if (params::optBool(p, "favorite", false) && table != "music_playlists") where += " AND favorite = 1";
+    // Counted in the same order the lists use (sort_name COLLATE NOCASE), so each start is a row number there.
+    Json out = Json::array();
+    int at = 0;
+    std::string last;
+    for (const auto& r : db_.query("SELECT UPPER(SUBSTR(sort_name, 1, 1)), COUNT(*) FROM " + table + " WHERE " +
+                                       where + " GROUP BY 1 ORDER BY 1 COLLATE NOCASE",
+                                   params)) {
+        std::string first = text(r, 0);
+        const bool letter = first.size() == 1 && first[0] >= 'A' && first[0] <= 'Z';
+        const std::string label = letter ? first : "#";
+        if (label != last && !(label == "#" && last == "#")) {
+            // "#" once, where the first non-letter is.
+            bool seen = false;
+            for (const auto& e : out)
+                if (e["letter"] == label) seen = true;
+            if (!seen) out.push_back(Json{{"letter", label}, {"start", at}});
+        }
+        last = label;
+        at += static_cast<int>(integer(r, 1));
+    }
+    return Json{{"letters", out}};
+}
+
+// ---------------------------------------------------------------- favourites and plays
+
+namespace {
+
+// Changes one value inside each matching row's json.
+void updateJson(Database& db, const std::string& table, const std::string& accountId, const std::string& id,
+                const std::function<void(Json&)>& change) {
+    for (const auto& r : db.query("SELECT json FROM " + table + " WHERE account_id = ? AND id = ?", {accountId, id})) {
+        Json j = parsed(text(r, 0));
+        change(j);
+        db.run("UPDATE " + table + " SET json = ? WHERE account_id = ? AND id = ?", {j.dump(), accountId, id});
+    }
+}
+
+} // namespace
+
+void MusicLibrary::setFavorite(const std::string& accountId, const std::string& id, bool favorite) {
+    db_.transaction([&] {
+        for (const char* table : {"music_songs", "music_albums", "music_artists"}) {
+            db_.run(std::string("UPDATE ") + table + " SET favorite = ? WHERE account_id = ? AND id = ?",
+                    {favorite ? 1 : 0, accountId, id});
+            updateJson(db_, table, accountId, id, [&](Json& j) { j["userData"]["favorite"] = favorite; });
+        }
+    });
+}
+
+void MusicLibrary::played(const std::string& accountId, const std::string& songId) {
+    const std::string now = isoUtc(nowSeconds());
+    db_.transaction([&] {
+        db_.run("UPDATE music_songs SET play_count = play_count + 1, date_played = ? WHERE account_id = ? AND id = ?",
+                {now, accountId, songId});
+        updateJson(db_, "music_songs", accountId, songId, [&](Json& j) {
+            Json& u = j["userData"];
+            u["playCount"] = u.value("playCount", 0) + 1;
+            u["lastPlayed"] = now;
+        });
+    });
 }
 
 } // namespace finstack

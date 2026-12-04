@@ -101,6 +101,34 @@ const char* const kMigrations[] = {
             PRIMARY KEY (account_id, library_id)
         );
     )sql",
+    // 3: genres, when each song was last played, and the server's playlists. The copies are redone whole so
+    // they get the genres.
+    R"sql(
+        ALTER TABLE music_songs ADD COLUMN genres TEXT NOT NULL DEFAULT '';
+        ALTER TABLE music_songs ADD COLUMN date_played TEXT NOT NULL DEFAULT '';
+        ALTER TABLE music_albums ADD COLUMN genres TEXT NOT NULL DEFAULT '';
+        CREATE INDEX music_songs_played ON music_songs (account_id, date_played);
+        CREATE TABLE music_playlists (
+            account_id  TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            id          TEXT NOT NULL,
+            name        TEXT NOT NULL,
+            sort_name   TEXT NOT NULL,
+            song_count  INTEGER NOT NULL,
+            runtime_ms  INTEGER NOT NULL,
+            json        TEXT NOT NULL,
+            PRIMARY KEY (account_id, id)
+        );
+        CREATE TABLE music_playlist_songs (
+            account_id  TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            playlist_id TEXT NOT NULL,
+            position    INTEGER NOT NULL,
+            song_id     TEXT NOT NULL,
+            entry_id    TEXT NOT NULL,
+            json        TEXT NOT NULL,
+            PRIMARY KEY (account_id, playlist_id, position)
+        );
+        DELETE FROM music_sync;
+    )sql",
 };
 
 class Stmt {

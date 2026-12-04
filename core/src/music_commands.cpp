@@ -35,6 +35,9 @@ MusicPlayer& Core::musicPlayer() {
             Open o = open(accountId);
             o.connector->report(o.session, r);
         };
+        host.played = [this](const std::string& accountId, const std::string& itemId) {
+            musicLibrary_->played(accountId, itemId);
+        };
         host.openStream = [this](const std::string& url, const Headers& headers) { return openStream(url, headers); };
         host.emit = [this](const std::string& type, const Json& data) { emit(type, data); };
         host.saveQueue = [this](const Json& saved) {
@@ -127,6 +130,14 @@ void Core::registerMusicCommands() {
                 throw Error(e.code(), "Couldn't copy " + l.name + ": " + e.what(), e.httpStatus());
             }
         }
+        // The playlists come along; a problem there doesn't spoil the library copy.
+        if (only.empty()) {
+            try {
+                musicLibrary_->syncPlaylists(*o.connector, o.session, accountId);
+            } catch (const Error& e) {
+                log::warn("music", std::string("Couldn't copy the playlists: ") + e.what());
+            }
+        }
         return musicLibrary_->status(accountId);
     };
     commands_["music.status"] = [this](const Json& p) { return musicLibrary_->status(requireString(p, "accountId")); };
@@ -138,6 +149,82 @@ void Core::registerMusicCommands() {
     };
     commands_["music.artist"] = [this](const Json& p) {
         return musicLibrary_->artist(requireString(p, "accountId"), requireString(p, "id"));
+    };
+    commands_["music.genres"] = [this](const Json& p) { return musicLibrary_->genres(requireString(p, "accountId"), p); };
+    commands_["music.letters"] = [this](const Json& p) {
+        return musicLibrary_->letters(requireString(p, "accountId"), requireString(p, "kind"), p);
+    };
+    // Folders are browsed on the server as they are, one level at a time.
+    commands_["music.folders"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        Open o = open(accountId);
+        std::string parent = optString(p, "parentId");
+        if (parent.empty())
+            for (const auto& l : cachedLibraries(accountId))
+                if (l.collectionType == "music") {
+                    parent = l.id;
+                    break;
+                }
+        if (parent.empty()) throw Error(ErrorCode::NotFound, "There's no music library on this server");
+        ItemQuery q;
+        q.parentId = parent;
+        q.recursive = false;
+        q.sortBy = SortBy::Name;
+        q.start = static_cast<int>(optInt(p, "start", 0));
+        q.limit = static_cast<int>(std::clamp<long long>(optInt(p, "limit", 200), 1, 500));
+        ItemPage page = o.connector->items(o.session, q);
+        Json items = Json::array();
+        for (auto& m : page.items) {
+            m.accountId = accountId;
+            items.push_back(toJson(m));
+        }
+        return Json{{"items", items}, {"total", page.total}, {"start", page.start}};
+    };
+    commands_["music.setFavorite"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string id = requireString(p, "id");
+        Open o = open(accountId);
+        UserData u = o.connector->setFavorite(o.session, id, requireBool(p, "favorite"));
+        musicLibrary_->setFavorite(accountId, id, u.favorite);
+        return Json{{"userData", toJson(u)}};
+    };
+
+    // ---- playlists: copied with the library, changed on the server and copied again
+    commands_["music.playlists"] = [this](const Json& p) { return musicLibrary_->playlists(requireString(p, "accountId"), p); };
+    commands_["music.playlist"] = [this](const Json& p) {
+        return musicLibrary_->playlist(requireString(p, "accountId"), requireString(p, "id"));
+    };
+    commands_["music.playlist.create"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string name = requireString(p, "name");
+        Open o = open(accountId);
+        const std::string id = o.connector->createPlaylist(o.session, name, optStrings(p, "ids"));
+        musicLibrary_->syncPlaylist(*o.connector, o.session, accountId, id);
+        return musicLibrary_->playlist(accountId, id);
+    };
+    commands_["music.playlist.add"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string id = requireString(p, "id");
+        Open o = open(accountId);
+        o.connector->addToPlaylist(o.session, id, optStrings(p, "ids"));
+        musicLibrary_->syncPlaylist(*o.connector, o.session, accountId, id);
+        return musicLibrary_->playlist(accountId, id);
+    };
+    commands_["music.playlist.remove"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string id = requireString(p, "id");
+        Open o = open(accountId);
+        o.connector->removeFromPlaylist(o.session, id, optStrings(p, "entryIds"));
+        musicLibrary_->syncPlaylist(*o.connector, o.session, accountId, id);
+        return musicLibrary_->playlist(accountId, id);
+    };
+    commands_["music.playlist.delete"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string id = requireString(p, "id");
+        Open o = open(accountId);
+        o.connector->deletePlaylist(o.session, id);
+        musicLibrary_->forgetPlaylist(accountId, id);
+        return Json::object();
     };
     commands_["music.search"] = [this](const Json& p) {
         return musicLibrary_->search(requireString(p, "accountId"), requireString(p, "query"),

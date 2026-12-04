@@ -71,6 +71,11 @@ struct FakeJellyfin : finstack::HttpTransport {
     std::set<std::string> userChanged; // music asked for with minDateLastSavedForUser: only these ids
     std::set<std::string> removed;     // music deleted from the server
     std::string renamedSong;           // this song's name ends " (live)"
+    // The user's playlists of songs: id → (name, entries as "entryId:songId").
+    std::map<std::string, std::pair<std::string, std::vector<std::string>>> playlists{
+        {"pl-road", {"Road trip", {"e1:song-0101", "e2:song-0205", "e3:song-0101"}}},
+        {"pl-calm", {"Calm", {"e4:song-0303"}}}};
+    int nextEntry = 10;
     std::vector<finstack::HttpRequest> seen;
     std::mutex mutex;
 
@@ -138,6 +143,68 @@ struct FakeJellyfin : finstack::HttpTransport {
             return reply(200, "[]");
         }
         if (path == "/Artists/AlbumArtists") return reply(200, musicPage(full, "MusicArtist").dump());
+        if (path == "/Playlists" && m == "POST") {
+            const auto body = finstack::Json::parse(r.body);
+            const std::string id = "pl-" + std::to_string(nextEntry++);
+            std::vector<std::string> entries;
+            for (const auto& s : body.value("Ids", finstack::Json::array()))
+                entries.push_back("e" + std::to_string(nextEntry++) + ":" + s.get<std::string>());
+            playlists[id] = {body.value("Name", std::string()), entries};
+            return reply(200, finstack::Json{{"Id", id}}.dump());
+        }
+        if (startsWith(path, "/Playlists/") && path.size() > 6 && path.substr(path.size() - 6) == "/Items") {
+            const std::string id = path.substr(11, path.size() - 17);
+            auto it = playlists.find(id);
+            if (it == playlists.end()) return reply(404, "");
+            auto& entries = it->second.second;
+            if (m == "POST") {
+                std::string ids = queryValue(full, "ids");
+                for (size_t at; (at = ids.find("%2C")) != std::string::npos;) ids.replace(at, 3, ",");
+                for (size_t start = 0; start <= ids.size();) {
+                    const size_t end = std::min(ids.find(',', start), ids.size());
+                    if (end > start) entries.push_back("e" + std::to_string(nextEntry++) + ":" + ids.substr(start, end - start));
+                    start = end + 1;
+                }
+                return reply(204, "");
+            }
+            if (m == "DELETE") {
+                std::string gone = queryValue(full, "entryIds");
+                for (size_t at; (at = gone.find("%2C")) != std::string::npos;) gone.replace(at, 3, ",");
+                std::vector<std::string> kept;
+                for (const auto& e : entries)
+                    if (("," + gone + ",").find("," + e.substr(0, e.find(':')) + ",") == std::string::npos) kept.push_back(e);
+                entries = kept;
+                return reply(204, "");
+            }
+            finstack::Json items = finstack::Json::array();
+            for (const auto& e : entries) {
+                const std::string song = e.substr(e.find(':') + 1);
+                finstack::Json j = songJson(std::stoi(song.substr(5, 2)), std::stoi(song.substr(7, 2)));
+                j["PlaylistItemId"] = e.substr(0, e.find(':'));
+                items.push_back(j);
+            }
+            return reply(200, finstack::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
+        }
+        if (startsWith(path, "/Items/pl-") && m == "DELETE") {
+            playlists.erase(path.substr(7));
+            return reply(204, "");
+        }
+        if (path == "/Items" && queryValue(full, "includeItemTypes") == "Playlist") {
+            finstack::Json items = finstack::Json::array();
+            for (const auto& [id, p] : playlists)
+                items.push_back({{"Id", id}, {"Name", p.first}, {"Type", "Playlist"}, {"IsFolder", true},
+                                 {"SortName", p.first}, {"ChildCount", p.second.size()}, {"MediaType", "Audio"}});
+            return reply(200, finstack::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
+        }
+        if (path == "/Items" && queryValue(full, "parentId") == kMusicLibrary &&
+            queryValue(full, "recursive") == "false") {
+            // The music library's top folder: one folder per artist.
+            finstack::Json items = finstack::Json::array();
+            for (int a = 1; a <= kArtists; a++)
+                items.push_back({{"Id", "folder-" + std::to_string(a)}, {"Name", "Artist " + std::to_string(a)},
+                                 {"Type", "Folder"}, {"IsFolder", true}});
+            return reply(200, finstack::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
+        }
         if (path == "/Items") {
             const std::string types = queryValue(full, "includeItemTypes");
             if (types == "MusicAlbum" || types == "Audio") return reply(200, musicPage(full, types).dump());
@@ -217,6 +284,10 @@ struct FakeJellyfin : finstack::HttpTransport {
     static std::string songId(int k, int t) { return "song-" + two(k) + two(t); }
     static int artistOf(int k) { return (k - 1) % kArtists + 1; }
 
+    // Every third album is Rock and Indie; the rest are Jazz.
+    static finstack::Json genresOf(int k) {
+        return k % 3 == 0 ? finstack::Json::array({"Rock", "Indie"}) : finstack::Json::array({"Jazz"});
+    }
     finstack::Json artistJson(int a) const {
         return {{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}, {"Type", "MusicArtist"},
                 {"SortName", "artist " + std::to_string(a)}, {"UserData", {{"IsFavorite", a == 2}}}};
@@ -228,7 +299,8 @@ struct FakeJellyfin : finstack::HttpTransport {
                 {"DateCreated", "2024-01-" + two(k % 28 + 1) + "T10:00:00.0000000Z"},
                 {"AlbumArtist", "Artist " + std::to_string(a)},
                 {"AlbumArtists", finstack::Json::array({{{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}}})},
-                {"ImageTags", {{"Primary", "tag" + two(k)}}}, {"UserData", {{"IsFavorite", k == 3}}}};
+                {"ImageTags", {{"Primary", "tag" + two(k)}}}, {"UserData", {{"IsFavorite", k == 3}}},
+                {"Genres", genresOf(k)}};
     }
     finstack::Json songJson(int k, int t) const {
         const int a = artistOf(k);
@@ -245,8 +317,9 @@ struct FakeJellyfin : finstack::HttpTransport {
                 {"AlbumArtists", finstack::Json::array({{{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}}})},
                 {"IndexNumber", t <= 11 ? t : t - 11}, {"ParentIndexNumber", t <= 11 ? 1 : 2},
                 {"RunTimeTicks", songTicks}, {"NormalizationGain", -4.5},
-                {"DateCreated", "2024-02-01T10:00:00.0000000Z"},
-                {"UserData", {{"PlayCount", (k * 7 + t) % 5}, {"IsFavorite", t == 1}}}};
+                {"DateCreated", "2024-02-01T10:00:00.0000000Z"}, {"Genres", genresOf(k)},
+                {"UserData", {{"PlayCount", (k * 7 + t) % 5}, {"IsFavorite", t == 1},
+                              {"LastPlayedDate", t == 2 ? "2026-11-" + two(k % 28 + 1) + "T20:00:00.0000000Z" : ""}}}};
     }
 
     // A page of artists, albums or songs, as /Artists/AlbumArtists and /Items answer.

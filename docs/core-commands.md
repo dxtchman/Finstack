@@ -109,14 +109,24 @@ the details-only fields. A song's `normalizationGain` (dB, when the server measu
 
 | Command | Params | Result |
 |---|---|---|
-| `music.sync` | `accountId`, `libraryId` (optional: every music library), `full` (default false) | As `music.status`. With a copy less than a week old and `full` false, asks only for what changed since (new and changed albums and songs, favourites and play counts; the artists whole), and when the counts then don't match the server's (something deleted, or added while the last copy ran) compares the ids: what's gone is removed, what's missing is asked for by id. Otherwise replaces the copy in one go, oldest first, 200 at a time, four pages at once. A page with no answer or a 5xx is asked for again up to three times, with growing pauses. Sends `music.sync` events as it goes. A failure keeps the old copy and its message names the library ("Couldn't copy Music: …") |
+| `music.sync` | `accountId`, `libraryId` (optional: every music library), `full` (default false) | As `music.status`. With a copy less than a week old and `full` false, asks only for what changed since (new and changed albums and songs, favourites and play counts; the artists whole), and when the counts then don't match the server's (something deleted, or added while the last copy ran) compares the ids: what's gone is removed, what's missing is asked for by id. Otherwise replaces the copy in one go, oldest first, 200 at a time, four pages at once. A page with no answer or a 5xx is asked for again up to five times, each pause twice as long (about 45 seconds in all). Sends `music.sync` events as it goes. A failure keeps the old copy and its message names the library ("Couldn't copy Music: …"). The playlists are copied too; a problem there only goes to the log. A song played to its end counts as a play in the copy (Most played, Recently played) |
 | `music.status` | `accountId` | `libraries` (`libraryId`, `syncedAt` (unix seconds), `artists`, `albums`, `songs`), and the totals `artists`, `albums`, `songs` |
 | `music.artists` | `accountId`; optional `favorite`, `search`, `descending`, `start`, `limit` (1–1000, default 100) | `items`, `total`, `start`. Album artists, by name |
-| `music.albums` | `accountId`; optional `sortBy` (`name`, `artist`, `year`, `dateAdded`, `random`), `descending`, `artistId`, `favorite`, `search`, `start`, `limit` | `items`, `total`, `start` |
-| `music.songs` | `accountId`; optional `sortBy` (`name`, `album`, `artist`, `dateAdded`, `playCount`, `random`), `descending`, `albumId`, `artistId`, `favorite`, `search`, `start`, `limit` | `items`, `total`, `start` |
+| `music.albums` | `accountId`; optional `sortBy` (`name`, `artist`, `year`, `dateAdded`, `random`), `descending`, `artistId`, `genre`, `favorite`, `search`, `start`, `limit` | `items`, `total`, `start` |
+| `music.songs` | `accountId`; optional `sortBy` (`name`, `album`, `artist`, `dateAdded`, `datePlayed`, `playCount`, `random`), `descending`, `albumId`, `artistId`, `genre` (a whole genre name), `favorite`, `list` (a smart list: `favorites`, `recentlyAdded`, `recentlyPlayed`, `mostPlayed`; sets its own order), `search`, `start`, `limit` | `items`, `total`, `start` |
 | `music.album` | `accountId`, `id` | `album`, `songs` (by disc and track) |
 | `music.artist` | `accountId`, `id` | `artist`, `albums` (their own, newest first), `appearsOn` (others' albums they're on), `topSongs` (most played) |
 | `music.search` | `accountId`, `query`, `limit` (default 20 per group) | `artists`, `albums`, `songs` |
+| `music.genres` | `accountId`, `sortBy` (`songs`, the default: most songs first; or `name`) | `genres` (`name`, `songs`, `albums`) |
+| `music.letters` | `accountId`, `kind` (`artists`, `albums`, `songs`, `playlists`), optional `favorite` | `letters` (`letter`, `start`): where each letter starts in that list sorted by name; `#` once for digits and symbols. For the letter scrubber |
+| `music.folders` | `accountId`, optional `parentId` (default: the music library), `start`, `limit` (1–500, default 200) | `items`, `total`, `start`: one level of folders, albums and songs, asked of the server |
+| `music.setFavorite` | `accountId`, `id` (a song, album or artist), `favorite` | `userData` as the server now has it; the copy is changed too |
+| `music.playlists` | `accountId`, optional `search`, `start`, `limit` | `items` (playlists, with `childCount` and `runtimeMs`), `total`, `start`. Copied with the library |
+| `music.playlist` | `accountId`, `id` | `playlist`, `songs` in order, each with its `playlistItemId` (the same song can be in twice) |
+| `music.playlist.create` | `accountId`, `name`, optional `ids` (songs) | As `music.playlist`, for the new playlist |
+| `music.playlist.add` | `accountId`, `id`, `ids` | As `music.playlist` |
+| `music.playlist.remove` | `accountId`, `id`, `entryIds` (`playlistItemId`s) | As `music.playlist` |
+| `music.playlist.delete` | `accountId`, `id` | `{}` |
 
 Playing. Which songs: `albumId`, `artistId` or `ids` (songs missing from the copy are asked of the server). The
 queue survives a restart (setting `music.queue`); the player picks it up paused where it left off.
