@@ -70,6 +70,11 @@ class AppModel(val core: FinstackCore) {
     var musicVersion by mutableIntStateOf(0)
         private set
 
+    /** The copy of the library changed (a playlist, a favourite): lists showing it load again. */
+    fun musicVersionBump() {
+        musicVersion++
+    }
+
     /** The Music tab's lists and search. */
     val musicHome = MusicHome()
 

@@ -101,6 +101,9 @@ fun HomeScreen(model: AppModel) {
                     is PlayerPage -> PlayerScreen(model, top)
                     is AlbumPage -> AlbumScreen(model, top)
                     is ArtistPage -> ArtistScreen(model, top)
+                    is PlaylistPage -> PlaylistScreen(model, top)
+                    is GenrePage -> GenreScreen(model, top)
+                    is FolderPage -> FolderScreen(model, top)
                     is NowPlayingPage -> NowPlayingScreen(model)
                     is QueuePage -> QueueScreen(model, top)
                 }

@@ -101,7 +101,7 @@ import kotlin.math.roundToInt
 // ---------------------------------------------------------------- what the screens keep
 
 /** One of the Music tab's lists (albums, artists or songs) from the core's copy of the library, a page at a time. */
-class MusicList(private val method: String, private val sortBy: String) {
+class MusicList(private val method: String, private val sortBy: String, private val extra: Map<String, Any> = emptyMap()) {
     val items = mutableStateListOf<Item>()
     var total by mutableIntStateOf(-1)
     var loading by mutableStateOf(false)
@@ -137,6 +137,7 @@ class MusicList(private val method: String, private val sortBy: String) {
             val p = JSONObject().put("accountId", accountId).put("start", items.size).put("limit", 200)
             if (sortBy.isNotBlank()) p.put("sortBy", sortBy)
             if (query.isNotBlank()) p.put("search", query)
+            for ((k, v) in extra) p.put(k, v)
             val page = core.obj(method, p)
             if (asked != generation) return
             items.addAll(items(page.optJSONArray("items")))
@@ -147,20 +148,55 @@ class MusicList(private val method: String, private val sortBy: String) {
             if (asked == generation) loading = false
         }
     }
+
+    /** Loads pages until row [index] is there (the letter scrubber jumps anywhere in a list of thousands). */
+    suspend fun loadThrough(core: FinstackCore, accountId: String, query: String, version: Int, index: Int) {
+        while (items.size <= index && canLoadMore) {
+            load(core, accountId, query, version, more = true)
+            if (error != null) break
+        }
+    }
 }
 
 /** The Music tab: which list shows, the search, and the lists. */
 class MusicHome {
     var section by mutableStateOf("albums")
     var query by mutableStateOf("")
+    /** Which songs: all of them, or one of the smart lists. */
+    var songList by mutableStateOf("all")
     val albums = MusicList("music.albums", "name")
     val artists = MusicList("music.artists", "")
-    val songs = MusicList("music.songs", "name")
+    val songLists: Map<String, MusicList> = mapOf(
+        "all" to MusicList("music.songs", "name"),
+        "favorites" to MusicList("music.songs", "", mapOf("list" to "favorites")),
+        "recentlyAdded" to MusicList("music.songs", "", mapOf("list" to "recentlyAdded")),
+        "recentlyPlayed" to MusicList("music.songs", "", mapOf("list" to "recentlyPlayed")),
+        "mostPlayed" to MusicList("music.songs", "", mapOf("list" to "mostPlayed")),
+    )
+    val playlists = MusicList("music.playlists", "")
+    val folders = MusicList("music.folders", "")
+    var genres by mutableStateOf<List<JSONObject>?>(null)
+    var genresFor by mutableStateOf("")
+    /** The letter scrubber's letters for the list showing, and what they were asked for. */
+    var letters by mutableStateOf<List<Pair<String, Int>>>(emptyList())
+    var lettersFor by mutableStateOf("")
 
-    fun current(): MusicList = when (section) {
+    /** The paged list showing; null for Genres. */
+    fun current(): MusicList? = when (section) {
         "artists" -> artists
-        "songs" -> songs
+        "songs" -> songLists[songList]
+        "playlists" -> playlists
+        "folders" -> folders
+        "genres" -> null
         else -> albums
+    }
+
+    /** What the letter scrubber covers ("albums", ...), or null when the list isn't sorted by name. */
+    fun letterKind(): String? = when {
+        query.isNotBlank() -> null
+        section == "songs" -> if (songList == "all") "songs" else null
+        section in listOf("albums", "artists", "playlists") -> section
+        else -> null
     }
 }
 
@@ -222,7 +258,7 @@ class QueuePage : Page() {
     override suspend fun start(core: FinstackCore) {}
 }
 
-private fun AppModel.playSongs(accountId: String, songs: List<Item>, start: Item? = null, shuffle: Boolean = false) =
+internal fun AppModel.playSongs(accountId: String, songs: List<Item>, start: Item? = null, shuffle: Boolean = false) =
     playback.playMusic(accountId, idsJson(songs.map { it.id }), startId = start?.id ?: "", shuffle = shuffle)
 
 // ---------------------------------------------------------------- the tab
@@ -246,9 +282,14 @@ fun MusicTab(model: AppModel) {
         if (model.musicNeverSynced) model.syncMusic()
     }
     val list = home.current()
-    LaunchedEffect(account, home.section, home.query, model.musicVersion) {
+    LaunchedEffect(account, home.section, home.songList, home.query, model.musicVersion) {
         if (home.query.isNotBlank()) delay(300)
-        list.load(model.core, account, home.query.trim(), model.musicVersion)
+        if (list != null) list.load(model.core, account, home.query.trim(), model.musicVersion)
+        else home.loadGenres(model, account)
+    }
+    val letterKind = home.letterKind()
+    LaunchedEffect(account, letterKind, model.musicVersion) {
+        if (letterKind != null) home.loadLetters(model, account, letterKind)
     }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -272,13 +313,21 @@ fun MusicTab(model: AppModel) {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((id, title) in listOf("albums" to "Albums", "artists" to "Artists", "songs" to "Songs")) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(MUSIC_SECTIONS, key = { it.first }) { (id, title) ->
                 MusicChip(title, selected = home.section == id) { home.section = id }
             }
-            Spacer(Modifier.weight(1f))
-            if (home.section == "songs" && home.query.isBlank()) {
-                MusicChip("Shuffle all", selected = false) { model.shuffleLibrary(account) }
+        }
+        if (home.section == "songs") {
+            LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SMART_LISTS, key = { it.first }) { (id, title) ->
+                    MusicChip(title, selected = home.songList == id, small = true) { home.songList = id }
+                }
+                if (home.query.isBlank()) {
+                    item(key = "shuffle") { MusicChip("Shuffle all", selected = false, small = true) { model.shuffleLibrary(account) } }
+                }
             }
         }
         model.musicSync?.let { (done, total) ->
@@ -307,39 +356,72 @@ fun MusicTab(model: AppModel) {
                 }
             }
         }
-        list.error?.let {
+        list?.error?.let {
             Text(it, color = theme.error.toColor(), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
-        if (list.items.isEmpty() && !list.loading && list.total == 0 && model.musicSync == null && syncError == null) {
-            Text(if (home.query.isBlank()) "Nothing here yet." else "Nothing matches “${home.query.trim()}”.",
+        if (list != null && list.items.isEmpty() && !list.loading && list.total == 0 && model.musicSync == null && syncError == null) {
+            Text(if (home.query.isNotBlank()) "Nothing matches “${home.query.trim()}”." else emptyText(home),
                 color = theme.textDim.toColor(), modifier = Modifier.padding(20.dp))
         }
-        when (home.section) {
-            "artists" -> ArtistList(model, list, account, home.query.trim(), bottomRoom)
-            "songs" -> SongList(model, list, account, home.query.trim(), bottomRoom)
-            else -> AlbumGrid(model, list, account, home.query.trim(), bottomRoom)
+        val query = home.query.trim()
+        Box(Modifier.fillMaxSize()) {
+            when (home.section) {
+                "artists" -> ArtistList(model, list!!, account, query, bottomRoom)
+                "songs" -> SongList(model, list!!, account, query, bottomRoom)
+                "playlists" -> PlaylistList(model, list!!, account, query, bottomRoom)
+                "folders" -> FolderList(model, list!!, account, bottomRoom)
+                "genres" -> GenreList(model, home, account, bottomRoom)
+                else -> AlbumGrid(model, list!!, account, query, bottomRoom)
+            }
+            if (letterKind != null && list != null && home.letters.size > 1) {
+                LetterScrubber(home.letters, Modifier.align(Alignment.CenterEnd).padding(bottom = bottomRoom / 2)) { start ->
+                    scope.launch {
+                        list.loadThrough(model.core, account, query, model.musicVersion, start)
+                        val at = start.coerceAtMost((list.items.size - 1).coerceAtLeast(0))
+                        if (home.section == "albums") list.grid.scrollToItem(at) else list.list.scrollToItem(at)
+                    }
+                }
+            }
         }
     }
 }
 
+private val MUSIC_SECTIONS = listOf(
+    "albums" to "Albums", "artists" to "Artists", "songs" to "Songs", "playlists" to "Playlists",
+    "genres" to "Genres", "folders" to "Folders",
+)
+
+private val SMART_LISTS = listOf(
+    "all" to "All", "favorites" to "Favorites", "recentlyAdded" to "Recently added",
+    "recentlyPlayed" to "Recently played", "mostPlayed" to "Most played",
+)
+
+private fun emptyText(home: MusicHome): String = when {
+    home.section == "playlists" -> "No playlists yet. Add songs to one from a song's menu."
+    home.section == "songs" && home.songList == "favorites" -> "No favorite songs yet."
+    home.section == "songs" && home.songList == "recentlyPlayed" -> "Nothing played yet."
+    home.section == "songs" && home.songList == "mostPlayed" -> "Nothing played yet."
+    else -> "Nothing here yet."
+}
+
 @Composable
-private fun MusicChip(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun MusicChip(text: String, selected: Boolean, small: Boolean = false, onClick: () -> Unit) {
     val theme = LocalTheme.current
     Text(
         text,
-        style = MaterialTheme.typography.labelLarge,
+        style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
         color = if (selected) theme.onAccent.toColor() else theme.text.toColor(),
         modifier = Modifier
             .clip(RoundedCornerShape(18.dp))
             .background(if (selected) theme.accent.toColor() else theme.surface.toColor())
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = if (small) 12.dp else 14.dp, vertical = if (small) 6.dp else 8.dp),
     )
 }
 
 /** Loads the next page as the end of a list comes into view. */
 @Composable
-private fun LoadMore(model: AppModel, list: MusicList, account: String, query: String, lastVisible: () -> Int) {
+internal fun LoadMore(model: AppModel, list: MusicList, account: String, query: String, lastVisible: () -> Int) {
     val nearEnd by remember(list) { derivedStateOf { lastVisible() >= list.items.size - 40 } }
     LaunchedEffect(nearEnd, list.items.size, list.loading) {
         if (nearEnd && list.canLoadMore && list.items.isNotEmpty())
@@ -399,7 +481,7 @@ private fun SongList(model: AppModel, list: MusicList, account: String, query: S
 }
 
 @Composable
-private fun ListSpinner() {
+internal fun ListSpinner() {
     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(Modifier.size(24.dp), color = LocalTheme.current.accent.toColor(), strokeWidth = 2.dp)
     }
@@ -425,7 +507,7 @@ fun MusicCover(url: String, size: Dp?, modifier: Modifier = Modifier, round: Boo
 }
 
 @Composable
-private fun AlbumCard(album: Item, width: Dp?, onClick: () -> Unit) {
+internal fun AlbumCard(album: Item, width: Dp?, onClick: () -> Unit) {
     val theme = LocalTheme.current
     Column((if (width != null) Modifier.width(width) else Modifier.fillMaxWidth()).clickable(onClick = onClick)) {
         MusicCover(album.primaryImage, size = null)
@@ -445,10 +527,13 @@ private fun AlbumCard(album: Item, width: Dp?, onClick: () -> Unit) {
  * to its album or artist.
  */
 @Composable
-private fun SongRow(model: AppModel, account: String, song: Item, lead: String?, onPlay: () -> Unit) {
+internal fun SongRow(model: AppModel, account: String, song: Item, lead: String?, onRemove: (() -> Unit)? = null,
+                     onPlay: () -> Unit) {
     val theme = LocalTheme.current
     val current = model.playback.song?.id == song.id
     var menu by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    if (picking) PlaylistPicker(model, account, listOf(song.id)) { picking = false }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -496,13 +581,28 @@ private fun SongRow(model: AppModel, account: String, song: Item, lead: String?,
                         model.open(ArtistPage(account, song.albumArtistId))
                     })
                 }
+                DropdownMenuItem(text = { Text(if (song.favorite) "Remove from favorites" else "Add to favorites") },
+                    onClick = {
+                        menu = false
+                        model.setFavorite(account, song)
+                    })
+                DropdownMenuItem(text = { Text("Add to playlist…") }, onClick = {
+                    menu = false
+                    picking = true
+                })
+                if (onRemove != null) {
+                    DropdownMenuItem(text = { Text("Remove from this playlist") }, onClick = {
+                        menu = false
+                        onRemove()
+                    })
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, onQueue: (() -> Unit)? = null) {
+internal fun PlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, onQueue: (() -> Unit)? = null) {
     val theme = LocalTheme.current
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Button(
@@ -635,7 +735,7 @@ fun ArtistScreen(model: AppModel, page: ArtistPage) {
 }
 
 @Composable
-private fun AlbumRow(model: AppModel, account: String, title: String, albums: List<Item>) {
+internal fun AlbumRow(model: AppModel, account: String, title: String, albums: List<Item>) {
     Column {
         SectionHeader(title)
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
