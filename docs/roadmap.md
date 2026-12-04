@@ -6,7 +6,7 @@ Eight phases. Nothing is called done until it has worked on a real device, not j
 |---|---|---|
 | 0. Foundations (done) | The monorepo builds everywhere; a bare Android app calls the C++ core | The APK lists your Jellyfin libraries on a phone |
 | 1. Android: Movies/TV, Music, Profile | An Android app you can use every day on Jellyfin | A week as your only Jellyfin app with no blocking bug |
-| 2. More servers, full Android | Emby, Plex, Silo, Navidrome; several servers at once; downloads, Chromecast, Android Auto; Automix, DJ Deck; theme editor and per-tab themes | One phone plays from Jellyfin, Plex and Navidrome in one session |
+| 2. More servers, full Android, the full Sonica | Emby, Plex, Silo, Navidrome; several servers at once; downloads, Chromecast, Android Auto; the Music tab becomes the full Sonica (everything the Sonica app does); theme editor and per-tab themes | One phone plays from Jellyfin, Plex and Navidrome in one session, and the Music tab does everything the Sonica app does |
 | 3. Desktop, Sidecar 1.0, Jellyfin plugin 1.0 | Linux (Qt 6), Windows (WinUI 3), Mac (SwiftUI/AppKit); Sidecar's music analysis and mixes; settings sync through the plugin | PC and phone share settings; Sidecar has analysed the whole music library |
 | 4. iPhone, Books, Photos | The iPhone app with CarPlay; Books (ebooks, comics, audiobooks) and Photos everywhere; Sidecar subtitles and intro/credits detection | Runs on a real iPhone; Books and Photos work on Android, desktop and iPhone |
 | 5. Games, Drive, smart search | Games (libretro, Moonbase-compatible), Drive, smart search and recommendations, photo search; community theme gallery | All seven tabs work on Android, desktop and iPhone |
@@ -38,9 +38,9 @@ Eight phases. Nothing is called done until it has worked on a real device, not j
 ## Phase 1 checklist
 
 - [ ] Quick Connect sign-in
-- [ ] Movies/TV in the core: the item model, home rows (Continue watching, Next up, Latest), library browsing with
+- [x] Movies/TV in the core: the item model, home rows (Continue watching, Next up, Latest), library browsing with
   paging, sort and filter, item details, seasons and episodes, search, played and favourite
-- [ ] Movies/TV screens
+- [x] Movies/TV screens
 - [ ] Streaming reads through the phone's own HTTP, for the video and music players
 - [ ] The video player: libmpv driven from C++, direct play, audio and subtitle tracks, resume, progress reported to
   Jellyfin
@@ -53,5 +53,38 @@ Eight phases. Nothing is called done until it has worked on a real device, not j
 
 Where it stands: everything above is built. The core's parts have tests that run in CI: the video player plays a
 small clip with no screen or sound card, and the music player plays through a pretend sound card. The FFmpeg and
-libmpv builds are made in CI and packed into the APK. Nothing has been checked on the phone yet. Each box gets
-ticked once it has worked there.
+libmpv builds are made in CI and packed into the APK. On the S25 Ultra, Movies/TV works. Music didn't load the
+first time; the likely cause (copying a big library ran out of time) is fixed and waiting for a second try.
+The rest gets ticked once it has worked there.
+
+## Phase 2 checklist
+
+Servers and the rest of Android:
+
+- [ ] Emby, Plex (a code at plex.tv/link), Silo and Navidrome/Subsonic
+- [ ] Several servers at once: Continue watching, Next up and search merged across them
+- [ ] Downloads for watching and listening offline, and an offline mode
+- [ ] Chromecast and Android Auto
+- [ ] Theme editor and per-tab themes
+
+**The full Sonica in the Music tab.** Everything the Sonica app ([dxtchman/sonica](https://github.com/dxtchman/sonica))
+does, inside the Music tab. Same rules as the rest of the app: the work (the library, mixes, analysis, the
+sound) is C++ in the core and the Sonica engine (`core/audio`); each platform's screens are its own native UI
+(Kotlin + Compose on Android), drawing what the core says.
+
+- [ ] Library: Songs, Albums, Artists, Playlists, Folders and Genres with sorting and the letter scrubber; smart
+  lists (Favorites, Recently added, Recently played, Most played, Downloaded); your own playlists and the
+  server's
+- [ ] Songs on the phone and on the servers in one library, with All / Phone / Server / Downloaded filters
+- [ ] For You: mixes that learn your taste (the daylist, mood mixes, song radio, Instant mix) and the taste page
+- [ ] Radio (internet stations) and podcasts
+- [ ] Now playing as Sonica has it: tinted by the album art, swipe the cover or mini player to change songs, the
+  waveform seek bar, synced lyrics with tap-to-seek
+- [ ] Playback: speed and pitch, skip silence, sleep timer with fade-out or at the end of the song
+- [ ] Sound: EQ with 10, 15 and 31 bands, presets and your own, Prevent clipping and the limiter, karaoke stems,
+  headphone correction (AutoEQ), Room Tune (measure the room with the phone's microphone)
+- [ ] Automix (beat-matched blends), the DJ Deck and DJ voices, with beat analysis on the phone or read from
+  the analyzer's results
+- [ ] Stats and Wrapped; importing listening history, liked songs and playlists from other apps
+- [ ] Favorites both ways, plays reported, separate stream quality on mobile data, other devices (Chromecast and
+  other Jellyfin apps) to play on
