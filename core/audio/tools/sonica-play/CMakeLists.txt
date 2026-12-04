@@ -1,0 +1,16 @@
+if(NOT SONICA_WITH_FFMPEG OR NOT SONICA_WITH_OUTPUT)
+    message(STATUS "sonica-play needs FFmpeg and sound output: not built")
+    return()
+endif()
+add_executable(sonica-play main.cpp)
+target_link_libraries(sonica-play PRIVATE sonica::engine)
+if(WIN32)
+    # NOMINMAX: windows.h's min/max macros would break std::min. The manifest makes the program's code page
+    # UTF-8, so file names with accents reach FFmpeg as the UTF-8 it expects.
+    target_compile_definitions(sonica-play PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(sonica-play PRIVATE psapi)
+    if(MSVC)
+        target_sources(sonica-play PRIVATE utf8.manifest)
+    endif()
+endif()
+install(TARGETS sonica-play RUNTIME DESTINATION bin BUNDLE DESTINATION bin)
