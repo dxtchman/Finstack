@@ -27,15 +27,22 @@ option(FINSTACK_BUILD_TESTS "Build the tests" ${_fs_desktop})
 option(FINSTACK_BUILD_TOOLS "Build finstack-cli" ${_fs_desktop})
 option(FINSTACK_BUILD_AUDIO_TESTS "Also build Sonica's sound tests" ${_fs_desktop})
 option(FINSTACK_BUILD_JNI_HOSTTEST "Build the Android JNI layer for this computer's JVM (apps/android/hosttest)" OFF)
+# The players: Sonica decodes and plays music (FFmpeg + miniaudio), libmpv plays video. Desktops find FFmpeg and
+# libmpv with pkg-config; Android passes -DFINSTACK_MEDIA_ROOT=<core/video/cmake/build-libmpv.sh's install dir>,
+# which holds the one FFmpeg both share.
+option(FINSTACK_WITH_MEDIA "Music and video players (FFmpeg, miniaudio, libmpv)" OFF)
+set(FINSTACK_MEDIA_ROOT "" CACHE PATH "FFmpeg and libmpv for this platform (include/ and lib/)")
 
 if(FINSTACK_BUILD_TESTS OR FINSTACK_BUILD_AUDIO_TESTS)
     enable_testing()
 endif()
 
-# The Sonica engine (core/audio): Finstack's music engine. Phase 0 links the sound chain only; decoding (FFmpeg)
-# and sound output join in Phase 1.
-set(SONICA_WITH_FFMPEG OFF CACHE BOOL "" FORCE)
-set(SONICA_WITH_OUTPUT OFF CACHE BOOL "" FORCE)
+# The Sonica engine (core/audio): Finstack's music engine. Without the players only its sound chain is linked.
+set(SONICA_WITH_FFMPEG ${FINSTACK_WITH_MEDIA} CACHE BOOL "" FORCE)
+set(SONICA_WITH_OUTPUT ${FINSTACK_WITH_MEDIA} CACHE BOOL "" FORCE)
+if(FINSTACK_WITH_MEDIA AND FINSTACK_MEDIA_ROOT)
+    set(FFMPEG_ROOT "${FINSTACK_MEDIA_ROOT}" CACHE PATH "" FORCE)
+endif()
 set(SONICA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(SONICA_BUILD_TESTS ${FINSTACK_BUILD_AUDIO_TESTS} CACHE BOOL "" FORCE)
 add_subdirectory(core/audio)

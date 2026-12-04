@@ -4,6 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// The players' libraries: FFmpeg and libmpv for arm64, as core/video/cmake/build-libmpv.sh installs them (CI builds
+// them and sets FINSTACK_MEDIA_ROOT; or pass -Pfinstack.mediaRoot=<dir>). Without them the app builds without
+// its music and video players.
+val mediaRoot: String? = (findProperty("finstack.mediaRoot") as String?) ?: System.getenv("FINSTACK_MEDIA_ROOT")
+val mediaJniLibs = layout.buildDirectory.dir("media-jni-libs")
+
 android {
     namespace = "com.andy.finstack"
     compileSdk = 35
@@ -32,6 +38,9 @@ android {
                     "-DFINSTACK_BUILD_TOOLS=OFF",
                     "-DFINSTACK_BUILD_AUDIO_TESTS=OFF",
                 )
+                if (mediaRoot != null) {
+                    arguments += listOf("-DFINSTACK_WITH_MEDIA=ON", "-DFINSTACK_MEDIA_ROOT=$mediaRoot")
+                }
                 targets += "finstack"
             }
         }
@@ -73,8 +82,15 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    // libfinstack.so needs the players' libraries beside it in the APK.
+    sourceSets["main"].jniLibs.srcDir(mediaJniLibs)
+
     packaging {
-        jniLibs { useLegacyPackaging = false }
+        jniLibs {
+            useLegacyPackaging = false
+            // In case the native build hands the same libraries over too.
+            pickFirsts += listOf("**/libmpv.so", "**/libav*.so", "**/libsw*.so")
+        }
         resources { excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES") }
     }
     buildFeatures {
@@ -102,4 +118,13 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // The real org.json for unit tests (Android's copy is only stubs off the phone).
     testImplementation("org.json:json:20240303")
+}
+
+// Copies the players' libraries (only the .so files: lib/ also holds pkgconfig/) to where the APK picks them up.
+val copyMediaLibs by tasks.registering(Sync::class) {
+    if (mediaRoot != null) from(file("$mediaRoot/lib")) { include("*.so") }
+    into(mediaJniLibs.map { it.dir("arm64-v8a") })
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn(copyMediaLibs)
 }

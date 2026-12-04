@@ -1,11 +1,16 @@
 # Finstack on every push and pull request.
 #
-#   linux     GCC: the core, its tests (with Sonica's sound tests), finstack-cli, and the Android JNI layer
-#             checked on the runner's JVM (apps/android/hosttest)
-#   windows   MSVC, OpenSSL from vcpkg: the same
+#   linux     GCC: the core with its music and video players (Ubuntu's FFmpeg and libmpv), its tests (with
+#             Sonica's sound and player tests), finstack-cli, and the Android JNI layer checked on the runner's
+#             JVM (apps/android/hosttest)
+#   windows   MSVC, OpenSSL from vcpkg: the core without the players, its tests, finstack-cli
 #   macos     Apple Silicon, Homebrew OpenSSL: the same
 #   ios       the core for the iPhone, built only (CI can't run iPhone code): proves it compiles and links
-#   android   the Android app: the core through the NDK, Kotlin + Compose; the APK is kept as a download
+#   android-media   the Android app's media libraries: libmpv and the one LGPL FFmpeg it shares with Sonica
+#                   (core/video/cmake/build-libmpv.sh), cached until a build script changes, then checked the way
+#                   the phone will load them
+#   android   the Android app: the core and its players through the NDK, Kotlin + Compose; the APK is kept as a
+#             download
 #   android-preview   on main, when everything above passed: the APK as the "android-preview" pre-release, so the
 #                     phone can install it from one fixed link
 #
@@ -44,13 +49,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Ninja and OpenSSL
+      - name: Install Ninja, OpenSSL, FFmpeg and libmpv
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev
+          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev pkg-config \
+            libavformat-dev libavcodec-dev libswresample-dev libavutil-dev libmpv-dev
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFINSTACK_WITH_MEDIA=ON
 
       - name: Build
         run: cmake --build build
@@ -217,12 +223,154 @@ jobs:
       - name: What was built
         run: find build-ios -name '*.a' -not -path '*/CMakeFiles/*' -print0 | xargs -0 file
 
+  android-media:
+    name: Android media libraries (libmpv + FFmpeg)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      MESON_VERSION: "1.12.1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Where the libraries go
+        run: echo "LIBS_DIR=$HOME/android-media-arm64" >> "$GITHUB_ENV"
+
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config nasm python3 python3-venv
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "meson==$MESON_VERSION"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Tools
+        run: |
+          meson --version
+          ninja --version
+          pkg-config --version
+          python3 --version
+
+      # The exact NDK, from the runner's own Android SDK.
+      - name: Android NDK ${{ env.NDK_FULL_VERSION }}
+        id: ndk
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          # 'yes' gets a broken pipe when sdkmanager stops reading; that's not a failure (pipefail is on).
+          (yes 2>/dev/null || true) | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_FULL_VERSION" > /dev/null
+          test -x "$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          echo "ndk-path=$sdk/ndk/$NDK_FULL_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the libraries
+        id: libs-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.LIBS_DIR }}
+          key: android-media-libs-arm64-ndk${{ env.NDK_FULL_VERSION }}-${{ hashFiles('core/audio/cmake/ffmpeg/build-ffmpeg.sh', 'core/video/cmake/build-libmpv.sh') }}
+
+      - name: Build FFmpeg, libass, libplacebo and libmpv
+        if: steps.libs-cache.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: JOBS=4 LIBMPV_WORK="$RUNNER_TEMP/libmpv-work" core/video/cmake/build-libmpv.sh android-arm64 ${{ env.LIBS_DIR }}
+
+      # Saved straight after the build, so a failing check below doesn't cost the next run another build.
+      - name: Save the libraries
+        if: steps.libs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.LIBS_DIR }}
+          key: android-media-libs-arm64-ndk${{ env.NDK_FULL_VERSION }}-${{ hashFiles('core/audio/cmake/ffmpeg/build-ffmpeg.sh', 'core/video/cmake/build-libmpv.sh') }}
+
+      - name: Check the libraries
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          dir="$LIBS_DIR"
+          bin="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          readelf="$bin/llvm-readelf"
+          nm="$bin/llvm-nm"
+          cat "$dir/versions.txt"
+          libs="libmpv.so libavcodec.so libavformat.so libavutil.so libavfilter.so libswscale.so libswresample.so"
+          # What libfinstack.so and libmpv.so may need on the phone: these libraries and Android's own.
+          allowed="$libs libc.so libm.so libdl.so liblog.so libandroid.so libEGL.so libGLESv2.so libGLESv3.so
+            libmediandk.so libOpenSLES.so libaaudio.so libz.so libnativewindow.so"
+          failed=0
+          fail() { echo "::error::$*"; failed=1; }
+
+          for h in client.h render.h render_gl.h stream_cb.h; do
+            [ -f "$dir/include/mpv/$h" ] || fail "include/mpv/$h is missing"
+          done
+          for h in libavcodec/avcodec.h libavcodec/jni.h libavformat/avformat.h libavutil/avutil.h \
+                   libavfilter/avfilter.h libswscale/swscale.h libswresample/swresample.h; do
+            [ -f "$dir/include/$h" ] || fail "include/$h is missing"
+          done
+          for lib in $libs; do
+            [ -f "$dir/lib/$lib" ] || fail "lib/$lib is missing"
+          done
+
+          echo
+          printf '%-20s %10s  %s\n' library bytes needs
+          for so in "$dir"/lib/*.so*; do
+            name="$(basename "$so")"
+            needed="$("$readelf" -dW "$so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
+            printf '%-20s %10s  %s\n' "$name" "$(stat -c %s "$so")" "$needed"
+            "$readelf" -hW "$so" | grep -q 'Machine:.*AArch64' || fail "$name is not an arm64 library"
+            # Android 15+ phones with 16 KB pages refuse libraries aligned for 4 KB.
+            if "$readelf" -lW "$so" | awk '$1=="LOAD" && $NF!="0x4000"' | grep -q .; then
+              fail "$name has a LOAD segment not aligned to 16 KB"
+            fi
+            # Android loads libraries by their plain file name: libmpv.so, not libmpv.so.2.
+            soname="$("$readelf" -dW "$so" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')"
+            [ "$soname" = "$name" ] || fail "$name has the SONAME '$soname' (should be its file name)"
+            case "$name" in *.so) ;; *) fail "$name has a version suffix" ;; esac
+            for n in $needed; do
+              case " $(echo $allowed) " in *" $n "*) ;; *) fail "$name needs $n, which is neither one of these libraries nor Android's" ;; esac
+            done
+          done
+
+          # libmpv.so shows only mpv's API; libass, libplacebo and the C++ runtime inside it stay hidden.
+          extra="$("$nm" -D --defined-only "$dir/lib/libmpv.so" | awk '{print $3}' | grep -v '^mpv_' || true)"
+          [ -z "$extra" ] || fail "libmpv.so exports more than mpv_*: $(echo $extra | head -c 500)"
+          # The app hands FFmpeg (and so mpv and MediaCodec) its Java VM with av_jni_set_java_vm.
+          "$nm" -D --defined-only "$dir/lib/libavcodec.so" | grep -qE ' T av_jni_set_java_vm(@|$)' \
+            || fail "libavcodec.so does not export av_jni_set_java_vm"
+
+          echo
+          du -sh "$dir/lib" "$dir/include"
+          {
+            echo "### Android arm64 media libraries"
+            echo '```'
+            cat "$dir/versions.txt"
+            echo
+            ls -l "$dir/lib" | grep '\.so'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $failed
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-media-arm64
+          path: ${{ env.LIBS_DIR }}
+          if-no-files-found: error
+
   android:
     name: Android app
+    needs: android-media
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+
+      # FFmpeg and libmpv for the players: Gradle passes the folder to CMake and packs the libraries in the APK.
+      - uses: actions/download-artifact@v7
+        with:
+          name: android-media-arm64
+          path: ${{ runner.temp }}/android-media
+
+      - name: Media libraries
+        run: |
+          echo "FINSTACK_MEDIA_ROOT=$RUNNER_TEMP/android-media" >> "$GITHUB_ENV"
+          cat "$RUNNER_TEMP/android-media/versions.txt"
 
       - uses: actions/setup-java@v6
         with:
@@ -264,6 +412,10 @@ jobs:
           if [ -z "$apk" ]; then echo "::error::no APK was built"; exit 1; fi
           ls -l "$apk"
           unzip -l "$apk" | grep -E 'lib/.*/libfinstack\.so'
+          # The players' libraries ride along.
+          for lib in libmpv.so libavcodec.so libavformat.so libavutil.so libavfilter.so libswscale.so libswresample.so; do
+            unzip -l "$apk" | grep -q "lib/arm64-v8a/$lib" || { echo "::error::$lib is not in the APK"; exit 1; }
+          done
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           readelf="$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           nm="$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
@@ -290,7 +442,7 @@ jobs:
   android-preview:
     name: Android preview release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [linux, windows, macos, ios, android]
+    needs: [linux, windows, macos, ios, android-media, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
