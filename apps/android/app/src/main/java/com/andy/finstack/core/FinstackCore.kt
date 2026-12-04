@@ -57,6 +57,9 @@ class FinstackCore private constructor(private val handle: Long, private val eve
         val version: String get() = String(FinstackNative.version(), Charsets.UTF_8)
 
         private fun create(context: Context): FinstackCore {
+            // Keep more connections alive for reuse (the default is 5): home rows, artwork and the library copy
+            // all ask the same server at once.
+            System.setProperty("http.maxConnections", "16")
             val config = JSONObject()
                 .put("dataDir", context.filesDir.absolutePath)
                 .put("platform", "android")

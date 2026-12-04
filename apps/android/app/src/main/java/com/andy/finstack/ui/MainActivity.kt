@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ImageLoader.init(this)
         val model = try {
             AppModelHolder.get(this)
         } catch (e: Throwable) {

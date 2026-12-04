@@ -17,6 +17,10 @@ class HttpResult(
  * The core's HTTP on Android: plain HttpURLConnection, so the system's certificates (including ones the user
  * installed for a self-hosted server), proxies and network rules apply. Called by the core, on the thread that
  * made the core call.
+ *
+ * Connections are kept alive and reused: the body is always read to the end and the connection is never
+ * disconnected after a good answer. Over the internet a new HTTPS connection costs three round trips before the
+ * first byte, so this matters more than anything else for how fast pages load.
  */
 class HttpBridge {
     fun execute(method: ByteArray, url: ByteArray, headers: ByteArray, body: ByteArray?, timeoutMs: Int): HttpResult {
@@ -49,10 +53,10 @@ class HttpBridge {
             )
             HttpResult(status, responseHeaders.toByteArray(Charsets.UTF_8), responseBody, null)
         } catch (e: Exception) {
+            // Only a broken connection is thrown away; a finished one goes back to the pool for the next request.
+            connection?.disconnect()
             val why = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
             HttpResult(0, ByteArray(0), null, why.toByteArray(Charsets.UTF_8))
-        } finally {
-            connection?.disconnect()
         }
     }
 

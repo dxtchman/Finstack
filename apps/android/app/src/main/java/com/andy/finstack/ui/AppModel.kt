@@ -10,6 +10,7 @@ import com.andy.finstack.core.CoreException
 import com.andy.finstack.core.FinstackCore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -119,6 +120,20 @@ class AppModel(val core: FinstackCore) {
         return true
     }
 
+    /** Last time's home rows from the phone, so the page isn't empty while the servers are asked. */
+    private suspend fun loadSavedHome() {
+        if (homeRows.isNotEmpty()) return
+        val saved = try {
+            core.obj("home.rows", JSONObject().put("tab", "movies_tv").put("cached", true))
+        } catch (e: CoreException) {
+            return
+        }
+        val rows = homeRows(saved)
+        if (rows.isEmpty() || homeRows.isNotEmpty()) return
+        homeRows = rows
+        homeLoaded = true
+    }
+
     suspend fun loadHome() {
         val result = try {
             core.obj("home.rows", JSONObject().put("tab", "movies_tv"))
@@ -151,16 +166,20 @@ class AppModel(val core: FinstackCore) {
         loadSettings()
         loadAccounts()
         loadLibraries(refresh = false)
+        if (tabs.any { it.id == "movies_tv" }) loadSavedHome()
         started = true
         // Then quietly check the servers for changes.
         if (accounts.isNotEmpty()) refresh()
     }
 
+    /** Asks the servers for the libraries and the home rows at the same time. */
     suspend fun refresh() {
         refreshing = true
         try {
-            loadLibraries(refresh = true)
-            if (tabs.any { it.id == "movies_tv" }) loadHome()
+            coroutineScope {
+                launch { loadLibraries(refresh = true) }
+                if (tabs.any { it.id == "movies_tv" }) launch { loadHome() }
+            }
         } finally {
             refreshing = false
         }
