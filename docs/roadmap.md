@@ -50,3 +50,8 @@ Eight phases. Nothing is called done until it has worked on a real device, not j
 - [ ] Lock screen, notification and headset controls (Media3 media session)
 - [ ] Profile: playback and audio settings
 - [ ] A week as Andy's only Jellyfin app with no blocking bug
+
+Where it stands: everything above is built. The core's parts have tests that run in CI: the video player plays a
+small clip with no screen or sound card, and the music player plays through a pretend sound card. The FFmpeg and
+libmpv builds are made in CI and packed into the APK. Nothing has been checked on the phone yet. Each box gets
+ticked once it has worked there.
