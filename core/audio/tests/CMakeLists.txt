@@ -56,3 +56,10 @@ if(SONICA_WITH_FFMPEG AND NOT CMAKE_CROSSCOMPILING)
     target_link_libraries(sonica_decoder_test PRIVATE sonica::engine)
     add_test(NAME decoder COMMAND sonica_decoder_test ${CMAKE_CURRENT_SOURCE_DIR}/data)
 endif()
+
+# The player: gapless joins, crossfades, seeking, errors, and songs read through a ByteReader.
+if(SONICA_WITH_FFMPEG AND SONICA_WITH_OUTPUT AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(sonica_player_test player_test.cpp)
+    target_link_libraries(sonica_player_test PRIVATE sonica::engine)
+    add_test(NAME player COMMAND sonica_player_test)
+endif()

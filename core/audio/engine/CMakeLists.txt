@@ -2,7 +2,7 @@
 #
 #   sonica_dsp     the sound chain (EQ, guard, limiter, stereo, Automix effects), resampler, dither: plain C++,
 #                  no dependencies, builds everywhere
-#   sonica_engine  sonica_dsp + decoding (FFmpeg) + sound output (miniaudio) + the player
+#   sonica_engine  sonica_dsp + Automix planning + decoding (FFmpeg) + sound output (miniaudio) + the player
 
 # Identical sound everywhere: no fused multiply-adds (ARM and newer x86 would otherwise round differently from
 # each other and from the Kotlin original), no fast-math reordering, SSE2 maths on 32-bit x86.
@@ -39,6 +39,7 @@ set_target_properties(sonica_dsp PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(sonica_engine STATIC
     src/engine_info.cpp
+    src/player/automix.cpp
 )
 add_library(sonica::engine ALIAS sonica_engine)
 target_link_libraries(sonica_engine PUBLIC sonica_dsp PRIVATE sonica_warnings)
@@ -60,6 +61,8 @@ if(SONICA_WITH_OUTPUT)
     else()
         target_sources(sonica_engine PRIVATE src/output/miniaudio_impl.c src/output/audio_output.cpp)
     endif()
+    # The player mixes songs and plays them through miniaudio.
+    target_sources(sonica_engine PRIVATE src/player/player.cpp)
     target_include_directories(sonica_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniaudio)
     target_link_libraries(sonica_engine PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
     target_compile_definitions(sonica_engine PUBLIC SONICA_HAS_OUTPUT=1)
