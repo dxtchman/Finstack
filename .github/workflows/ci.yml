@@ -1,0 +1,264 @@
+# Finstack on every push and pull request.
+#
+#   linux     GCC: the core, its tests (with Sonica's sound tests), finstack-cli
+#   windows   MSVC, OpenSSL from vcpkg: the same
+#   macos     Apple Silicon, Homebrew OpenSSL: the same
+#   ios       the core for the iPhone, built only (CI can't run iPhone code): proves it compiles and links
+#   android   the Android app: the core through the NDK, Kotlin + Compose; the APK is kept as a download
+#
+# The Sonica engine's own full checks (FFmpeg on every platform, the Kotlin golden files, web) are in sonica.yml.
+# Nothing here releases, deploys or uses secrets.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NDK_FULL_VERSION: 28.2.13676358
+  GRADLE_VERSION: "8.10.2"
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+  CTEST_OUTPUT_ON_FAILURE: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: Linux (GCC)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Ninja and OpenSSL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libssl-dev
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build -V
+
+      - name: finstack-cli
+        run: |
+          cli=build/tools/finstack-cli/finstack-cli
+          "$cli" --data "$RUNNER_TEMP/cli" info
+          "$cli" --data "$RUNNER_TEMP/cli" tabs
+          # Nothing listens on port 1: a clear network error, not a crash.
+          if "$cli" --data "$RUNNER_TEMP/cli" find 127.0.0.1:1; then exit 1; fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: finstack-cli-linux-x64
+          path: build/tools/finstack-cli/finstack-cli
+
+  windows:
+    name: Windows (MSVC)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: 'C:\vcpkg-binary-cache'
+      # Static OpenSSL with the normal (DLL) C runtime: one finstack-cli.exe with nothing to ship beside it.
+      VCPKG_PACKAGE: "openssl:x64-windows-static-md"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Find vcpkg
+        id: vcpkg
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { 'C:\vcpkg' }
+          $commit = git -C $root rev-parse HEAD
+          "root=$root" >> $env:GITHUB_OUTPUT
+          "openssl_root=$($root.Replace('\', '/'))/installed/x64-windows-static-md" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          Write-Host "vcpkg $commit at $root"
+
+      - name: Restore vcpkg's binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: C:\vcpkg-binary-cache
+          key: vcpkg-openssl-x64-windows-static-md-${{ steps.vcpkg.outputs.commit }}
+          restore-keys: vcpkg-openssl-x64-windows-static-md-
+
+      - name: OpenSSL from vcpkg
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          & "${{ steps.vcpkg.outputs.root }}\vcpkg.exe" install $env:VCPKG_PACKAGE --clean-after-build
+
+      - name: Save vcpkg's binary cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: C:\vcpkg-binary-cache
+          key: vcpkg-openssl-x64-windows-static-md-${{ steps.vcpkg.outputs.commit }}
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Ninja
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja -y --no-progress }
+          ninja --version
+
+      - name: Configure
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DOPENSSL_ROOT_DIR=${{ steps.vcpkg.outputs.openssl_root }}" -DOPENSSL_USE_STATIC_LIBS=TRUE
+
+      - name: Build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --build build
+
+      - name: Test
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ctest --test-dir build -V
+
+      - name: finstack-cli
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $cli = "build\tools\finstack-cli\finstack-cli.exe"
+          & $cli --data "$env:RUNNER_TEMP\cli" info
+          & $cli --data "$env:RUNNER_TEMP\cli" tabs
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: finstack-cli-windows-x64
+          path: build/tools/finstack-cli/finstack-cli.exe
+
+  macos:
+    name: Mac (Apple Silicon)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ninja and OpenSSL
+        run: |
+          command -v ninja || brew install ninja
+          brew list openssl@3 > /dev/null 2>&1 || brew install openssl@3
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build -V
+
+      - name: finstack-cli
+        run: |
+          cli=build/tools/finstack-cli/finstack-cli
+          "$cli" --data "$RUNNER_TEMP/cli" info
+          "$cli" --data "$RUNNER_TEMP/cli" tabs
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: finstack-cli-macos-arm64
+          path: build/tools/finstack-cli/finstack-cli
+
+  ios:
+    name: iPhone (built only)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ninja
+        run: command -v ninja || brew install ninja
+
+      # Ninja, not Xcode: plain compile, no code signing. On the iPhone the app supplies HTTP (URLSession) and
+      # the token store (Keychain), so the core builds without OpenSSL.
+      - name: Configure
+        run: |
+          cmake -S . -B build-ios -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
+            -DCMAKE_MACOSX_BUNDLE=OFF
+
+      - name: Build
+        run: cmake --build build-ios --target finstack_core
+
+      - name: What was built
+        run: find build-ios -name '*.a' -not -path '*/CMakeFiles/*' -print0 | xargs -0 file
+
+  android:
+    name: Android app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      # The exact NDK, from the runner's own Android SDK.
+      - name: Android NDK ${{ env.NDK_FULL_VERSION }}
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          # 'yes' gets a broken pipe when sdkmanager stops reading; that's not a failure (pipefail is on).
+          (yes 2>/dev/null || true) | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_FULL_VERSION" > /dev/null
+          test -x "$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+
+      - name: Unit tests and APK
+        working-directory: apps/android
+        run: gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Check the APK
+        run: |
+          apk="$(find apps/android/app/build/outputs/apk/release -name '*.apk' -print -quit)"
+          if [ -z "$apk" ]; then echo "::error::no APK was built"; exit 1; fi
+          ls -l "$apk"
+          unzip -l "$apk" | grep -E 'lib/.*/libfinstack\.so'
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          readelf="$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          nm="$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          unzip -o -q "$apk" 'lib/arm64-v8a/libfinstack.so' -d "$RUNNER_TEMP/apk"
+          so="$RUNNER_TEMP/apk/lib/arm64-v8a/libfinstack.so"
+          # Android 15+ phones with 16 KB pages refuse libraries aligned for 4 KB.
+          if "$readelf" -lW "$so" | awk '$1=="LOAD" && $NF!="0x4000"' | grep -q .; then
+            echo "::error::libfinstack.so has a LOAD segment not aligned to 16 KB"; exit 1
+          fi
+          # Only the JNI functions may be visible.
+          extra="$("$nm" -D --defined-only "$so" | grep -v ' T Java_com_andy_finstack_core_FinstackNative_' | grep -v ' T JNI_OnLoad' || true)"
+          if [ -n "$extra" ]; then echo "::error::libfinstack.so exports more than its JNI functions:"; echo "$extra"; exit 1; fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: finstack-android
+          path: apps/android/app/build/outputs/apk/release/*.apk
