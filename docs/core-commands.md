@@ -158,6 +158,52 @@ Songs that play through to the end, are skipped, paused or stopped are reported 
 seconds, paused, resumed, stopped) so play counts, "recently played" and resume points stay right everywhere. A
 song that can't be played is skipped, with a `music.error` event.
 
+## Video
+
+Films and episodes play through libmpv. The core asks the server how to play (direct play whenever the file
+allows; otherwise the server converts it), reads the file through the app's own HTTP, picks the tracks, tells the
+server how it's going, skips intros and finds the next episode. The app gives it somewhere to draw
+(`fs_core_video_window`; Android: `FinstackNative.setVideoSurface`) and draws its controls from the state.
+
+| Command | Params | Result |
+|---|---|---|
+| `video.open` | `accountId`, `itemId`, optional `startMs` (default 0: pass the item's `userData.positionMs` to resume), `mediaSourceId`, `audioIndex`, `subtitleIndex` (-2 = none) | The state. Tracks not given follow the playback settings. Pauses music. Server errors come back as errors and leave the state as it was |
+| `video.state` | none | The state (below) |
+| `video.pause`, `video.resume`, `video.toggle` | none | The state. Resume at the end starts again |
+| `video.seek` | `positionMs`, or `offsetMs` (from where it is) | The state |
+| `video.setAudio` | `index` (from `audio`) | The state. `not_found` if it isn't one |
+| `video.setSubtitle` | `index` (from `subtitles`), -1 = off | The state |
+| `video.setSpeed` | `speed` (0.25–4) | The state. Back to 1 for the next item |
+| `video.setSubtitleDelay` | `ms` | The state |
+| `video.setFit` | `fit`: `fit` (all of the picture), `fill` (the screen, cropped), `stretch` | The state |
+| `video.skipSegment` | none | The state. To the end of the intro, recap or credits playing now; `not_found` if none is |
+| `video.playNext` | none | The state. The next episode from its start, keeping the audio and subtitle languages chosen; `not_found` if there's none |
+| `video.stop` | none | The state. Stops and tells the server |
+| `video.settings.get` | none | The playback settings (below) |
+| `video.settings.set` | any of the playback settings | The playback settings. Only what's given changes |
+
+The state: `active` (false when nothing is open: then only `playing` too), `accountId`, `itemId`, `item` (a light
+`MediaItem`), `method` (`DirectPlay` or `Transcode`), `loading`, `playing`, `paused`, `buffering`, `ended`,
+`positionMs` (now: screens move it on themselves while `playing`), `durationMs`, `bufferedMs` (read ahead to),
+`speed`, `audioIndex`, `subtitleIndex` (-1 none), `audio` (`index`, `title`, `language`, `codec`, `channels`,
+`default`), `subtitles` (`index`, `title`, `language`, `codec`, `forced`, `default`, `external`,
+`hearingImpaired`), `chapters` (`startMs`, `name`), `segments` and `segment` (the one playing now, if not already
+skipped: `type` (`Intro`, `Outro`, `Recap`, `Preview`, `Commercial`), `startMs`, `endMs`, else `null`), `next`
+(the next episode, a light `MediaItem`, or `null`; found shortly after an episode starts), `width`, `height`,
+`fit`, `subtitleDelayMs`, `autoplayNext` and `skipIntro` (from the settings, for the screen), `error` (why it
+couldn't play, else ""), and `info` (`aid`, `sid`: the player's own track numbers; `hwdec`: the hardware decoder in
+use, "" for none; `videoCodec`), for a playback-info overlay.
+
+The playback settings (setting `video.settings`): `maxBitrate` (bits per second, 0 = no limit), `audioLanguage`
+("eng"; "" = the file's default), `subtitleMode` (`default`: the server's choice; `always`; `forced`: signs and
+foreign lines only; `off`), `subtitleLanguage` (for `always`; "" = the audio's language), `subtitleScale` (0.5–3),
+`skipIntro` (`ask`: the state shows the segment and the screen offers a button; `auto`; `off`), `autoplayNext`
+(the screen counts down, then calls `video.playNext`), `hardwareDecoding`.
+
+Reports to the server: started (where it started), every 10 seconds, paused, resumed, seeked, and stopped (the
+whole length when it played to the end, so it counts as watched). A converted stream is asked for again to seek
+or to change audio, and the old conversion is stopped.
+
 ## Diagnostics
 
 | Command | Params | Result |
@@ -176,6 +222,8 @@ Each event has a type and JSON data.
 | `music.state` | as `music.state` | Something about playing changed: song, playing or paused, seek, buffering, shuffle, repeat |
 | `music.queue` | as `music.queue` | The queue changed |
 | `music.error` | `entryId`, `message` | A song couldn't be played (it's skipped) |
+| `video.state` | as `video.state` | Something about the video changed: loaded, playing or paused, buffering, tracks, the segment playing, the next episode, the end. Not sent for the position alone |
+| `video.error` | `itemId`, `message` | The video couldn't be played |
 
 ## Themes
 
@@ -194,4 +242,4 @@ Each event has a type and JSON data.
 | `settings.set` | `key`, `value` (`null` deletes) | `key`, `value`. `ui.theme` must name a theme |
 
 Known keys: `ui.theme` (theme id), `device.id` (set by the core), `cache.home.<tab>` (the last home rows, set by
-the core), `music.settings` (the audio settings), `music.queue` (the saved queue, set by the core).
+the core), `music.settings` (the audio settings), `music.queue` (the saved queue, set by the core), `video.settings` (the playback settings).
