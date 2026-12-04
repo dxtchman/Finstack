@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <random>
 #include <set>
+#include <thread>
 
 #include "finstack/error.hpp"
 #include "finstack/log.hpp"
@@ -146,6 +147,7 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
     identity_.deviceId = config_.deviceId;
 
     http_ = makeBuiltinTransport();
+    streams_ = makeBuiltinStreamTransport();
     secrets_ = std::make_unique<DatabaseSecretStore>(*db_);
     registerCommands();
     log::info(kTag, "Finstack core " + std::string(FINSTACK_VERSION) + " started on " + config_.platform);
@@ -161,6 +163,35 @@ void Core::setHttp(std::unique_ptr<HttpTransport> http) {
 void Core::setSecrets(std::unique_ptr<SecretStore> secrets) {
     std::lock_guard<std::mutex> lock(setupMutex_);
     secrets_ = std::move(secrets);
+}
+
+void Core::setStreams(std::unique_ptr<StreamTransport> streams) {
+    std::lock_guard<std::mutex> lock(setupMutex_);
+    streams_ = streams ? std::shared_ptr<StreamTransport>(std::move(streams)) : makeBuiltinStreamTransport();
+}
+
+std::unique_ptr<ByteStream> Core::openStream(const std::string& url, const Headers& headers) {
+    std::shared_ptr<StreamTransport> t;
+    {
+        std::lock_guard<std::mutex> lock(setupMutex_);
+        t = streams_;
+    }
+    return std::make_unique<ByteStream>(std::move(t), url, headers);
+}
+
+void Core::setEventSink(EventSink sink) {
+    std::lock_guard<std::mutex> lock(eventMutex_);
+    eventSink_ = std::move(sink);
+}
+
+void Core::emit(const std::string& type, const Json& data) {
+    std::lock_guard<std::mutex> lock(eventMutex_);
+    if (!eventSink_) return;
+    try {
+        eventSink_(type, data.dump(-1, ' ', false, Json::error_handler_t::replace));
+    } catch (const std::exception& e) {
+        log::warn(kTag, std::string("Event sink failed: ") + e.what());
+    }
 }
 
 HttpTransport& Core::http() {
@@ -433,6 +464,58 @@ void Core::registerCommands() {
         secrets().remove("token." + a.id);
         db_->run("DELETE FROM accounts WHERE id = ?", {a.id});
         return Json{{"removed", a.id}};
+    };
+
+    // ---- diagnostics
+    // Reads the start of a file the way the players do (on a thread of its own, through the app's streams), so
+    // the app can check a server can stream, and the JNI tests can exercise streams, events and core threads.
+    commands_["diagnostics.streamCheck"] = [this](const Json& p) {
+        const std::string url = requireString(p, "url");
+        Headers headers;
+        if (p.contains("headers") && p["headers"].is_object())
+            for (const auto& [k, v] : p["headers"].items())
+                if (v.is_string()) headers.emplace_back(k, v.get<std::string>());
+        const long long want = std::max<long long>(1, params::optInt(p, "bytes", 1 << 20));
+        const long long offset = std::max<long long>(0, params::optInt(p, "offset", 0));
+        Json result;
+        std::string error;
+        std::thread worker([&] {
+            const auto started = std::chrono::steady_clock::now();
+            auto stream = openStream(url, headers);
+            if (!stream->open()) {
+                error = stream->error();
+                return;
+            }
+            if (!stream->seek(offset)) {
+                error = "The file is shorter than that";
+                return;
+            }
+            std::uint32_t crc = 0xFFFFFFFFu;
+            long long got = 0;
+            std::vector<unsigned char> buf(64 * 1024);
+            while (got < want) {
+                const long long n = stream->read(buf.data(), static_cast<size_t>(std::min<long long>(
+                                                                  want - got, static_cast<long long>(buf.size()))));
+                if (n < 0) {
+                    error = stream->error();
+                    return;
+                }
+                if (n == 0) break;
+                for (long long i = 0; i < n; ++i) {
+                    crc ^= buf[static_cast<size_t>(i)];
+                    for (int b = 0; b < 8; ++b) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+                }
+                got += n;
+            }
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - started)
+                                .count();
+            result = Json{{"size", stream->size()}, {"read", got}, {"crc32", crc ^ 0xFFFFFFFFu}, {"ms", ms}};
+            emit("diagnostics.streamCheck", result);
+        });
+        worker.join();
+        if (!error.empty()) throw Error(ErrorCode::Network, error);
+        return result;
     };
 
     // ---- libraries and tabs

@@ -4,13 +4,18 @@
 // "modified UTF-8", which mangles emoji and other characters outside the basic plane (library and server names
 // can hold them).
 //
-// The core calls back into Kotlin for HTTP (HttpBridge) and for the token store (SecretBridge). Those calls
-// happen on the thread that called FinstackNative.call(), which is always a Java thread.
+// The core calls back into Kotlin for HTTP (HttpBridge) and for the token store (SecretBridge), on the thread
+// that called FinstackNative.call(). The players read media through StreamBridge and the core reports events
+// through EventBridge, from threads of their own: those are attached to the JVM on first use and detached when
+// they end (a thread that ends while attached aborts the app).
 #include <jni.h>
+#include <pthread.h>
 
 #include <android/log.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 #include "finstack/finstack.h"
@@ -30,20 +35,48 @@ jmethodID g_secretGet = nullptr;
 jmethodID g_secretPut = nullptr;
 jmethodID g_secretRemove = nullptr;
 
+jmethodID g_streamOpen = nullptr;
+jfieldID g_streamResultStatus = nullptr;
+jfieldID g_streamResultHeaders = nullptr;
+jfieldID g_streamResultError = nullptr;
+jfieldID g_streamResultRead = nullptr;
+jfieldID g_streamReadBuffer = nullptr;
+jmethodID g_streamReadRead = nullptr;
+jmethodID g_streamReadCancel = nullptr;
+jmethodID g_streamReadClose = nullptr;
+
+jmethodID g_eventOnEvent = nullptr;
+
 struct Context {
     fs_core* core = nullptr;
     jobject http = nullptr;     // global ref to an HttpBridge
     jobject secrets = nullptr;  // global ref to a SecretBridge
+    jobject streams = nullptr;  // global ref to a StreamBridge
+    jobject events = nullptr;   // global ref to an EventBridge
 };
+
+// Threads the core started (players, decoders) get attached to the JVM the first time they call into Kotlin.
+// This key's destructor detaches them as they end.
+pthread_key_t g_detachKey;
+pthread_once_t g_detachOnce = PTHREAD_ONCE_INIT;
+
+void detachThread(void*) {
+    if (g_vm) g_vm->DetachCurrentThread();
+}
+
+void makeDetachKey() { pthread_key_create(&g_detachKey, detachThread); }
 
 JNIEnv* currentEnv() {
     JNIEnv* env = nullptr;
     if (g_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) return env;
 #ifdef __ANDROID__
-    g_vm->AttachCurrentThread(&env, nullptr);  // Android's jni.h takes JNIEnv**
+    const jint attached = g_vm->AttachCurrentThread(&env, nullptr);  // Android's jni.h takes JNIEnv**
 #else
-    g_vm->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr);  // the JDK's takes void**
+    const jint attached = g_vm->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr);  // the JDK's: void**
 #endif
+    if (attached != JNI_OK) return nullptr;
+    pthread_once(&g_detachOnce, makeDetachKey);
+    pthread_setspecific(g_detachKey, reinterpret_cast<void*>(1));  // any non-null value makes the destructor run
     return env;
 }
 
@@ -157,6 +190,83 @@ void secretRemove(void* user, const char* key) {
     env->PopLocalFrame(nullptr);
 }
 
+// ---------------------------------------------------------------- media reads (StreamBridge)
+
+// A handle given to the core: a global ref to one StreamRead.
+void streamOpen(void* user, const char* url, const char* headers, long long offset, int timeout_ms,
+                fs_stream_reply* reply) {
+    auto* ctx = static_cast<Context*>(user);
+    JNIEnv* env = currentEnv();
+    if (!env || !ctx->streams) {
+        fs_stream_reply_fail(reply, "no stream bridge");
+        return;
+    }
+    env->PushLocalFrame(16);
+    jobject result = env->CallObjectMethod(ctx->streams, g_streamOpen, stringToBytes(env, url ? url : ""),
+                                           stringToBytes(env, headers ? headers : ""), static_cast<jlong>(offset),
+                                           static_cast<jint>(timeout_ms));
+    if (clearException(env, "StreamBridge.open") || !result) {
+        fs_stream_reply_fail(reply, "the app's HTTP failed");
+        env->PopLocalFrame(nullptr);
+        return;
+    }
+    const jint status = env->GetIntField(result, g_streamResultStatus);
+    if (status <= 0) {
+        std::string error =
+            bytesToString(env, static_cast<jbyteArray>(env->GetObjectField(result, g_streamResultError)));
+        fs_stream_reply_fail(reply, error.empty() ? "network error" : error.c_str());
+    } else {
+        std::string h =
+            bytesToString(env, static_cast<jbyteArray>(env->GetObjectField(result, g_streamResultHeaders)));
+        jobject read = env->GetObjectField(result, g_streamResultRead);
+        fs_stream_reply_set(reply, status, h.c_str(), read ? env->NewGlobalRef(read) : nullptr);
+    }
+    env->PopLocalFrame(nullptr);
+}
+
+long long streamRead(void*, void* handle, void* buf, size_t len) {
+    JNIEnv* env = currentEnv();
+    if (!env || !handle) return -1;
+    auto read = static_cast<jobject>(handle);
+    env->PushLocalFrame(4);
+    auto buffer = static_cast<jbyteArray>(env->GetObjectField(read, g_streamReadBuffer));
+    const jint cap = buffer ? env->GetArrayLength(buffer) : 0;
+    const jint want = static_cast<jint>(std::min<size_t>(len, static_cast<size_t>(cap)));
+    jint n = env->CallIntMethod(read, g_streamReadRead, want);
+    if (clearException(env, "StreamRead.read")) n = -1;
+    if (n > 0) env->GetByteArrayRegion(buffer, 0, std::min(n, want), static_cast<jbyte*>(buf));
+    env->PopLocalFrame(nullptr);
+    return n > 0 ? std::min(n, want) : n;
+}
+
+void streamCancel(void*, void* handle) {
+    JNIEnv* env = currentEnv();
+    if (!env || !handle) return;
+    env->CallVoidMethod(static_cast<jobject>(handle), g_streamReadCancel);
+    clearException(env, "StreamRead.cancel");
+}
+
+void streamClose(void*, void* handle) {
+    JNIEnv* env = currentEnv();
+    if (!env || !handle) return;
+    env->CallVoidMethod(static_cast<jobject>(handle), g_streamReadClose);
+    clearException(env, "StreamRead.close");
+    env->DeleteGlobalRef(static_cast<jobject>(handle));
+}
+
+// ---------------------------------------------------------------- events (EventBridge)
+
+void eventSink(void* user, const char* type, const char* json) {
+    auto* ctx = static_cast<Context*>(user);
+    JNIEnv* env = currentEnv();
+    if (!env || !ctx->events) return;
+    env->PushLocalFrame(4);
+    env->CallVoidMethod(ctx->events, g_eventOnEvent, stringToBytes(env, type ? type : ""),
+                        stringToBytes(env, json ? json : "{}"));
+    clearException(env, "EventBridge.onEvent");
+    env->PopLocalFrame(nullptr);
+}
+
 Context* fromHandle(jlong handle) { return reinterpret_cast<Context*>(static_cast<intptr_t>(handle)); }
 
 } // namespace
@@ -171,7 +281,14 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     jclass http = env->FindClass("com/andy/finstack/core/HttpBridge");
     jclass result = env->FindClass("com/andy/finstack/core/HttpResult");
     jclass secrets = env->FindClass("com/andy/finstack/core/SecretBridge");
-    if (!http || !result || !secrets) return JNI_ERR;
+    jclass streams = env->FindClass("com/andy/finstack/core/StreamBridge");
+    jclass streamResult = env->FindClass("com/andy/finstack/core/StreamResult");
+    jclass streamRead = env->FindClass("com/andy/finstack/core/StreamRead");
+    jclass events = env->FindClass("com/andy/finstack/core/EventBridge");
+    if (!http || !result || !secrets || !streams || !streamResult || !streamRead || !events) {
+        clearException(env, "JNI_OnLoad");
+        return JNI_ERR;
+    }
 
     g_httpResultClass = static_cast<jclass>(env->NewGlobalRef(result));
     g_httpExecute = env->GetMethodID(http, "execute", "([B[B[B[BI)Lcom/andy/finstack/core/HttpResult;");
@@ -182,8 +299,20 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     g_secretGet = env->GetMethodID(secrets, "get", "([B)[B");
     g_secretPut = env->GetMethodID(secrets, "put", "([B[B)V");
     g_secretRemove = env->GetMethodID(secrets, "remove", "([B)V");
+    g_streamOpen = env->GetMethodID(streams, "open", "([B[BJI)Lcom/andy/finstack/core/StreamResult;");
+    g_streamResultStatus = env->GetFieldID(streamResult, "status", "I");
+    g_streamResultHeaders = env->GetFieldID(streamResult, "headers", "[B");
+    g_streamResultError = env->GetFieldID(streamResult, "error", "[B");
+    g_streamResultRead = env->GetFieldID(streamResult, "read", "Lcom/andy/finstack/core/StreamRead;");
+    g_streamReadBuffer = env->GetFieldID(streamRead, "buffer", "[B");
+    g_streamReadRead = env->GetMethodID(streamRead, "read", "(I)I");
+    g_streamReadCancel = env->GetMethodID(streamRead, "cancel", "()V");
+    g_streamReadClose = env->GetMethodID(streamRead, "close", "()V");
+    g_eventOnEvent = env->GetMethodID(events, "onEvent", "([B[B)V");
     if (!g_httpExecute || !g_resultStatus || !g_resultHeaders || !g_resultBody || !g_resultError || !g_secretGet ||
-        !g_secretPut || !g_secretRemove) {
+        !g_secretPut || !g_secretRemove || !g_streamOpen || !g_streamResultStatus || !g_streamResultHeaders ||
+        !g_streamResultError || !g_streamResultRead || !g_streamReadBuffer || !g_streamReadRead ||
+        !g_streamReadCancel || !g_streamReadClose || !g_eventOnEvent) {
         clearException(env, "JNI_OnLoad");
         return JNI_ERR;
     }
@@ -224,6 +353,8 @@ extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_des
     fs_core_destroy(ctx->core);
     if (ctx->http) env->DeleteGlobalRef(ctx->http);
     if (ctx->secrets) env->DeleteGlobalRef(ctx->secrets);
+    if (ctx->streams) env->DeleteGlobalRef(ctx->streams);
+    if (ctx->events) env->DeleteGlobalRef(ctx->events);
     delete ctx;
 }
 
@@ -248,6 +379,32 @@ extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_set
     } else {
         fs_core_set_secrets(ctx->core, nullptr);
     }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_setStreams(JNIEnv* env, jclass,
+                                                                                      jlong handle, jobject bridge) {
+    Context* ctx = fromHandle(handle);
+    if (!ctx) return;
+    jobject old = ctx->streams;
+    ctx->streams = bridge ? env->NewGlobalRef(bridge) : nullptr;
+    if (ctx->streams) {
+        fs_stream_host host{ctx, streamOpen, streamRead, streamCancel, streamClose};
+        fs_core_set_streams(ctx->core, &host);
+    } else {
+        fs_core_set_streams(ctx->core, nullptr);
+    }
+    if (old) env->DeleteGlobalRef(old);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_setEvents(JNIEnv* env, jclass,
+                                                                                     jlong handle, jobject bridge) {
+    Context* ctx = fromHandle(handle);
+    if (!ctx) return;
+    // Stop events before swapping the bridge, so none arrives at a deleted reference.
+    fs_core_set_event_sink(ctx->core, nullptr, nullptr);
+    if (ctx->events) env->DeleteGlobalRef(ctx->events);
+    ctx->events = bridge ? env->NewGlobalRef(bridge) : nullptr;
+    if (ctx->events) fs_core_set_event_sink(ctx->core, eventSink, ctx);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL Java_com_andy_finstack_core_FinstackNative_call(JNIEnv* env, jclass,

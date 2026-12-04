@@ -2,6 +2,7 @@ package com.andy.finstack.core;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.zip.CRC32;
 
 /** Drives libfinstack's JNI layer the way the Android app does, on a desktop JVM. */
 public final class HostTest {
@@ -55,6 +56,40 @@ public final class HostTest {
         check(libs.contains("Retro Games 🎮"), "emoji survives the JNI round trip");
         String tabs = call(core, "tabs.available", "");
         check(tabs.contains("movies_tv") && tabs.contains("music") && tabs.contains("games"), "tabs.available");
+
+        // Media reads and events come from threads the core starts, not from this one.
+        StreamBridge streams = new StreamBridge();
+        EventBridge events = new EventBridge();
+        FinstackNative.setStreams(core, streams);
+        FinstackNative.setEvents(core, events);
+        CRC32 whole = new CRC32();
+        whole.update(StreamBridge.FILE, 1_000_000, 300_000);
+        for (int i = 0; i < 5; i++) {
+            String r = call(core, "diagnostics.streamCheck", "{\"url\":\"http://192.168.1.20:8096/Videos/x/stream\","
+                    + "\"headers\":{\"Authorization\":\"MediaBrowser Token=\\\"t\\\"\"},"
+                    + "\"offset\":1000000,\"bytes\":300000}");
+            if (i == 0) {
+                check(r.contains("\"size\":1500000") && r.contains("\"read\":300000"), "streamCheck through StreamBridge: " + r);
+                check(r.contains("\"crc32\":" + whole.getValue()), "the bytes arrive intact");
+            }
+        }
+        check(streams.lastHeaders.contains("Range: bytes=1000000-"), "the core asks for the range");
+        check(streams.lastHeaders.contains("Authorization: MediaBrowser Token=\"t\""), "headers pass through");
+        check(!streams.lastThread.equals(Thread.currentThread().getName()), "reads run on a core thread (" + streams.lastThread + ")");
+        synchronized (events) {
+            check(events.events.size() == 5 && events.events.get(0).startsWith("diagnostics.streamCheck {"),
+                    "events reach EventBridge");
+        }
+        check(StreamRead.closed >= 5, "reads are closed");
+        String missing = call(core, "diagnostics.streamCheck", "{\"url\":\"http://192.168.1.20:8096/nothing\"}");
+        check(missing.contains("\"code\":\"network\"") && missing.contains("404"), "a missing file is an error: " + missing);
+        String offline = call(core, "diagnostics.streamCheck", "{\"url\":\"http://10.0.0.1/Videos/x\"}");
+        check(offline.contains("Could not establish connection"), "no answer is an error");
+        FinstackNative.setEvents(core, null);
+        call(core, "diagnostics.streamCheck", "{\"url\":\"http://192.168.1.20:8096/Videos/x\",\"bytes\":10}");
+        synchronized (events) {
+            check(events.events.size() == 5, "no events once the bridge is removed");
+        }
 
         String id = acc.replaceAll("^.*?\"id\":\"([^\"]+)\".*$", "$1");
         call(core, "accounts.remove", "{\"accountId\":\"" + id + "\"}");

@@ -15,5 +15,7 @@ object FinstackNative {
     @JvmStatic external fun destroy(handle: Long)
     @JvmStatic external fun setHttp(handle: Long, bridge: HttpBridge?)
     @JvmStatic external fun setSecrets(handle: Long, bridge: SecretBridge?)
+    @JvmStatic external fun setStreams(handle: Long, bridge: StreamBridge?)
+    @JvmStatic external fun setEvents(handle: Long, bridge: EventBridge?)
     @JvmStatic external fun call(handle: Long, method: ByteArray, paramsJson: ByteArray): ByteArray
 }

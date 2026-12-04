@@ -3,3 +3,7 @@
 -keep class com.andy.finstack.core.HttpBridge { *; }
 -keep class com.andy.finstack.core.HttpResult { *; }
 -keep class com.andy.finstack.core.SecretBridge { *; }
+-keep class com.andy.finstack.core.StreamBridge { *; }
+-keep class com.andy.finstack.core.StreamResult { *; }
+-keep class com.andy.finstack.core.StreamRead { *; }
+-keep class com.andy.finstack.core.EventBridge { *; }

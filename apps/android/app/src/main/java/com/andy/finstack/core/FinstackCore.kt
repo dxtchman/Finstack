@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,7 +16,13 @@ class CoreException(val code: String, message: String) : Exception(message)
  * The Finstack core for Kotlin. One per process ([get]). Every call runs off the main thread; results are
  * org.json values (JSONObject, JSONArray, String, Number, Boolean, or null).
  */
-class FinstackCore private constructor(private val handle: Long) {
+class FinstackCore private constructor(private val handle: Long, private val eventBridge: EventBridge) {
+
+    /** What the core reports by itself: player progress, the next song starting, tracks changing. */
+    val events: SharedFlow<CoreEvent> get() = eventBridge.events
+
+    /** The handle native code (the video surface) needs. */
+    val nativeHandle: Long get() = handle
 
     /** Runs a core command. Throws [CoreException] when the core answers with an error. */
     suspend fun call(method: String, params: JSONObject = JSONObject()): Any? = withContext(Dispatchers.IO) {
@@ -57,7 +64,10 @@ class FinstackCore private constructor(private val handle: Long) {
             val handle = FinstackNative.create(config.toString().toByteArray(Charsets.UTF_8))
             FinstackNative.setHttp(handle, HttpBridge())
             FinstackNative.setSecrets(handle, SecretBridge(context))
-            return FinstackCore(handle)
+            FinstackNative.setStreams(handle, StreamBridge())
+            val events = EventBridge()
+            FinstackNative.setEvents(handle, events)
+            return FinstackCore(handle, events)
         }
 
         /** The name people gave the phone ("Andy's S25 Ultra"), else its model. */

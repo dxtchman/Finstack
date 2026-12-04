@@ -5,6 +5,7 @@
 
 #include <httplib.h>
 
+#include <mutex>
 #include <thread>
 
 #include "fake_server.hpp"
@@ -69,6 +70,52 @@ TEST_CASE("end to end over real HTTP") {
         CHECK(none["error"]["code"] == "network");
     }
 
+    http.stop();
+    thread.join();
+}
+
+TEST_CASE("the desktop client streams files with ranges") {
+    httplib::Server http;
+    std::string data(3 * 1024 * 1024 + 5, '\0');
+    for (size_t i = 0; i < data.size(); ++i) data[i] = static_cast<char>(i * 13);
+    std::vector<std::string> ranges;
+    std::mutex m;
+    http.Get("/Videos/x/stream", [&](const httplib::Request& req, httplib::Response& res) {
+        {
+            std::lock_guard<std::mutex> lock(m);
+            ranges.push_back(req.get_header_value("Range"));
+        }
+        res.set_content(data, "video/x-matroska");
+    });
+    const int port = http.bind_to_any_port("127.0.0.1");
+    REQUIRE(port > 0);
+    std::thread thread([&] { http.listen_after_bind(); });
+    http.wait_until_ready();
+    {
+        auto t = std::shared_ptr<StreamTransport>(makeBuiltinStreamTransport());
+        ByteStream s(t, "http://127.0.0.1:" + std::to_string(port) + "/Videos/x/stream?static=true", {});
+        REQUIRE(s.open());
+        CHECK(s.size() == static_cast<long long>(data.size()));
+        std::string buf(4096, '\0');
+        REQUIRE(s.read(buf.data(), buf.size()) > 0);
+        CHECK(buf.substr(0, 100) == data.substr(0, 100));
+
+        REQUIRE(s.seek(3 * 1024 * 1024));
+        std::string tail;
+        while (true) {
+            long long n = s.read(buf.data(), buf.size());
+            REQUIRE(n >= 0);
+            if (n == 0) break;
+            tail.append(buf.data(), static_cast<size_t>(n));
+        }
+        CHECK(tail == data.substr(3 * 1024 * 1024));
+        std::lock_guard<std::mutex> lock(m);
+        REQUIRE(ranges.size() == 2);
+        CHECK(ranges[1] == "bytes=3145728-");
+
+        ByteStream none(t, "http://127.0.0.1:1/x", {});
+        CHECK_FALSE(none.open());
+    }
     http.stop();
     thread.join();
 }

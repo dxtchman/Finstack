@@ -9,5 +9,7 @@ public final class FinstackNative {
     public static native void destroy(long handle);
     public static native void setHttp(long handle, HttpBridge bridge);
     public static native void setSecrets(long handle, SecretBridge bridge);
+    public static native void setStreams(long handle, StreamBridge bridge);
+    public static native void setEvents(long handle, EventBridge bridge);
     public static native byte[] call(long handle, byte[] method, byte[] paramsJson);
 }

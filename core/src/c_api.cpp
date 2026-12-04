@@ -23,6 +23,14 @@ struct fs_secret_reply {
     std::optional<std::string> value;
 };
 
+struct fs_stream_reply {
+    int status = 0;
+    finstack::Headers headers;
+    std::string error;
+    void* handle = nullptr;
+    bool answered = false;
+};
+
 namespace {
 
 char* dupString(const std::string& s) {
@@ -76,6 +84,53 @@ public:
 
 private:
     fs_secret_store s_;
+};
+
+// A read opened by the host.
+class CallbackSource : public finstack::ByteSource {
+public:
+    CallbackSource(const fs_stream_host& h, void* handle) : h_(h), handle_(handle) {}
+    ~CallbackSource() override {
+        if (h_.close) h_.close(h_.user, handle_);
+    }
+    long long read(void* buf, size_t n) override { return h_.read ? h_.read(h_.user, handle_, buf, n) : -1; }
+    void cancel() override {
+        if (h_.cancel) h_.cancel(h_.user, handle_);
+    }
+
+private:
+    fs_stream_host h_;
+    void* handle_;
+};
+
+class CallbackStreams : public finstack::StreamTransport {
+public:
+    explicit CallbackStreams(const fs_stream_host& h) : h_(h) {}
+
+    finstack::StreamOpen open(const std::string& url, const finstack::Headers& headers, long long offset,
+                              int timeoutMs) override {
+        finstack::StreamOpen o;
+        const std::string lines = finstack::joinHeaderLines(headers);
+        fs_stream_reply reply;
+        if (h_.open) h_.open(h_.user, url.c_str(), lines.c_str(), offset, timeoutMs, &reply);
+        if (!reply.answered) {
+            o.error = reply.error.empty() ? "the app's HTTP gave no reply" : reply.error;
+            return o;
+        }
+        o.status = reply.status;
+        o.headers = std::move(reply.headers);
+        if (reply.handle) {
+            if (reply.status == 200 || reply.status == 206) {
+                o.source = std::make_unique<CallbackSource>(h_, reply.handle);
+            } else if (h_.close) {
+                h_.close(h_.user, reply.handle);
+            }
+        }
+        return o;
+    }
+
+private:
+    fs_stream_host h_;
 };
 
 } // namespace
@@ -146,6 +201,35 @@ void fs_core_set_secrets(fs_core* core, const fs_secret_store* store) {
         core->core->setSecrets(std::make_unique<CallbackSecretStore>(*store));
     else
         core->core->setSecrets(std::make_unique<finstack::DatabaseSecretStore>(core->core->database()));
+}
+
+void fs_stream_reply_set(fs_stream_reply* reply, int status, const char* headers, void* handle) {
+    if (!reply) return;
+    reply->answered = true;
+    reply->status = status;
+    reply->headers = finstack::splitHeaderLines(headers ? headers : "");
+    reply->handle = handle;
+}
+
+void fs_stream_reply_fail(fs_stream_reply* reply, const char* error) {
+    if (!reply) return;
+    reply->answered = false;
+    reply->error = error && *error ? error : "network error";
+}
+
+void fs_core_set_streams(fs_core* core, const fs_stream_host* host) {
+    if (!core) return;
+    core->core->setStreams(host ? std::make_unique<CallbackStreams>(*host) : nullptr);
+}
+
+void fs_core_set_event_sink(fs_core* core, fs_event_fn fn, void* user) {
+    if (!core) return;
+    if (!fn) {
+        core->core->setEventSink(nullptr);
+        return;
+    }
+    core->core->setEventSink(
+        [fn, user](const std::string& type, const std::string& json) { fn(user, type.c_str(), json.c_str()); });
 }
 
 } // extern "C"

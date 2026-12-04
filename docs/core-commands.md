@@ -101,6 +101,21 @@ Jellyfin 10.9 and later are asked at their current addresses (`/Items?userId=`, 
 `/UserPlayedItems`...); a server that answers 404 is asked again at the older `/Users/{userId}/...` address, so
 10.8 works too.
 
+## Diagnostics
+
+| Command | Params | Result |
+|---|---|---|
+| `diagnostics.streamCheck` | `url`, `headers` (optional object), `offset` (default 0), `bytes` (default 1 MiB) | `size` (the whole file, -1 when unknown), `read`, `crc32` of what was read, `ms`. Reads the way the players do: on a core thread, through the app's media reads (`fs_core_set_streams`). Also sent as the event `diagnostics.streamCheck`. A server that can't be reached, or answers 404, is `network` |
+
+## Events
+
+The core reports some things without being asked, through `fs_core_set_event_sink` (Android: `FinstackCore.events`).
+Each event has a type and JSON data.
+
+| Type | Data | When |
+|---|---|---|
+| `diagnostics.streamCheck` | as the command's result | A stream check finished |
+
 ## Themes
 
 | Command | Params | Result |

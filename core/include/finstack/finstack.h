@@ -131,6 +131,50 @@ typedef struct fs_secret_store {
  */
 FS_API void fs_core_set_secrets(fs_core* core, const fs_secret_store* store);
 
+/* ---------------------------------------------------------------- media reads from the host */
+
+/*
+ * The players (video and music) read files through the host's HTTP too: one ranged GET per read, reopened at a
+ * new offset to seek. Called on the players' own threads, which are not the app's threads (on Android they
+ * must be attached to the JVM, and detached before they end).
+ */
+typedef struct fs_stream_reply fs_stream_reply;
+
+/* The server answered. status: the HTTP status (200, 206, 404, ...). headers: "Name: value" lines joined by
+ * "\n" (Content-Range and Content-Length matter). handle: what read/cancel/close get; NULL unless status is 200
+ * or 206. */
+FS_API void fs_stream_reply_set(fs_stream_reply* reply, int status, const char* headers, void* handle);
+/* No answer: DNS, connection, TLS or timeout failure. */
+FS_API void fs_stream_reply_fail(fs_stream_reply* reply, const char* error);
+
+typedef struct fs_stream_host {
+    void* user;
+    /* A GET of url ("Range: bytes=<offset>-" is already in headers when offset > 0). Reports on reply with exactly
+     * one of the two functions above before returning. */
+    void (*open)(void* user, const char* url, const char* headers, long long offset, int timeout_ms,
+                 fs_stream_reply* reply);
+    /* Up to len bytes into buf: the count, 0 at the end of the body, -1 on failure. Blocks until data arrives. */
+    long long (*read)(void* user, void* handle, void* buf, size_t len);
+    /* From another thread: makes a read in progress return -1 soon. May be NULL. */
+    void (*cancel)(void* user, void* handle);
+    /* Done with it. Never called while a read on it is in progress. */
+    void (*close)(void* user, void* handle);
+} fs_stream_host;
+
+/* Replaces the built-in reads (files, and HTTP on desktops). The core copies the struct; NULL goes back to the
+ * built-in ones. Set it right after fs_core_create(). */
+FS_API void fs_core_set_streams(fs_core* core, const fs_stream_host* host);
+
+/* ---------------------------------------------------------------- events from the core */
+
+/*
+ * Things that happen without a call: the player moved on to the next song, playback stopped, a track list
+ * changed. type: "player.state", "video.tracks", ...; json: the event's data (docs/core-commands.md, "Events").
+ * Called on core threads, one at a time; return quickly and don't call fs_core_set_event_sink from inside.
+ */
+typedef void (*fs_event_fn)(void* user, const char* type, const char* json);
+FS_API void fs_core_set_event_sink(fs_core* core, fs_event_fn fn, void* user);
+
 #ifdef __cplusplus
 }
 #endif

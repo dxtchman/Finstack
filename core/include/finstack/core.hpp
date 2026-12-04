@@ -13,6 +13,7 @@
 #include "finstack/json.hpp"
 #include "finstack/model.hpp"
 #include "finstack/secrets.hpp"
+#include "finstack/stream.hpp"
 
 namespace finstack {
 
@@ -37,6 +38,17 @@ public:
     // built-in client (phones, web).
     void setHttp(std::unique_ptr<HttpTransport> http);
     void setSecrets(std::unique_ptr<SecretStore> secrets);
+    // The host's ranged reads for the players; replaces the built-in ones (files, and HTTP on desktops).
+    void setStreams(std::unique_ptr<StreamTransport> streams);
+
+    // Where events go (player progress, track changes...): a type and JSON. Called on core threads.
+    using EventSink = std::function<void(const std::string& type, const std::string& json)>;
+    void setEventSink(EventSink sink);
+    // Sends an event to the host, if it listens. Safe from any thread.
+    void emit(const std::string& type, const Json& data);
+
+    // Opens a file on a server for a player.
+    std::unique_ptr<ByteStream> openStream(const std::string& url, const Headers& headers);
 
     // Runs a command and returns {"ok":true,"result":...} or {"ok":false,"error":{...}}. Never throws.
     Json call(const std::string& method, const Json& params);
@@ -81,6 +93,9 @@ private:
     std::unique_ptr<Database> db_;
     std::unique_ptr<HttpTransport> http_;
     std::unique_ptr<SecretStore> secrets_;
+    std::shared_ptr<StreamTransport> streams_;
+    EventSink eventSink_;
+    std::mutex eventMutex_;
     std::mutex setupMutex_;
     std::map<std::string, Handler> commands_;
 };
