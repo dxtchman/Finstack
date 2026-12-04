@@ -53,9 +53,14 @@ Eight phases. Nothing is called done until it has worked on a real device, not j
 
 Where it stands: everything above is built. The core's parts have tests that run in CI: the video player plays a
 small clip with no screen or sound card, and the music player plays through a pretend sound card. The FFmpeg and
-libmpv builds are made in CI and packed into the APK. On the S25 Ultra, Movies/TV works. Music didn't load the
-first time; the likely cause (copying a big library ran out of time) is fixed and waiting for a second try.
-The rest gets ticked once it has worked there.
+libmpv builds are made in CI and packed into the APK. On the S25 Ultra, Movies/TV works, and the music library (42,758 songs) now copies in about two minutes over
+5G and shows in the Music tab. Playing music there hasn't been tried yet. The rest gets ticked once it has worked
+there.
+
+Speed (December 2026): connections to the server are reused, the home rows are asked for at the same time and
+drawn from last time's copy while they load, artwork is kept on the phone, and the music library is copied four
+pages at a time, waiting out short dropouts. On the phone over 5G the home page with its artwork is up in under a
+second from a cold start.
 
 ## Phase 2 checklist
 
