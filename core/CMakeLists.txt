@@ -72,6 +72,8 @@ add_library(finstack_core STATIC
     src/model.cpp
     src/theme.cpp
     src/url.cpp
+    src/video_commands.cpp
+    src/video_player.cpp
     "${_fs_theme_cpp}"
 )
 add_library(finstack::core ALIAS finstack_core)
@@ -84,6 +86,22 @@ target_include_directories(finstack_core SYSTEM PUBLIC ${CMAKE_CURRENT_SOURCE_DI
 target_compile_features(finstack_core PUBLIC cxx_std_20)
 target_link_libraries(finstack_core PUBLIC finstack_sqlite sonica::engine PRIVATE finstack_warnings)
 set_target_properties(finstack_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# ---- libmpv, for the video player: the Android build's from FINSTACK_MEDIA_ROOT, elsewhere pkg-config's
+if(FINSTACK_WITH_MEDIA)
+    if(FINSTACK_MEDIA_ROOT)
+        add_library(finstack_mpv SHARED IMPORTED)
+        set_target_properties(finstack_mpv PROPERTIES
+            IMPORTED_LOCATION "${FINSTACK_MEDIA_ROOT}/lib/libmpv.so"
+            INTERFACE_INCLUDE_DIRECTORIES "${FINSTACK_MEDIA_ROOT}/include")
+        target_link_libraries(finstack_core PUBLIC finstack_mpv)
+    else()
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(FINSTACK_MPV REQUIRED IMPORTED_TARGET mpv)
+        target_link_libraries(finstack_core PUBLIC PkgConfig::FINSTACK_MPV)
+    endif()
+    target_compile_definitions(finstack_core PUBLIC FINSTACK_HAS_MPV=1)
+endif()
 
 if(FINSTACK_WITH_HTTPLIB)
     target_compile_definitions(finstack_core PRIVATE FINSTACK_HAS_HTTPLIB=1 CPPHTTPLIB_OPENSSL_SUPPORT=1)

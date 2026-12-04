@@ -15,6 +15,7 @@
 #include "finstack/music.hpp"
 #include "finstack/secrets.hpp"
 #include "finstack/stream.hpp"
+#include "finstack/video.hpp"
 
 namespace finstack {
 
@@ -25,7 +26,9 @@ struct CoreConfig {
     std::string deviceId;     // optional
     std::string clientName = "Finstack";
     std::string clientVersion;
-    std::string audioOutput = "default";  // the music player's sound card: "default", or "null" for tests
+    std::string audioOutput = "default";  // the players' sound card: "default", or "null" for tests
+    std::string videoOutput = "auto";     // "auto": video draws into the window it's given; "null" for tests
+    std::string videoDir;                 // the video player's fonts (subfont.ttf), where there's no fontconfig
 
     static CoreConfig fromJson(const Json& j);
 };
@@ -52,6 +55,10 @@ public:
     // Opens a file on a server for a player.
     std::unique_ptr<ByteStream> openStream(const std::string& url, const Headers& headers);
 
+    // Where video draws: a native window (Android: a global reference to a Surface), 0 for none. Kept for a
+    // player that starts later.
+    void setVideoWindow(int64_t window, int width, int height);
+
     // Runs a command and returns {"ok":true,"result":...} or {"ok":false,"error":{...}}. Never throws.
     Json call(const std::string& method, const Json& params);
     // The same, for text in and out (what finstack.h uses).
@@ -65,7 +72,11 @@ private:
     void registerCommands();
     void registerMediaCommands();
     void registerMusicCommands();
+    void registerVideoCommands();
     MusicPlayer& musicPlayer();
+    VideoPlayer& videoPlayer();
+    void pauseMusic();
+    void pauseVideo();
     std::vector<Json> songsFor(const std::string& accountId, const Json& p);
 
     // One signed-in account, ready to talk to its server.
@@ -105,8 +116,13 @@ private:
     std::map<std::string, Handler> commands_;
     std::unique_ptr<MusicLibrary> musicLibrary_;
     std::mutex musicMutex_;
-    // Last, so it goes first: its threads call back into everything above.
+    std::mutex videoMutex_;
+    int64_t videoWindow_ = 0;
+    int videoWidth_ = 0;
+    int videoHeight_ = 0;
+    // Last, so they go first: their threads call back into everything above.
     std::unique_ptr<MusicPlayer> musicPlayer_;
+    std::unique_ptr<VideoPlayer> videoPlayer_;
 };
 
 Json toJson(const ServerInfo& s);

@@ -49,6 +49,15 @@ MusicPlayer& Core::musicPlayer() {
     return *musicPlayer_;
 }
 
+void Core::pauseMusic() {
+    MusicPlayer* m = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(musicMutex_);
+        m = musicPlayer_.get();
+    }
+    if (m) m->pause();
+}
+
 // The songs a command names: an album, an artist, or ids (from the library copy, else from the server, in the
 // order given).
 std::vector<Json> Core::songsFor(const std::string& accountId, const Json& p) {
@@ -136,6 +145,7 @@ void Core::registerMusicCommands() {
         // Shuffle play with no song picked starts anywhere.
         if (shuffle && !p.contains("start") && !p.contains("startId"))
             start = static_cast<int>(std::random_device{}() % songs.size());
+        pauseVideo();  // one thing plays at a time
         musicPlayer().play(std::move(songs), start, shuffle);
         return musicPlayer().state();
     };
@@ -145,6 +155,7 @@ void Core::registerMusicCommands() {
         return musicPlayer().state();
     };
     commands_["music.resume"] = [this](const Json&) {
+        pauseVideo();
         musicPlayer().resume();
         return musicPlayer().state();
     };

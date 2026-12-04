@@ -27,6 +27,7 @@
 #define FINSTACK_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
@@ -72,7 +73,11 @@ typedef struct fs_core fs_core;
  *     "deviceName":    "Galaxy S25 Ultra",                      shown on servers' device lists
  *     "deviceId":      "...",                                   optional: generated once and kept otherwise
  *     "clientName":    "Finstack",                              optional
- *     "clientVersion": "0.1.0"                                  optional: the app's own version
+ *     "clientVersion": "0.1.0",                                 optional: the app's own version
+ *     "audioOutput":   "default",                               optional: "null" plays to no sound card (tests)
+ *     "videoOutput":   "auto",                                  optional: "null" never draws (tests)
+ *     "videoDir":      "/data/user/0/com.andy.finstack/files/video"  optional: subtitle fonts where there's no
+ *                                                               fontconfig; its subfont.ttf is the fallback
  *   }
  *
  * Returns NULL on failure and, if error_out is not NULL, a message to free with fs_string_free().
@@ -169,11 +174,18 @@ FS_API void fs_core_set_streams(fs_core* core, const fs_stream_host* host);
 
 /*
  * Things that happen without a call: the player moved on to the next song, playback stopped, a track list
- * changed. type: "player.state", "video.tracks", ...; json: the event's data (docs/core-commands.md, "Events").
+ * changed. type: "music.state", "video.state", ...; json: the event's data (docs/core-commands.md, "Events").
  * Called on core threads, one at a time; return quickly and don't call fs_core_set_event_sink from inside.
  */
 typedef void (*fs_event_fn)(void* user, const char* type, const char* json);
 FS_API void fs_core_set_event_sink(fs_core* core, fs_event_fn fn, void* user);
+
+/*
+ * Where video draws: a native window handle (Android: a JNI global reference to a Surface; desktops: the
+ * window's id), with its size in pixels; 0 for none. Call it again when the size changes. Setting 0 stops
+ * drawing before it returns, so the caller can then release the window. May be called before playing.
+ */
+FS_API void fs_core_video_window(fs_core* core, int64_t window, int width, int height);
 
 #ifdef __cplusplus
 }

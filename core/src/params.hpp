@@ -29,6 +29,12 @@ inline bool requireBool(const Json& p, const char* key) {
     return v.get<bool>();
 }
 
+inline long long requireInt(const Json& p, const char* key) {
+    const Json& v = required(p, key);
+    if (!v.is_number()) throw Error(ErrorCode::InvalidArgument, std::string("\"") + key + "\" must be a number");
+    return v.is_number_float() ? static_cast<long long>(v.get<double>()) : v.get<long long>();
+}
+
 inline std::string optString(const Json& p, const char* key, const std::string& fallback = {}) {
     if (!p.is_object() || !p.contains(key) || !p[key].is_string()) return fallback;
     return p[key].get<std::string>();

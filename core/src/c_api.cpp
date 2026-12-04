@@ -222,6 +222,15 @@ void fs_core_set_streams(fs_core* core, const fs_stream_host* host) {
     core->core->setStreams(host ? std::make_unique<CallbackStreams>(*host) : nullptr);
 }
 
+void fs_core_video_window(fs_core* core, int64_t window, int width, int height) {
+    if (!core) return;
+    try {
+        core->core->setVideoWindow(window, width, height);
+    } catch (const std::exception& e) {
+        finstack::log::warn("video", std::string("Couldn't set the video window: ") + e.what());
+    }
+}
+
 void fs_core_set_event_sink(fs_core* core, fs_event_fn fn, void* user) {
     if (!core) return;
     if (!fn) {

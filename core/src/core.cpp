@@ -116,6 +116,8 @@ CoreConfig CoreConfig::fromJson(const Json& j) {
     c.clientName = optString(j, "clientName", "Finstack");
     c.clientVersion = optString(j, "clientVersion", FINSTACK_VERSION);
     c.audioOutput = optString(j, "audioOutput", "default");
+    c.videoOutput = optString(j, "videoOutput", "auto");
+    c.videoDir = optString(j, "videoDir", "");
     return c;
 }
 
@@ -603,6 +605,7 @@ void Core::registerCommands() {
 
     registerMediaCommands();
     registerMusicCommands();
+    registerVideoCommands();
 
     // ---- settings
     commands_["settings.get"] = [this](const Json& p) {
