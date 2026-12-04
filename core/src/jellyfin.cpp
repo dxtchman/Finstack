@@ -427,11 +427,17 @@ public:
         query.add("artistIds", q.artistId);
         query.add("albumIds", q.albumId);
         query.add("ids", join(q.ids, ","));
+        query.add("minDateLastSaved", q.changedSince);
+        query.add("minDateLastSavedForUser", q.userChangedSince);
         query.add("startIndex", q.start);
         if (q.limit > 0) query.add("limit", q.limit);
-        query.add("fields", q.details ? kDetailFields : q.lean ? kLeanFields : kListFields);
-        query.add("enableImageTypes", "Primary,Backdrop,Thumb,Logo");
-        query.add("imageTypeLimit", 1);
+        if (q.idsOnly) {
+            query.flag("enableImages", false).flag("enableUserData", false);
+        } else {
+            query.add("fields", q.details ? kDetailFields : q.lean ? kLeanFields : kListFields);
+            query.add("enableImageTypes", "Primary,Backdrop,Thumb,Logo");
+            query.add("imageTypeLimit", 1);
+        }
         query.flag("enableTotalRecordCount", true);
 
         Json j = getJson(session, "/Items" + query.str(), "", "the item list", q.lean ? kLeanTimeoutMs : kTimeoutMs);

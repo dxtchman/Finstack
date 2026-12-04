@@ -285,6 +285,52 @@ TEST_CASE("the music library is copied and browsed") {
     CHECK(f.ok("music.status", f.with({}))["songs"] == 630);
 }
 
+TEST_CASE("copying the music library again asks only for what changed") {
+    MusicFixture f;
+    REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
+    const auto requests = [&] { return f.server.count("/Items?"); };
+
+    // A song renamed on the server and another made a favourite: only those come back, in a few small asks.
+    f.server.renamedSong = "song-0102";
+    f.server.changed = {"song-0102"};
+    f.server.userChanged = {"song-0201"};
+    const size_t before = requests();
+    Json status = f.ok("music.sync", f.with({}));
+    CHECK(status["songs"] == 630);
+    CHECK(status["albums"] == 30);
+    CHECK(status["artists"] == 6);
+    CHECK(requests() - before <= 6);
+    size_t askedForChanges = 0;
+    for (const auto& r : f.server.seen)
+        if (r.url.find("minDateLastSaved") != std::string::npos) askedForChanges++;
+    CHECK(askedForChanges == 4);  // albums and songs, saved and user data
+    CHECK(f.ok("music.songs", f.with({{"search", "(live)"}}))["total"] == 1);
+    // The artists' album counts survive.
+    CHECK(f.ok("music.artist", f.with({{"id", "artist-3"}}))["albums"].size() == 5);
+
+    // A song deleted on the server: the counts no longer match, so the ids are compared and it goes, without
+    // copying everything again.
+    f.server.changed.clear();
+    f.server.userChanged.clear();
+    f.server.removed = {"song-0103"};
+    size_t beforeDelete = requests();
+    CHECK(f.ok("music.sync", f.with({}))["songs"] == 629);
+    CHECK(f.ok("music.songs", f.with({{"albumId", "album-01"}, {"sortBy", "album"}}))["total"] == 20);
+    CHECK(requests() - beforeDelete <= 7);
+
+    // A song the copy missed (added while it ran) that doesn't look new: found by id and fetched.
+    f.server.removed.clear();
+    beforeDelete = requests();
+    CHECK(f.ok("music.sync", f.with({}))["songs"] == 630);
+    CHECK(f.ok("music.songs", f.with({{"albumId", "album-01"}, {"sortBy", "album"}}))["total"] == 21);
+    CHECK(requests() - beforeDelete <= 8);
+
+    // Asked for whole: everything is copied, whatever changed.
+    const size_t beforeFull = requests();
+    CHECK(f.ok("music.sync", f.with({{"full", true}}))["songs"] == 630);
+    CHECK(requests() - beforeFull >= 5);
+}
+
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
 
 namespace {

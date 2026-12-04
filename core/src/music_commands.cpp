@@ -1,5 +1,7 @@
 // The music commands: the library copy (sync, lists, details, search), the queue and the player, and the audio
 // settings. See docs/core-commands.md.
+#include <chrono>
+
 #include "finstack/core.hpp"
 #include "finstack/error.hpp"
 #include "finstack/log.hpp"
@@ -105,16 +107,21 @@ void Core::registerMusicCommands() {
     commands_["music.sync"] = [this](const Json& p) {
         const std::string accountId = requireString(p, "accountId");
         const std::string only = optString(p, "libraryId");
+        const bool full = optBool(p, "full", false);
         Open o = open(accountId);
         std::vector<Library> libs;
         for (auto& l : cachedLibraries(accountId))
             if ((only.empty() && l.collectionType == "music") || l.id == only) libs.push_back(l);
         if (!only.empty() && libs.empty()) throw Error(ErrorCode::NotFound, "No such library: " + only);
         for (const auto& l : libs) {
+            const auto started = std::chrono::steady_clock::now();
             try {
                 musicLibrary_->sync(*o.connector, o.session, accountId, l.id, [&](int done, int total) {
                     emit("music.sync", Json{{"accountId", accountId}, {"libraryId", l.id}, {"done", done}, {"total", total}});
-                });
+                }, full);
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - started).count();
+                log::info("music", l.name + " is up to date (" + std::to_string(ms) + " ms)");
             } catch (const Error& e) {
                 log::warn("music", "Copying " + l.name + " failed: " + e.what());
                 throw Error(e.code(), "Couldn't copy " + l.name + ": " + e.what(), e.httpStatus());

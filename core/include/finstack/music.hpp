@@ -39,8 +39,11 @@ public:
 
     // Copies one music library from the server: every album artist, album and song, replacing what was there.
     // progress(done, total) is called as the songs come in.
+    // With full false and a copy less than a week old, only what changed since is asked for (new and changed
+    // albums and songs, favourites and play counts); when the counts then don't match the server's, the ids are
+    // compared, and what's gone is removed and what's missing asked for.
     Counts sync(Connector& connector, const Session& session, const std::string& accountId,
-                const std::string& libraryId, const std::function<void(int, int)>& progress);
+                const std::string& libraryId, const std::function<void(int, int)>& progress, bool full = true);
 
     // When each library of the account was last copied, and how much it holds.
     Json status(const std::string& accountId);
@@ -63,6 +66,13 @@ public:
 
 private:
     std::chrono::milliseconds retryDelay_{1500};
+    void syncChanges(Connector& connector, const Session& session, const std::string& accountId,
+                     const std::string& libraryId, long long since, const std::function<void(int, int)>& progress);
+    void storeArtist(const std::string& accountId, const std::string& libraryId, const MediaItem& a, int albums);
+    void storeAlbum(const std::string& accountId, const std::string& libraryId, const MediaItem& a);
+    void storeSong(const std::string& accountId, const std::string& libraryId, const MediaItem& s);
+    void countAlbums(const std::string& accountId, const std::string& libraryId);
+    void markSynced(const std::string& accountId, const std::string& libraryId);
     Database& db_;
 };
 

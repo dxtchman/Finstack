@@ -188,6 +188,9 @@ struct ItemQuery {
     bool details = false;               // also people, studios, media sources (costs more)
     bool lean = false;                  // only what a list needs (no overviews or counts), with more time to
                                         // answer: for copying a whole music library
+    std::string changedSince;           // ISO 8601 UTC: only items saved since then (new or changed on the server)
+    std::string userChangedSince;       // ISO 8601 UTC: only items whose favourite or play count changed since
+    bool idsOnly = false;               // as little as the server allows (ids and names): for checking a copy
 };
 
 struct ItemPage {

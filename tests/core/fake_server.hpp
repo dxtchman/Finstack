@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -66,6 +67,10 @@ struct FakeJellyfin : finstack::HttpTransport {
     bool quickConnectGetOnly = false;  // a Jellyfin 10.8: /QuickConnect/Initiate is a GET
     bool favorite = false;             // the movie's favourite flag, changed by the client
     int dropNext = 0;                  // the next this many requests get no answer, as if the server were slow
+    std::set<std::string> changed;     // music asked for with minDateLastSaved: only these ids
+    std::set<std::string> userChanged; // music asked for with minDateLastSavedForUser: only these ids
+    std::set<std::string> removed;     // music deleted from the server
+    std::string renamedSong;           // this song's name ends " (live)"
     std::vector<finstack::HttpRequest> seen;
     std::mutex mutex;
 
@@ -232,7 +237,8 @@ struct FakeJellyfin : finstack::HttpTransport {
             const int b = a % kArtists + 1;
             artists.push_back({{"Id", artistId(b)}, {"Name", "Artist " + std::to_string(b)}});
         }
-        return {{"Id", songId(k, t)}, {"Name", "Song " + two(k) + "-" + two(t)}, {"Type", "Audio"},
+        return {{"Id", songId(k, t)}, {"Name", "Song " + two(k) + "-" + two(t) + (songId(k, t) == renamedSong ? " (live)" : "")},
+                {"Type", "Audio"},
                 {"MediaType", "Audio"}, {"SortName", "song " + two(k) + two(t)}, {"AlbumId", albumId(k)},
                 {"Album", "Album " + two(k)}, {"AlbumArtist", "Artist " + std::to_string(a)},
                 {"AlbumPrimaryImageTag", "tag" + two(k)}, {"ArtistItems", artists},
@@ -252,7 +258,9 @@ struct FakeJellyfin : finstack::HttpTransport {
         if (types == "MusicArtist") {
             for (int a = 1; a <= kArtists; a++) all.push_back(artistJson(a));
         } else if (types == "MusicAlbum") {
-            for (int k = 1; k <= kAlbums; k++) all.push_back(albumJson(k));
+            for (int k = 1; k <= kAlbums; k++)
+                if (ids.empty() || ("," + ids + ",").find("," + albumId(k) + ",") != std::string::npos)
+                    all.push_back(albumJson(k));
         } else {
             for (int k = 1; k <= kAlbums; k++)
                 for (int t = 1; t <= kSongsPerAlbum; t++) {
@@ -261,6 +269,17 @@ struct FakeJellyfin : finstack::HttpTransport {
                     all.push_back(songJson(k, t));
                 }
         }
+        const bool onlyChanged = !queryValue(full, "minDateLastSaved").empty();
+        const bool onlyUserChanged = !queryValue(full, "minDateLastSavedForUser").empty();
+        std::vector<finstack::Json> kept;
+        for (auto& j : all) {
+            const std::string id = j["Id"];
+            if (removed.count(id)) continue;
+            if (onlyChanged && !changed.count(id)) continue;
+            if (onlyUserChanged && !userChanged.count(id)) continue;
+            kept.push_back(std::move(j));
+        }
+        all = std::move(kept);
         const std::string si = queryValue(full, "startIndex"), li = queryValue(full, "limit");
         const size_t start = si.empty() ? 0 : std::stoul(si);
         const size_t limit = li.empty() ? all.size() : std::stoul(li);

@@ -2,8 +2,10 @@
 // artists, songs, 200 at a time) and replaces the copy in one transaction, so a failed sync leaves the old copy.
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <future>
 #include <map>
+#include <set>
 #include <thread>
 
 #include "finstack/error.hpp"
@@ -18,6 +20,7 @@ namespace {
 
 // Small enough pages that a slow server (thousands of songs on a NAS) answers each in time.
 constexpr int kPage = 200;
+constexpr int kIdsPage = 1000;  // pages of bare ids, for checking the copy against the server
 
 std::string text(const Database::Row& r, size_t i) { return i < r.size() && r[i] ? *r[i] : std::string(); }
 
@@ -77,8 +80,9 @@ constexpr int kParallelPages = 4;
 template <class Fn>
 void forEachPage(Connector& c, const Session& s, ItemQuery q, std::chrono::milliseconds delay, Fn&& fn) {
     q.start = 0;
-    q.limit = kPage;
+    q.limit = q.idsOnly ? kIdsPage : kPage;
     q.lean = true;
+    const int size = q.limit;
     // The first page says how many there are; the rest are asked for kParallelPages at a time, handed on in order.
     ItemPage first = pageWithRetry(c, s, q, delay);
     const int total = first.total;
@@ -88,7 +92,7 @@ void forEachPage(Connector& c, const Session& s, ItemQuery q, std::chrono::milli
     if (!more) return;
     while (next < total) {
         std::vector<std::future<ItemPage>> batch;
-        for (int i = 0; i < kParallelPages && next < total; i++, next += kPage) {
+        for (int i = 0; i < kParallelPages && next < total; i++, next += size) {
             ItemQuery pq = q;
             pq.start = next;
             batch.push_back(std::async(std::launch::async, [&c, &s, pq, delay] { return pageWithRetry(c, s, pq, delay); }));
@@ -99,7 +103,7 @@ void forEachPage(Connector& c, const Session& s, ItemQuery q, std::chrono::milli
             try {
                 ItemPage page = f.get();
                 if (failure) continue;
-                if (static_cast<int>(page.items.size()) < kPage) shortPage = true;
+                if (static_cast<int>(page.items.size()) < size) shortPage = true;
                 fn(page);
             } catch (...) {
                 if (!failure) failure = std::current_exception();
@@ -142,83 +146,249 @@ Json songJson(const MediaItem& song) {
     return j;
 }
 
+namespace {
+
+long long nowSeconds() {
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+// "2026-12-04T22:10:00Z" for a time in seconds since 1970, as the servers take it.
+std::string isoUtc(long long seconds) {
+    const std::time_t t = static_cast<std::time_t>(seconds);
+    std::tm tm{};
+#if defined(_WIN32)
+    gmtime_s(&tm, &t);
+#else
+    gmtime_r(&t, &tm);
+#endif
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
+    return buf;
+}
+
+// A copy older than this is redone whole: it's also how deletions the counts can't see get caught.
+constexpr long long kChangesFor = 7 * 24 * 3600;
+// Asked for from a little before the last copy, for clocks that don't quite agree.
+constexpr long long kOverlap = 15 * 60;
+
+} // namespace
+
+void MusicLibrary::storeArtist(const std::string& accountId, const std::string& libraryId, const MediaItem& a,
+                               int albums) {
+    db_.run("INSERT OR REPLACE INTO music_artists (account_id, id, library_id, name, sort_name, album_count, "
+            "favorite, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            {accountId, a.id, libraryId, a.name, sortName(a), albums, a.userData.favorite ? 1 : 0,
+             toJson(a).dump()});
+}
+
+void MusicLibrary::storeAlbum(const std::string& accountId, const std::string& libraryId, const MediaItem& a) {
+    const std::string artistId = a.albumArtists.empty() ? std::string() : a.albumArtists.front().id;
+    db_.run("INSERT OR REPLACE INTO music_albums (account_id, id, library_id, name, sort_name, artist, "
+            "artist_id, year, date_created, favorite, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            {accountId, a.id, libraryId, a.name, sortName(a), a.albumArtist, artistId, a.year, a.dateCreated,
+             a.userData.favorite ? 1 : 0, toJson(a).dump()});
+}
+
+void MusicLibrary::storeSong(const std::string& accountId, const std::string& libraryId, const MediaItem& s) {
+    std::string artistIds = "|";
+    std::string artist;
+    for (const auto& r : s.artists) {
+        artistIds += r.id + "|";
+        if (!artist.empty()) artist += ", ";
+        artist += r.name;
+    }
+    for (const auto& r : s.albumArtists)
+        if (artistIds.find("|" + r.id + "|") == std::string::npos) artistIds += r.id + "|";
+    if (artist.empty()) artist = s.albumArtist;
+    db_.run("INSERT OR REPLACE INTO music_songs (account_id, id, library_id, name, sort_name, album_id, "
+            "album, artist, artist_ids, disc, track, runtime_ms, date_created, favorite, play_count, json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            {accountId, s.id, libraryId, s.name, sortName(s), s.albumId, s.album, artist, artistIds,
+             std::max(s.parentIndex, 0), std::max(s.index, 0), static_cast<int64_t>(s.runtimeMs), s.dateCreated,
+             s.userData.favorite ? 1 : 0, s.userData.playCount, songJson(s).dump()});
+}
+
+void MusicLibrary::countAlbums(const std::string& accountId, const std::string& libraryId) {
+    db_.run("UPDATE music_artists SET album_count = (SELECT COUNT(*) FROM music_albums b WHERE "
+            "b.account_id = music_artists.account_id AND b.artist_id = music_artists.id) "
+            "WHERE account_id = ? AND library_id = ?",
+            {accountId, libraryId});
+}
+
+void MusicLibrary::markSynced(const std::string& accountId, const std::string& libraryId) {
+    const auto count = [&](const char* table) {
+        const auto r = db_.query(std::string("SELECT COUNT(*) FROM ") + table +
+                                     " WHERE account_id = ? AND library_id = ?",
+                                 {accountId, libraryId});
+        return r.empty() ? int64_t{0} : static_cast<int64_t>(integer(r[0], 0));
+    };
+    db_.run("INSERT OR REPLACE INTO music_sync (account_id, library_id, synced_at, artists, albums, songs) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            {accountId, libraryId, static_cast<int64_t>(nowSeconds()), count("music_artists"),
+             count("music_albums"), count("music_songs")});
+}
+
+// Brings the copy up to date from what changed since `since`. When the counts then don't match the server's
+// (something was deleted, or added while the last copy was being made), the ids are compared: what's gone is
+// removed and what's missing is asked for by id. Much less than copying everything again.
+void MusicLibrary::syncChanges(Connector& connector, const Session& session, const std::string& accountId,
+                               const std::string& libraryId, long long since,
+                               const std::function<void(int, int)>& progress) {
+    const std::string from = isoUtc(since - kOverlap);
+    ItemQuery base;
+    base.parentId = libraryId;
+    base.recursive = true;
+    base.sortBy = SortBy::DateAdded;
+
+    // The artists are few: always copied whole (the album artists list can't be asked for changes).
+    std::vector<MediaItem> artists;
+    base.types = {ItemType::MusicArtist};
+    forEachPage(connector, session, base, retryDelay_, [&](ItemPage& page) {
+        for (auto& m : page.items) artists.push_back(std::move(m));
+    });
+
+    struct Kind {
+        ItemType type;
+        const char* table;
+        std::map<std::string, MediaItem> fetched;  // by id
+        std::vector<std::string> gone;
+        int total = 0;
+    };
+    Kind kinds[] = {{ItemType::MusicAlbum, "music_albums", {}, {}, 0}, {ItemType::Audio, "music_songs", {}, {}, 0}};
+    const auto localIds = [&](const char* table) {
+        std::set<std::string> out;
+        for (const auto& r : db_.query(std::string("SELECT id FROM ") + table + " WHERE account_id = ? AND library_id = ?",
+                                       {accountId, libraryId}))
+            out.insert(text(r, 0));
+        return out;
+    };
+
+    for (Kind& k : kinds) {
+        // New and changed on the server, then the ones whose favourite or play count changed.
+        for (int pass = 0; pass < 2; pass++) {
+            ItemQuery q = base;
+            q.types = {k.type};
+            (pass == 0 ? q.changedSince : q.userChangedSince) = from;
+            forEachPage(connector, session, q, retryDelay_, [&](ItemPage& page) {
+                for (auto& m : page.items) k.fetched[m.id] = std::move(m);
+            });
+        }
+        ItemQuery count = base;
+        count.types = {k.type};
+        count.idsOnly = true;
+        count.limit = 1;
+        k.total = pageWithRetry(connector, session, count, retryDelay_).total;
+
+        std::set<std::string> local = localIds(k.table);
+        size_t after = local.size();
+        for (const auto& [id, m] : k.fetched)
+            if (!local.count(id)) after++;
+        if (static_cast<int>(after) == k.total) continue;
+
+        // The counts differ: compare ids.
+        std::set<std::string> server;
+        ItemQuery ids = base;
+        ids.types = {k.type};
+        ids.idsOnly = true;
+        forEachPage(connector, session, ids, retryDelay_, [&](ItemPage& page) {
+            for (const auto& m : page.items) server.insert(m.id);
+        });
+        k.total = static_cast<int>(server.size());
+        for (const auto& id : local)
+            if (!server.count(id)) k.gone.push_back(id);
+        std::vector<std::string> missing;
+        for (const auto& id : server)
+            if (!local.count(id) && !k.fetched.count(id)) missing.push_back(id);
+        log::info("music", std::string(k.table) + ": " + std::to_string(k.gone.size()) + " gone, " +
+                               std::to_string(missing.size()) + " missing");
+        for (size_t at = 0; at < missing.size(); at += kPage) {
+            ItemQuery q = base;
+            q.types = {k.type};
+            q.lean = true;
+            q.limit = kPage;
+            q.ids.assign(missing.begin() + at, missing.begin() + std::min(missing.size(), at + kPage));
+            for (auto& m : pageWithRetry(connector, session, q, retryDelay_).items) k.fetched[m.id] = std::move(m);
+        }
+    }
+
+    db_.transaction([&] {
+        for (Kind& k : kinds) {
+            for (auto& [id, m] : k.fetched) {
+                m.accountId = accountId;
+                if (k.type == ItemType::MusicAlbum) storeAlbum(accountId, libraryId, m);
+                else storeSong(accountId, libraryId, m);
+            }
+            for (const auto& id : k.gone)
+                db_.run(std::string("DELETE FROM ") + k.table + " WHERE account_id = ? AND id = ?", {accountId, id});
+        }
+        db_.run("DELETE FROM music_artists WHERE account_id = ? AND library_id = ?", {accountId, libraryId});
+        for (auto& a : artists) {
+            a.accountId = accountId;
+            storeArtist(accountId, libraryId, a, 0);
+        }
+        countAlbums(accountId, libraryId);
+        markSynced(accountId, libraryId);
+    });
+    if (progress) progress(kinds[1].total, kinds[1].total);
+}
+
 MusicLibrary::Counts MusicLibrary::sync(Connector& connector, const Session& session, const std::string& accountId,
                                         const std::string& libraryId,
-                                        const std::function<void(int, int)>& progress) {
+                                        const std::function<void(int, int)>& progress, bool full) {
+    if (!full) {
+        const auto last = db_.query("SELECT synced_at FROM music_sync WHERE account_id = ? AND library_id = ?",
+                                    {accountId, libraryId});
+        const long long since = last.empty() ? 0 : integer(last[0], 0);
+        if (since > 0 && nowSeconds() - since < kChangesFor) {
+            syncChanges(connector, session, accountId, libraryId, since, progress);
+            const auto r = db_.query("SELECT artists, albums, songs FROM music_sync WHERE account_id = ? AND "
+                                     "library_id = ?",
+                                     {accountId, libraryId});
+            return Counts{static_cast<int>(integer(r[0], 0)), static_cast<int>(integer(r[0], 1)),
+                          static_cast<int>(integer(r[0], 2))};
+        }
+    }
+
     std::vector<MediaItem> artists, albums, songs;
     ItemQuery q;
     q.parentId = libraryId;
     q.recursive = true;
-    q.sortBy = SortBy::Name;
+    // Oldest first: songs added while the copy runs land at the end instead of shifting the pages.
+    q.sortBy = SortBy::DateAdded;
 
     q.types = {ItemType::MusicArtist};
     forEachPage(connector, session, q, retryDelay_, [&](ItemPage& page) {
-        for (auto& m : page.items) {
-            m.accountId = accountId;
-            artists.push_back(std::move(m));
-        }
+        for (auto& m : page.items) artists.push_back(std::move(m));
     });
     q.types = {ItemType::MusicAlbum};
     forEachPage(connector, session, q, retryDelay_, [&](ItemPage& page) {
-        for (auto& m : page.items) {
-            m.accountId = accountId;
-            albums.push_back(std::move(m));
-        }
+        for (auto& m : page.items) albums.push_back(std::move(m));
     });
     q.types = {ItemType::Audio};
     forEachPage(connector, session, q, retryDelay_, [&](ItemPage& page) {
-        for (auto& m : page.items) {
-            m.accountId = accountId;
-            songs.push_back(std::move(m));
-        }
+        for (auto& m : page.items) songs.push_back(std::move(m));
         if (progress) progress(static_cast<int>(songs.size()), page.total);
     });
 
-    std::map<std::string, int> albumCount;
-    for (const auto& a : albums)
-        if (!a.albumArtists.empty()) albumCount[a.albumArtists.front().id]++;
-
-    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-                         std::chrono::system_clock::now().time_since_epoch()).count();
     db_.transaction([&] {
         for (const char* table : {"music_artists", "music_albums", "music_songs"})
             db_.run(std::string("DELETE FROM ") + table + " WHERE account_id = ? AND library_id = ?",
                     {accountId, libraryId});
-        for (const auto& a : artists) {
-            db_.run("INSERT OR REPLACE INTO music_artists (account_id, id, library_id, name, sort_name, album_count, "
-                    "favorite, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    {accountId, a.id, libraryId, a.name, sortName(a), albumCount[a.id], a.userData.favorite ? 1 : 0,
-                     toJson(a).dump()});
+        for (auto& a : artists) {
+            a.accountId = accountId;
+            storeArtist(accountId, libraryId, a, 0);
         }
-        for (const auto& a : albums) {
-            const std::string artistId = a.albumArtists.empty() ? std::string() : a.albumArtists.front().id;
-            db_.run("INSERT OR REPLACE INTO music_albums (account_id, id, library_id, name, sort_name, artist, "
-                    "artist_id, year, date_created, favorite, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    {accountId, a.id, libraryId, a.name, sortName(a), a.albumArtist, artistId, a.year,
-                     a.dateCreated, a.userData.favorite ? 1 : 0, toJson(a).dump()});
+        for (auto& a : albums) {
+            a.accountId = accountId;
+            storeAlbum(accountId, libraryId, a);
         }
-        for (const auto& s : songs) {
-            std::string artistIds = "|";
-            std::string artist;
-            for (const auto& r : s.artists) {
-                artistIds += r.id + "|";
-                if (!artist.empty()) artist += ", ";
-                artist += r.name;
-            }
-            for (const auto& r : s.albumArtists)
-                if (artistIds.find("|" + r.id + "|") == std::string::npos) artistIds += r.id + "|";
-            if (artist.empty()) artist = s.albumArtist;
-            db_.run("INSERT OR REPLACE INTO music_songs (account_id, id, library_id, name, sort_name, album_id, "
-                    "album, artist, artist_ids, disc, track, runtime_ms, date_created, favorite, play_count, json) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    {accountId, s.id, libraryId, s.name, sortName(s), s.albumId, s.album, artist, artistIds,
-                     std::max(s.parentIndex, 0), std::max(s.index, 0), static_cast<int64_t>(s.runtimeMs),
-                     s.dateCreated, s.userData.favorite ? 1 : 0, s.userData.playCount, songJson(s).dump()});
+        for (auto& s : songs) {
+            s.accountId = accountId;
+            storeSong(accountId, libraryId, s);
         }
-        db_.run("INSERT OR REPLACE INTO music_sync (account_id, library_id, synced_at, artists, albums, songs) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                {accountId, libraryId, static_cast<int64_t>(now), static_cast<int64_t>(artists.size()),
-                 static_cast<int64_t>(albums.size()), static_cast<int64_t>(songs.size())});
+        countAlbums(accountId, libraryId);
+        markSynced(accountId, libraryId);
     });
     return Counts{static_cast<int>(artists.size()), static_cast<int>(albums.size()), static_cast<int>(songs.size())};
 }
