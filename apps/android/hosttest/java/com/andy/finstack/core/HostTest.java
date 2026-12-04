@@ -99,6 +99,15 @@ public final class HostTest {
         String noHttp = call(core, "server.discover", "{\"address\":\"192.168.1.20\"}");
         check(noHttp.contains("\"ok\":false"), "no HTTP bridge -> error, not a crash");
 
+        // The video surface: held, swapped, resized and let go without leaking or misusing references.
+        Object surfaceA = new Object(), surfaceB = new Object();
+        FinstackNative.setVideoSurface(core, surfaceA, 1920, 1080);
+        FinstackNative.setVideoSurface(core, surfaceA, 1080, 1920);
+        FinstackNative.setVideoSurface(core, surfaceB, 1280, 720);
+        FinstackNative.setVideoSurface(core, null, 0, 0);
+        FinstackNative.setVideoSurface(core, surfaceA, 640, 360);  // still held at destroy: released there
+        check(call(core, "core.info", "{}").contains("\"ok\":true"), "the core carries on after surface changes");
+
         FinstackNative.destroy(core);
         System.out.println(failures == 0 ? "All JNI checks passed" : failures + " JNI check(s) failed");
         System.exit(failures == 0 ? 0 : 1);

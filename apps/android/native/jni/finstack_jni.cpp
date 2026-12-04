@@ -20,6 +20,12 @@
 
 #include "finstack/finstack.h"
 
+#if defined(__ANDROID__) && defined(FINSTACK_HAS_MPV)
+// libavcodec (libavcodec/jni.h): FFmpeg's hardware decoders (MediaCodec) and mpv's Android sound output reach
+// Java through this VM.
+extern "C" int av_jni_set_java_vm(void* vm, void* log_ctx);
+#endif
+
 namespace {
 
 JavaVM* g_vm = nullptr;
@@ -53,6 +59,7 @@ struct Context {
     jobject secrets = nullptr;  // global ref to a SecretBridge
     jobject streams = nullptr;  // global ref to a StreamBridge
     jobject events = nullptr;   // global ref to an EventBridge
+    jobject videoSurface = nullptr;  // global ref to the Surface video draws on
 };
 
 // Threads the core started (players, decoders) get attached to the JVM the first time they call into Kotlin.
@@ -318,6 +325,9 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     }
 
     fs_set_log_sink(logSink, nullptr);
+#if defined(__ANDROID__) && defined(FINSTACK_HAS_MPV)
+    av_jni_set_java_vm(vm, nullptr);
+#endif
     return JNI_VERSION_1_6;
 }
 
@@ -351,6 +361,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_des
     Context* ctx = fromHandle(handle);
     if (!ctx) return;
     fs_core_destroy(ctx->core);
+    if (ctx->videoSurface) env->DeleteGlobalRef(ctx->videoSurface);
     if (ctx->http) env->DeleteGlobalRef(ctx->http);
     if (ctx->secrets) env->DeleteGlobalRef(ctx->secrets);
     if (ctx->streams) env->DeleteGlobalRef(ctx->streams);
@@ -405,6 +416,28 @@ extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_set
     if (ctx->events) env->DeleteGlobalRef(ctx->events);
     ctx->events = bridge ? env->NewGlobalRef(bridge) : nullptr;
     if (ctx->events) fs_core_set_event_sink(ctx->core, eventSink, ctx);
+}
+
+// The Surface video draws on (null for none), and its size in pixels. The core holds a global reference to it
+// until it's replaced; replacing it stops drawing to the old one before that reference goes.
+extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_setVideoSurface(JNIEnv* env, jclass,
+                                                                                           jlong handle,
+                                                                                           jobject surface,
+                                                                                           jint width, jint height) {
+    Context* ctx = fromHandle(handle);
+    if (!ctx) return;
+    if (surface && ctx->videoSurface && env->IsSameObject(surface, ctx->videoSurface)) {
+        // The same Surface, a new size.
+        fs_core_video_window(ctx->core, static_cast<int64_t>(reinterpret_cast<intptr_t>(ctx->videoSurface)), width,
+                             height);
+        return;
+    }
+    jobject old = ctx->videoSurface;
+    ctx->videoSurface = surface ? env->NewGlobalRef(surface) : nullptr;
+    fs_core_video_window(ctx->core,
+                         ctx->videoSurface ? static_cast<int64_t>(reinterpret_cast<intptr_t>(ctx->videoSurface)) : 0,
+                         width, height);
+    if (old) env->DeleteGlobalRef(old);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL Java_com_andy_finstack_core_FinstackNative_call(JNIEnv* env, jclass,

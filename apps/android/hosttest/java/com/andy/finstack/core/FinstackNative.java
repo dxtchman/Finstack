@@ -12,4 +12,6 @@ public final class FinstackNative {
     public static native void setStreams(long handle, StreamBridge bridge);
     public static native void setEvents(long handle, EventBridge bridge);
     public static native byte[] call(long handle, byte[] method, byte[] paramsJson);
+    // A Surface on the phone; any object here (this build has no video player, so it's only held).
+    public static native void setVideoSurface(long handle, Object surface, int width, int height);
 }
