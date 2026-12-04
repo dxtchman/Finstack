@@ -227,7 +227,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: ${{ env.GRADLE_VERSION }}
 
@@ -239,9 +239,22 @@ jobs:
           (yes 2>/dev/null || true) | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_FULL_VERSION" > /dev/null
           test -x "$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
 
+      # Maven Central sometimes rate-limits GitHub's runners (HTTP 429): try again after a pause, but only for
+      # download failures, never for a real build error.
       - name: Unit tests and APK
         working-directory: apps/android
-        run: gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            if gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+              exit 0
+            fi
+            if ! grep -qE "status code (429|5[0-9][0-9])|Could not GET|Connection reset|Read timed out" "$RUNNER_TEMP/gradle.log"; then
+              exit 1
+            fi
+            echo "::warning title=Gradle::a download failed (attempt $attempt); trying again in 60 s"
+            sleep 60
+          done
+          exit 1
 
       - name: Check the APK
         run: |
