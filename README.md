@@ -9,7 +9,7 @@ Finstack is free and open source under the [Mozilla Public License 2.0](LICENSE)
 
 ## Where it stands
 
-Finstack is in **Phase 0: foundations**. See [the roadmap](docs/roadmap.md) for all eight phases.
+Finstack is in **Phase 1: Android, Movies/TV, Music and Profile**. See [the roadmap](docs/roadmap.md) for all eight phases.
 
 | Part | Status |
 |---|---|
