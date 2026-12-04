@@ -180,6 +180,12 @@ class AppModel(val core: FinstackCore) {
                 launch { loadLibraries(refresh = true) }
                 if (tabs.any { it.id == "movies_tv" }) launch { loadHome() }
             }
+            // The music copy catches up quietly too (only what changed; a few seconds). The first copy waits for
+            // the Music tab to be opened.
+            if (musicAccount != null) {
+                loadMusicStatus()
+                if (!musicNeverSynced) scope.launch { syncMusic() }
+            }
         } finally {
             refreshing = false
         }
@@ -311,8 +317,11 @@ class AppModel(val core: FinstackCore) {
         musicStatus = try { core.obj("music.status", JSONObject().put("accountId", account)) } catch (e: CoreException) { JSONObject() }
     }
 
-    /** Copies the music library from the server (progress in [musicSync]). */
-    suspend fun syncMusic() {
+    /**
+     * Brings the music library copy up to date (progress in [musicSync]): only what changed since last time,
+     * unless [full] (or there's no copy yet, or it's a week old).
+     */
+    suspend fun syncMusic(full: Boolean = false) {
         val account = musicAccount ?: return
         if (musicSync != null) return
         musicSync = 0 to 0
@@ -323,7 +332,7 @@ class AppModel(val core: FinstackCore) {
         }
         try {
             musicSyncError = null
-            musicStatus = core.obj("music.sync", JSONObject().put("accountId", account))
+            musicStatus = core.obj("music.sync", JSONObject().put("accountId", account).put("full", full))
             musicVersion++
         } catch (e: CoreException) {
             musicSyncError = e.message ?: "The music library couldn't be copied"

@@ -181,8 +181,8 @@ fun MusicLibrarySettings(model: AppModel) {
                     modifier = Modifier.padding(start = 10.dp))
             }
         } else {
-            TextButton(onClick = { scope.launch { model.syncMusic() } }) {
-                Text("Copy again now", color = theme.accent.toColor())
+            TextButton(onClick = { scope.launch { model.syncMusic(full = true) } }) {
+                Text("Copy the whole library again", color = theme.accent.toColor())
             }
         }
     }
