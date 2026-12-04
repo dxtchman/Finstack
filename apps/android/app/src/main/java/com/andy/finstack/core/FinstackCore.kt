@@ -3,11 +3,13 @@ package com.andy.finstack.core
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import android.system.Os
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /** A core command that failed: [code] is the core's error code (docs/core-commands.md). */
 class CoreException(val code: String, message: String) : Exception(message)
@@ -61,6 +63,7 @@ class FinstackCore private constructor(private val handle: Long, private val eve
                 .put("deviceName", deviceName(context))
                 .put("clientName", "Finstack")
                 .put("clientVersion", appVersion(context))
+                .put("videoDir", videoDir(context))
             val handle = FinstackNative.create(config.toString().toByteArray(Charsets.UTF_8))
             FinstackNative.setHttp(handle, HttpBridge())
             FinstackNative.setSecrets(handle, SecretBridge(context))
@@ -68,6 +71,28 @@ class FinstackCore private constructor(private val handle: Long, private val eve
             val events = EventBridge()
             FinstackNative.setEvents(handle, events)
             return FinstackCore(handle, events)
+        }
+
+        /**
+         * The video player's folder: subtitles need a font file, and Android has no fontconfig to find one.
+         * subfont.ttf there is the phone's own Roboto (linked, not copied).
+         */
+        private fun videoDir(context: Context): String {
+            val dir = File(context.filesDir, "video").apply { mkdirs() }
+            val font = File(dir, "subfont.ttf")
+            if (!font.exists()) {
+                val system = listOf("RobotoStatic-Regular.ttf", "Roboto-Regular.ttf", "DroidSans.ttf", "NotoSans-Regular.ttf")
+                    .map { File("/system/fonts", it) }
+                    .firstOrNull { it.canRead() }
+                if (system != null) {
+                    try {
+                        Os.symlink(system.absolutePath, font.absolutePath)
+                    } catch (e: Exception) {
+                        runCatching { system.copyTo(font, overwrite = true) }
+                    }
+                }
+            }
+            return dir.absolutePath
         }
 
         /** The name people gave the phone ("Andy's S25 Ultra"), else its model. */
