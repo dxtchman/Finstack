@@ -61,6 +61,10 @@ class AppModel(val core: FinstackCore) {
     var musicStatus by mutableStateOf(JSONObject())
         private set
 
+    /** Why the last copy of the music library failed, or null. */
+    var musicSyncError by mutableStateOf<String?>(null)
+        private set
+
     /** Goes up each time the music library is copied again, so the lists reload. */
     var musicVersion by mutableIntStateOf(0)
         private set
@@ -299,10 +303,11 @@ class AppModel(val core: FinstackCore) {
             }
         }
         try {
+            musicSyncError = null
             musicStatus = core.obj("music.sync", JSONObject().put("accountId", account))
             musicVersion++
         } catch (e: CoreException) {
-            playback.problem = e.message
+            musicSyncError = e.message ?: "The music library couldn't be copied"
         } finally {
             progress.cancel()
             musicSync = null

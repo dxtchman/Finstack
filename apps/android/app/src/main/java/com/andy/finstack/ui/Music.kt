@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,6 +94,7 @@ import androidx.compose.ui.zIndex
 import com.andy.finstack.core.CoreException
 import com.andy.finstack.core.FinstackCore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
@@ -230,6 +232,7 @@ fun MusicTab(model: AppModel) {
     val theme = LocalTheme.current
     val home = model.musicHome
     val account = model.musicAccount
+    val scope = rememberCoroutineScope()
     val bottomRoom = (if (theme.floatingBar) 120.dp else 16.dp) + (if (model.playback.musicActive && theme.floatingBar) 72.dp else 0.dp)
     if (account == null) {
         Text("There's no music library on your servers.", color = theme.textDim.toColor(),
@@ -289,10 +292,25 @@ fun MusicTab(model: AppModel) {
                 }
             }
         }
+        val syncError = model.musicSyncError
+        if (syncError != null && model.musicSync == null) {
+            Surface(color = theme.surfaceHigh.toColor(), shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Your music library couldn't be copied to the phone", color = theme.text.toColor(),
+                        style = MaterialTheme.typography.titleSmall)
+                    Text(syncError, color = theme.textDim.toColor(), style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp))
+                    TextButton(onClick = { scope.launch { model.syncMusic() } }) {
+                        Text("Try again", color = theme.accent.toColor())
+                    }
+                }
+            }
+        }
         list.error?.let {
             Text(it, color = theme.error.toColor(), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
-        if (list.items.isEmpty() && !list.loading && list.total == 0 && model.musicSync == null) {
+        if (list.items.isEmpty() && !list.loading && list.total == 0 && model.musicSync == null && syncError == null) {
             Text(if (home.query.isBlank()) "Nothing here yet." else "Nothing matches “${home.query.trim()}”.",
                 color = theme.textDim.toColor(), modifier = Modifier.padding(20.dp))
         }
