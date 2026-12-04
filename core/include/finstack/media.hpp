@@ -186,6 +186,8 @@ struct ItemQuery {
     int start = 0;
     int limit = 100;
     bool details = false;               // also people, studios, media sources (costs more)
+    bool lean = false;                  // only what a list needs (no overviews or counts), with more time to
+                                        // answer: for copying a whole music library
 };
 
 struct ItemPage {

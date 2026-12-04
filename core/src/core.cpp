@@ -370,10 +370,11 @@ Json Core::call(const std::string& method, const Json& params) {
         if (it == commands_.end()) throw Error(ErrorCode::NotFound, "Unknown command \"" + method + "\"");
         return Json{{"ok", true}, {"result", it->second(params)}};
     } catch (const Error& e) {
+        // Every failure is in the log (the phone's logcat too), so a report from the phone says what went wrong.
         if (e.code() == ErrorCode::Internal || e.code() == ErrorCode::Database)
             log::error(kTag, method + ": " + e.what());
         else
-            log::debug(kTag, method + ": " + e.what());
+            log::info(kTag, method + " failed: " + e.what());
         Json err{{"code", errorCodeName(e.code())}, {"message", e.what()}};
         if (e.httpStatus()) err["status"] = e.httpStatus();
         return Json{{"ok", false}, {"error", err}};

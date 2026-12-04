@@ -109,7 +109,7 @@ the details-only fields. A song's `normalizationGain` (dB, when the server measu
 
 | Command | Params | Result |
 |---|---|---|
-| `music.sync` | `accountId`, `libraryId` (optional: every music library) | As `music.status`. Replaces the copy in one go, 500 at a time; sends `music.sync` events as it goes |
+| `music.sync` | `accountId`, `libraryId` (optional: every music library) | As `music.status`. Replaces the copy in one go, 200 at a time (each page asked for again once if the server is slow to answer); sends `music.sync` events as it goes. A failure keeps the old copy and its message names the library ("Couldn't copy Music: …") |
 | `music.status` | `accountId` | `libraries` (`libraryId`, `syncedAt` (unix seconds), `artists`, `albums`, `songs`), and the totals `artists`, `albums`, `songs` |
 | `music.artists` | `accountId`; optional `favorite`, `search`, `descending`, `start`, `limit` (1–1000, default 100) | `items`, `total`, `start`. Album artists, by name |
 | `music.albums` | `accountId`; optional `sortBy` (`name`, `artist`, `year`, `dateAdded`, `random`), `descending`, `artistId`, `favorite`, `search`, `start`, `limit` | `items`, `total`, `start` |

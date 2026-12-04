@@ -202,6 +202,8 @@ std::vector<std::string> itemIds(const Json& items) {
 TEST_CASE("the music library is copied and browsed") {
     MusicFixture f;
     CHECK(f.ok("music.status", f.with({}))["songs"] == 0);
+    // A slow server: the first page gets no answer in time, and is asked for again.
+    f.server.dropNext = 1;
     Json status = f.ok("music.sync", f.with({}));
     CHECK(status["artists"] == 6);
     CHECK(status["albums"] == 30);
@@ -209,9 +211,14 @@ TEST_CASE("the music library is copied and browsed") {
     REQUIRE(status["libraries"].size() == 1);
     CHECK(status["libraries"][0]["libraryId"] == fstest::FakeJellyfin::kMusicLibrary);
     CHECK(status["libraries"][0]["syncedAt"].get<int64_t>() > 1700000000);
-    // 630 songs came in two pages of 500.
-    CHECK(f.server.count("/Items?") >= 3);
-    CHECK(f.eventCount("music.sync") == 2);
+    // 630 songs came in four pages of 200, asking only for what the lists need, with a minute to answer each.
+    CHECK(f.server.count("/Items?") >= 5);
+    CHECK(f.eventCount("music.sync") == 4);
+    const finstack::HttpRequest songsPage = f.server.last("/Items?");
+    CHECK(songsPage.timeoutMs == 60000);
+    CHECK(songsPage.url.find("limit=200") != std::string::npos);
+    CHECK(songsPage.url.find("RecursiveItemCount") == std::string::npos);
+    CHECK(f.server.last("/Artists/AlbumArtists").timeoutMs == 60000);
 
     // Albums: by name, a page at a time; by year, newest first; by artist.
     Json page = f.ok("music.albums", f.with({{"limit", 10}, {"start", 10}}));
@@ -264,6 +271,13 @@ TEST_CASE("the music library is copied and browsed") {
     CHECK(f.ok("music.sync", f.with({}))["songs"] == 630);
     CHECK(f.ok("music.songs", f.with({}))["total"] == 630);
     CHECK(f.fail("music.sync", f.with({{"libraryId", "nope"}}))["code"] == "not_found");
+
+    // A copy that can't finish says which library and why, and the old copy stays.
+    f.server.dropNext = 2;
+    Json failed = f.fail("music.sync", f.with({}));
+    CHECK(failed["code"] == "network");
+    CHECK(failed["message"].get<std::string>().rfind("Couldn't copy Music: No answer from the server", 0) == 0);
+    CHECK(f.ok("music.status", f.with({}))["songs"] == 630);
 }
 
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)

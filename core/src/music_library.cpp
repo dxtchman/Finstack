@@ -1,5 +1,5 @@
 // The music libraries copied into the database. A sync reads a whole library from the server (albums, album
-// artists, songs, 500 at a time) and replaces the copy in one transaction, so a failed sync leaves the old copy.
+// artists, songs, 200 at a time) and replaces the copy in one transaction, so a failed sync leaves the old copy.
 #include <algorithm>
 #include <chrono>
 #include <map>
@@ -13,7 +13,8 @@ namespace finstack {
 
 namespace {
 
-constexpr int kPage = 500;
+// Small enough pages that a slow server (thousands of songs on a NAS) answers each in time.
+constexpr int kPage = 200;
 
 std::string text(const Database::Row& r, size_t i) { return i < r.size() && r[i] ? *r[i] : std::string(); }
 
@@ -46,12 +47,24 @@ std::string likeAnywhere(const std::string& s) {
 
 std::string sortName(const MediaItem& m) { return m.sortName.empty() ? m.name : m.sortName; }
 
+/** One page, asked again once when the server didn't answer in time or stumbled (a busy server often does). */
+ItemPage pageWithRetry(Connector& c, const Session& s, const ItemQuery& q) {
+    try {
+        return c.items(s, q);
+    } catch (const Error& e) {
+        const bool worthAgain = e.code() == ErrorCode::Network || (e.code() == ErrorCode::Http && e.httpStatus() >= 500);
+        if (!worthAgain) throw;
+        return c.items(s, q);
+    }
+}
+
 template <class Fn>
 void forEachPage(Connector& c, const Session& s, ItemQuery q, Fn&& fn) {
     q.start = 0;
     q.limit = kPage;
+    q.lean = true;
     while (true) {
-        ItemPage page = c.items(s, q);
+        ItemPage page = pageWithRetry(c, s, q);
         const int got = static_cast<int>(page.items.size());
         fn(page);
         q.start += got;

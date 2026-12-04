@@ -111,9 +111,14 @@ void Core::registerMusicCommands() {
             if ((only.empty() && l.collectionType == "music") || l.id == only) libs.push_back(l);
         if (!only.empty() && libs.empty()) throw Error(ErrorCode::NotFound, "No such library: " + only);
         for (const auto& l : libs) {
-            musicLibrary_->sync(*o.connector, o.session, accountId, l.id, [&](int done, int total) {
-                emit("music.sync", Json{{"accountId", accountId}, {"libraryId", l.id}, {"done", done}, {"total", total}});
-            });
+            try {
+                musicLibrary_->sync(*o.connector, o.session, accountId, l.id, [&](int done, int total) {
+                    emit("music.sync", Json{{"accountId", accountId}, {"libraryId", l.id}, {"done", done}, {"total", total}});
+                });
+            } catch (const Error& e) {
+                log::warn("music", "Copying " + l.name + " failed: " + e.what());
+                throw Error(e.code(), "Couldn't copy " + l.name + ": " + e.what(), e.httpStatus());
+            }
         }
         return musicLibrary_->status(accountId);
     };

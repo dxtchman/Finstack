@@ -65,6 +65,7 @@ struct FakeJellyfin : finstack::HttpTransport {
     bool quickConnectApproved = false; // someone typed the code on a signed-in device
     bool quickConnectGetOnly = false;  // a Jellyfin 10.8: /QuickConnect/Initiate is a GET
     bool favorite = false;             // the movie's favourite flag, changed by the client
+    int dropNext = 0;                  // the next this many requests get no answer, as if the server were slow
     std::vector<finstack::HttpRequest> seen;
     std::mutex mutex;
 
@@ -74,6 +75,11 @@ struct FakeJellyfin : finstack::HttpTransport {
         finstack::HttpResponse out;
         if (offline || !startsWith(r.url, base)) {
             out.error = "Could not establish connection";
+            return out;
+        }
+        if (dropNext > 0) {
+            dropNext--;
+            out.error = "Read timed out";
             return out;
         }
         const std::string full = r.url.substr(base.size());

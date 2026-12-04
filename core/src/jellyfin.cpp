@@ -27,6 +27,13 @@ constexpr int kPersonWidth = 300;
 // What lists ask for (cheap), and what a details page adds.
 const char* kListFields =
     "PrimaryImageAspectRatio,Overview,Genres,DateCreated,ChildCount,RecursiveItemCount,SortName,OriginalTitle";
+// Copying a music library: what its lists show and sort by, without the counts and overviews that make a big
+// page slow for the server to answer.
+const char* kLeanFields = "PrimaryImageAspectRatio,Genres,DateCreated,SortName";
+// How long an ordinary request may take.
+constexpr int kTimeoutMs = 15000;
+// How long a lean page may take: thousands of songs on a NAS can take a while.
+constexpr int kLeanTimeoutMs = 60000;
 const char* kDetailFields =
     "PrimaryImageAspectRatio,Overview,Genres,DateCreated,ChildCount,RecursiveItemCount,SortName,OriginalTitle,"
     "People,Studios,Taglines,MediaSources,MediaStreams,Chapters,RemoteTrailers";
@@ -378,12 +385,13 @@ public:
                 .add("sortOrder", q.descending ? "Descending" : "Ascending")
                 .add("startIndex", q.start)
                 .add("limit", q.limit > 0 ? q.limit : 100)
-                .add("fields", kListFields)
+                .add("fields", q.lean ? kLeanFields : kListFields)
                 .add("enableImageTypes", "Primary,Backdrop,Thumb,Logo")
                 .add("imageTypeLimit", 1)
                 .flag("enableTotalRecordCount", true);
             if (q.favoritesOnly) aq.add("filters", "IsFavorite");
-            Json j = getJson(session, "/Artists/AlbumArtists" + aq.str(), "", "the artist list");
+            Json j = getJson(session, "/Artists/AlbumArtists" + aq.str(), "", "the artist list",
+                             q.lean ? kLeanTimeoutMs : kTimeoutMs);
             ItemPage page;
             for (const Json& item : arrayAt(j, "Items")) page.items.push_back(parseItem(session, item));
             page.total = static_cast<int>(num(j, "TotalRecordCount", static_cast<long long>(page.items.size())));
@@ -420,12 +428,12 @@ public:
         query.add("ids", join(q.ids, ","));
         query.add("startIndex", q.start);
         if (q.limit > 0) query.add("limit", q.limit);
-        query.add("fields", q.details ? kDetailFields : kListFields);
+        query.add("fields", q.details ? kDetailFields : q.lean ? kLeanFields : kListFields);
         query.add("enableImageTypes", "Primary,Backdrop,Thumb,Logo");
         query.add("imageTypeLimit", 1);
         query.flag("enableTotalRecordCount", true);
 
-        Json j = getJson(session, "/Items" + query.str(), "", "the item list");
+        Json j = getJson(session, "/Items" + query.str(), "", "the item list", q.lean ? kLeanTimeoutMs : kTimeoutMs);
         ItemPage page;
         for (const Json& item : arrayAt(j, "Items")) page.items.push_back(parseItem(session, item));
         page.total = static_cast<int>(num(j, "TotalRecordCount", static_cast<long long>(page.items.size())));
@@ -677,7 +685,7 @@ private:
     }
 
     HttpResponse send(const Session& session, const std::string& method, const std::string& path,
-                      const std::string& body = "", int timeoutMs = 15000) {
+                      const std::string& body = "", int timeoutMs = kTimeoutMs) {
         HttpRequest req;
         req.method = method;
         req.url = joinUrl(session.server.url, path);
@@ -690,9 +698,9 @@ private:
 
     // GETs path; on 404 tries legacyPath (the pre-10.9 route) when there is one.
     Json getJson(const Session& session, const std::string& path, const std::string& legacyPath,
-                 const std::string& what) {
-        HttpResponse r = send(session, "GET", path);
-        if (r.status == 404 && !legacyPath.empty()) r = send(session, "GET", legacyPath);
+                 const std::string& what, int timeoutMs = kTimeoutMs) {
+        HttpResponse r = send(session, "GET", path, "", timeoutMs);
+        if (r.status == 404 && !legacyPath.empty()) r = send(session, "GET", legacyPath, "", timeoutMs);
         check(r, what);
         return parseBody(r, what);
     }
