@@ -187,6 +187,7 @@ Json toJson(const MediaItem& m) {
         for (const auto& r : m.albumArtists) a.push_back(Json{{"id", r.id}, {"name", r.name}});
         j["albumArtists"] = a;
     }
+    if (m.normalizationGain) j["normalizationGain"] = *m.normalizationGain;
     putString(j, "mediaType", m.mediaType);
     putString(j, "container", m.container);
     putString(j, "dateCreated", m.dateCreated);

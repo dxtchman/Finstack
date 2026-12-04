@@ -368,6 +368,28 @@ public:
             page.start = q.start;
             return page;
         }
+        // Nor are artists: the album artists of a library have their own list too.
+        if (q.types.size() == 1 && q.types[0] == ItemType::MusicArtist) {
+            Query aq;
+            aq.add("userId", session.userId)
+                .add("parentId", q.parentId)
+                .add("searchTerm", q.search)
+                .add("sortBy", "SortName")
+                .add("sortOrder", q.descending ? "Descending" : "Ascending")
+                .add("startIndex", q.start)
+                .add("limit", q.limit > 0 ? q.limit : 100)
+                .add("fields", kListFields)
+                .add("enableImageTypes", "Primary,Backdrop,Thumb,Logo")
+                .add("imageTypeLimit", 1)
+                .flag("enableTotalRecordCount", true);
+            if (q.favoritesOnly) aq.add("filters", "IsFavorite");
+            Json j = getJson(session, "/Artists/AlbumArtists" + aq.str(), "", "the artist list");
+            ItemPage page;
+            for (const Json& item : arrayAt(j, "Items")) page.items.push_back(parseItem(session, item));
+            page.total = static_cast<int>(num(j, "TotalRecordCount", static_cast<long long>(page.items.size())));
+            page.start = q.start;
+            return page;
+        }
         Query query;
         query.add("userId", session.userId);
         query.add("parentId", q.parentId);
@@ -752,6 +774,7 @@ private:
         m.albumArtist = str(j, "AlbumArtist");
         for (const Json& a : arrayAt(j, "ArtistItems")) m.artists.push_back({str(a, "Id"), str(a, "Name")});
         for (const Json& a : arrayAt(j, "AlbumArtists")) m.albumArtists.push_back({str(a, "Id"), str(a, "Name")});
+        if (auto g = j.find("NormalizationGain"); g != j.end() && g->is_number()) m.normalizationGain = g->get<double>();
         m.mediaType = str(j, "MediaType");
         m.container = str(j, "Container");
         m.dateCreated = str(j, "DateCreated");

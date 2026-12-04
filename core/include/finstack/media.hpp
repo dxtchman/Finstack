@@ -146,6 +146,7 @@ struct MediaItem {
     std::string albumArtist;
     std::vector<NamedRef> artists;
     std::vector<NamedRef> albumArtists;
+    std::optional<double> normalizationGain;  // dB, the server's loudness leveling for a song or album
 
     std::string mediaType;       // "Video", "Audio", ""
     std::string container;
