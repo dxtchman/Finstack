@@ -136,6 +136,7 @@ struct FakeJellyfin : finstack::HttpTransport {
         if (path == "/Genres") return reply(200, fixture("jellyfin/genres.json"));
         if (startsWith(path, "/Shows/") && path.size() > 8 && path.substr(path.size() - 8) == "/Seasons")
             return reply(200, fixture("jellyfin/seasons.json"));
+        if (path == "/Shows/clip-series/Episodes") return reply(200, clipEpisodes().dump());
         if (startsWith(path, "/Shows/") && path.size() > 9 && path.substr(path.size() - 9) == "/Episodes")
             return reply(200, fixture("jellyfin/episodes.json"));
         if (startsWith(path, "/Items/") && path.size() > 8 && path.substr(path.size() - 8) == "/Similar")
@@ -145,8 +146,11 @@ struct FakeJellyfin : finstack::HttpTransport {
         {
             const std::string id = path.substr(7, path.size() - 7 - 13);
             if (startsWith(id, "song-")) return reply(200, songPlaybackInfo(id).dump());
+            if (startsWith(id, "clip-")) return reply(200, clipPlaybackInfo(id).dump());
             return reply(200, fixture(transcode ? "jellyfin/playback_info_transcode.json" : "jellyfin/playback_info.json"));
         }
+        if (startsWith(path, "/MediaSegments/clip-"))
+            return reply(200, R"({"Items":[{"Id":"s1","Type":"Intro","StartTicks":10000000,"EndTicks":25000000}]})");
         if (startsWith(path, "/MediaSegments/")) {
             if (legacy) return reply(404, "");
             return reply(200, fixture("jellyfin/media_segments.json"));
@@ -161,6 +165,8 @@ struct FakeJellyfin : finstack::HttpTransport {
             return reply(200, std::string("{\"IsFavorite\":") + (favorite ? "true" : "false") +
                                   ",\"Played\":true,\"PlayCount\":2,\"PlaybackPositionTicks\":0}");
         }
+        if (startsWith(path, "/Items/clip-") && path.find('/', 7) == std::string::npos)
+            return reply(200, clipItem(path.substr(7)).dump());
         if ((startsWith(path, "/Items/") && !legacy) || startsWith(path, users + "/Items/"))
             return reply(200, fixture("jellyfin/item_movie.json"));
         return reply(404, "");
@@ -255,6 +261,60 @@ struct FakeJellyfin : finstack::HttpTransport {
         finstack::Json items = finstack::Json::array();
         for (size_t i = start; i < all.size() && i < start + limit; i++) items.push_back(all[i]);
         return {{"Items", items}, {"TotalRecordCount", all.size()}, {"StartIndex", start}};
+    }
+
+    // The video clip (tests/fixtures/video/clip.mkv, 4.128 s): video 0, English audio 1, Japanese audio 2, English
+    // subtitles 3 inside, French subtitles 4 in a file of their own. clip-1 is a film; clip-ep1, clip-sp1 (a
+    // special) and clip-ep2 are a show's episodes, in that order.
+    static constexpr int64_t kClipTicks = 41280000;
+
+    finstack::Json clipItem(const std::string& id) const {
+        using finstack::Json;
+        Json j{{"Id", id},
+               {"Name", "Clip " + id},
+               {"Type", id == "clip-1" ? "Movie" : "Episode"},
+               {"RunTimeTicks", kClipTicks},
+               {"MediaType", "Video"},
+               {"Chapters", Json::array({Json{{"StartPositionTicks", 0}, {"Name", "Start"}},
+                                         Json{{"StartPositionTicks", 20000000}, {"Name", "Middle"}}})},
+               {"UserData", Json{{"Played", false}, {"PlaybackPositionTicks", 0}}}};
+        if (id != "clip-1") {
+            j["SeriesId"] = "clip-series";
+            j["SeriesName"] = "Test show";
+            j["IndexNumber"] = id == "clip-ep2" ? 2 : 1;
+            j["ParentIndexNumber"] = id == "clip-sp1" ? 0 : 1;
+        }
+        return j;
+    }
+
+    finstack::Json clipEpisodes() const {
+        finstack::Json items = finstack::Json::array();
+        for (const char* id : {"clip-ep1", "clip-sp1", "clip-ep2"}) items.push_back(clipItem(id));
+        return finstack::Json{{"Items", items}, {"TotalRecordCount", items.size()}};
+    }
+
+    finstack::Json clipPlaybackInfo(const std::string& id) const {
+        using finstack::Json;
+        Json streams = Json::array(
+            {Json{{"Index", 0}, {"Type", "Video"}, {"Codec", "mpeg4"}, {"Width", 64}, {"Height", 36}},
+             Json{{"Index", 1}, {"Type", "Audio"}, {"Codec", "aac"}, {"Language", "eng"}, {"Channels", 1},
+                  {"DisplayTitle", "English - AAC - Mono - Default"}, {"IsDefault", true}},
+             Json{{"Index", 2}, {"Type", "Audio"}, {"Codec", "aac"}, {"Language", "jpn"}, {"Channels", 1},
+                  {"DisplayTitle", "Japanese - AAC - Mono"}},
+             Json{{"Index", 3}, {"Type", "Subtitle"}, {"Codec", "subrip"}, {"Language", "eng"},
+                  {"DisplayTitle", "English - SUBRIP"}},
+             Json{{"Index", 4}, {"Type", "Subtitle"}, {"Codec", "subrip"}, {"Language", "fre"},
+                  {"DisplayTitle", "French - SUBRIP - External"}, {"IsExternal", true}, {"DeliveryMethod", "External"},
+                  {"DeliveryUrl", "/Videos/" + id + "/" + id + "/Subtitles/4/0/Stream.srt"}}});
+        Json source{{"Id", id},
+                    {"Container", "mkv"},
+                    {"RunTimeTicks", kClipTicks},
+                    {"SupportsDirectPlay", !transcode},
+                    {"SupportsDirectStream", !transcode},
+                    {"DefaultAudioStreamIndex", 1},
+                    {"MediaStreams", streams}};
+        if (transcode) source["TranscodingUrl"] = "/videos/" + id + "/stream.mkv?MediaSourceId=" + id;
+        return Json{{"MediaSources", Json::array({source})}, {"PlaySessionId", "ps-" + id}};
     }
 
     finstack::Json songPlaybackInfo(const std::string& id) const {

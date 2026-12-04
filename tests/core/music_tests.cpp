@@ -164,6 +164,9 @@ struct MusicFixture {
         accountId = ok("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["id"];
     }
 
+    // The core goes first: its players' threads send events here until it's gone.
+    ~MusicFixture() { core.reset(); }
+
     Json ok(const std::string& method, const Json& params = Json::object()) {
         Json r = core->call(method, params);
         INFO(method << " -> " << r.dump().substr(0, 2000));
