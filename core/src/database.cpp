@@ -1,0 +1,176 @@
+#include "finstack/database.hpp"
+
+#include <sqlite3.h>
+
+#include "finstack/error.hpp"
+#include "finstack/log.hpp"
+
+namespace finstack {
+namespace {
+
+// Numbered schema changes. Never edit one that has shipped: add the next.
+const char* const kMigrations[] = {
+    // 1: settings, accounts, the library cache, and the fallback secret store.
+    R"sql(
+        CREATE TABLE settings (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE accounts (
+            id             TEXT PRIMARY KEY,
+            server_kind    TEXT NOT NULL,
+            server_id      TEXT NOT NULL,
+            server_name    TEXT NOT NULL,
+            server_url     TEXT NOT NULL,
+            server_version TEXT NOT NULL,
+            server_product TEXT NOT NULL,
+            user_id        TEXT NOT NULL,
+            user_name      TEXT NOT NULL,
+            created_at     INTEGER NOT NULL
+        );
+        CREATE TABLE libraries (
+            account_id      TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            id              TEXT NOT NULL,
+            name            TEXT NOT NULL,
+            collection_type TEXT NOT NULL,
+            tab             TEXT NOT NULL,
+            image_tag       TEXT NOT NULL,
+            sort_index      INTEGER NOT NULL,
+            PRIMARY KEY (account_id, id)
+        );
+        CREATE TABLE secrets (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+    )sql",
+};
+
+class Stmt {
+public:
+    Stmt(sqlite3* db, const std::string& sql) : db_(db) {
+        if (sqlite3_prepare_v2(db, sql.c_str(), static_cast<int>(sql.size()), &stmt_, nullptr) != SQLITE_OK)
+            throw Error(ErrorCode::Database, std::string("SQL error: ") + sqlite3_errmsg(db));
+    }
+    ~Stmt() { sqlite3_finalize(stmt_); }
+
+    void bind(const std::vector<Database::Param>& params) {
+        for (size_t i = 0; i < params.size(); ++i) {
+            const int at = static_cast<int>(i + 1);
+            const auto& p = params[i];
+            int rc = SQLITE_OK;
+            switch (p.kind) {
+            case Database::Param::Kind::Null: rc = sqlite3_bind_null(stmt_, at); break;
+            case Database::Param::Kind::Text:
+                rc = sqlite3_bind_text(stmt_, at, p.text.c_str(), static_cast<int>(p.text.size()), SQLITE_TRANSIENT);
+                break;
+            case Database::Param::Kind::Int: rc = sqlite3_bind_int64(stmt_, at, p.integer); break;
+            }
+            if (rc != SQLITE_OK) throw Error(ErrorCode::Database, std::string("SQL bind: ") + sqlite3_errmsg(db_));
+        }
+    }
+
+    // true while there is a row
+    bool step() {
+        const int rc = sqlite3_step(stmt_);
+        if (rc == SQLITE_ROW) return true;
+        if (rc == SQLITE_DONE) return false;
+        throw Error(ErrorCode::Database, std::string("SQL step: ") + sqlite3_errmsg(db_));
+    }
+
+    Database::Row row() {
+        Database::Row r;
+        const int n = sqlite3_column_count(stmt_);
+        r.reserve(n);
+        for (int i = 0; i < n; ++i) {
+            if (sqlite3_column_type(stmt_, i) == SQLITE_NULL) {
+                r.emplace_back(std::nullopt);
+            } else {
+                const auto* text = reinterpret_cast<const char*>(sqlite3_column_text(stmt_, i));
+                r.emplace_back(std::string(text, sqlite3_column_bytes(stmt_, i)));
+            }
+        }
+        return r;
+    }
+
+private:
+    sqlite3* db_;
+    sqlite3_stmt* stmt_ = nullptr;
+};
+
+} // namespace
+
+Database::Database(const std::string& path) {
+    const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX;
+    if (sqlite3_open_v2(path.c_str(), &db_, flags, nullptr) != SQLITE_OK) {
+        std::string msg = db_ ? sqlite3_errmsg(db_) : "out of memory";
+        sqlite3_close(db_);
+        db_ = nullptr;
+        throw Error(ErrorCode::Database, "Could not open the database at " + path + ": " + msg);
+    }
+    sqlite3_busy_timeout(db_, 5000);
+    execLocked("PRAGMA foreign_keys = ON");
+    if (path != ":memory:") execLocked("PRAGMA journal_mode = WAL");
+    migrate();
+}
+
+Database::~Database() {
+    if (db_) sqlite3_close(db_);
+}
+
+void Database::execLocked(const std::string& sql) {
+    char* err = nullptr;
+    if (sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, &err) != SQLITE_OK) {
+        std::string msg = err ? err : "unknown error";
+        sqlite3_free(err);
+        throw Error(ErrorCode::Database, "SQL error: " + msg);
+    }
+}
+
+void Database::exec(const std::string& sql) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    execLocked(sql);
+}
+
+std::vector<Database::Row> Database::query(const std::string& sql, const std::vector<Param>& params) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    Stmt s(db_, sql);
+    s.bind(params);
+    std::vector<Row> rows;
+    while (s.step()) rows.push_back(s.row());
+    return rows;
+}
+
+int Database::run(const std::string& sql, const std::vector<Param>& params) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    Stmt s(db_, sql);
+    s.bind(params);
+    while (s.step()) {
+    }
+    return sqlite3_changes(db_);
+}
+
+int Database::schemaVersion() {
+    auto rows = query("PRAGMA user_version");
+    return rows.empty() || !rows[0][0] ? 0 : std::stoi(*rows[0][0]);
+}
+
+const char* Database::sqliteVersion() { return sqlite3_libversion(); }
+
+void Database::migrate() {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    const int target = static_cast<int>(sizeof kMigrations / sizeof kMigrations[0]);
+    int version = schemaVersion();
+    if (version > target)
+        throw Error(ErrorCode::Database, "The database was made by a newer Finstack (schema " +
+                                             std::to_string(version) + ")");
+    while (version < target) {
+        transaction([&] {
+            execLocked(kMigrations[version]);
+            execLocked("PRAGMA user_version = " + std::to_string(version + 1));
+        });
+        ++version;
+        log::info("db", "Database schema now at version " + std::to_string(version));
+    }
+}
+
+} // namespace finstack

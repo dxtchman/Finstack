@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "cinema",
+  "name": "Cinema",
+  "tagline": "Big artwork, bold type, black stage",
+  "colors": {
+    "background": "#0B0B0B",
+    "surface": "#181818",
+    "surfaceHigh": "#2A2A2A",
+    "text": "#FFFFFF",
+    "textDim": "#B3B3B3",
+    "accent": "#E23B3B",
+    "onAccent": "#FFFFFF",
+    "playButton": "#FFFFFF",
+    "onPlayButton": "#000000",
+    "error": "#FF6B6B"
+  },
+  "gradients": {},
+  "typography": { "headingWeight": 800, "headingTracking": -0.5 },
+  "shape": { "cardRadius": 4, "buttonRadius": 4, "barRadius": 0 },
+  "layout": { "hero": "fullBleed", "nav": "topBar", "bar": "solid", "landscapeRows": true, "titlesOnCards": true },
+  "effects": { "glass": false, "glow": false, "hoverScale": 1.08 }
+}

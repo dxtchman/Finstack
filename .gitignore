@@ -1,0 +1,25 @@
+# Builds
+/build*/
+/out/
+CMakeUserPresets.json
+compile_commands.json
+.cache/
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+.externalNativeBuild/
+.cxx/
+captures/
+
+# IDEs and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+xcuserdata/
+DerivedData/

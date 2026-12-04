@@ -1,0 +1,500 @@
+#include "finstack/core.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <random>
+#include <set>
+
+#include "finstack/error.hpp"
+#include "finstack/log.hpp"
+#include "finstack/theme.hpp"
+#include "finstack/version.hpp"
+#include "sonica/sonica.h"
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+namespace finstack {
+namespace {
+
+const char* kTag = "core";
+
+std::string randomHex(size_t bytes) {
+    std::random_device rd;
+    std::uniform_int_distribution<int> dist(0, 255);
+    static const char* digits = "0123456789abcdef";
+    std::string s;
+    for (size_t i = 0; i < bytes; ++i) {
+        const int b = dist(rd);
+        s += digits[b >> 4];
+        s += digits[b & 15];
+    }
+    return s;
+}
+
+long long nowSeconds() {
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+const Json& requireField(const Json& params, const char* key) {
+    if (!params.is_object() || !params.contains(key) || params[key].is_null())
+        throw Error(ErrorCode::InvalidArgument, std::string("Missing parameter \"") + key + "\"");
+    return params[key];
+}
+
+std::string requireString(const Json& params, const char* key) {
+    const Json& v = requireField(params, key);
+    if (!v.is_string()) throw Error(ErrorCode::InvalidArgument, std::string("\"") + key + "\" must be text");
+    return v.get<std::string>();
+}
+
+std::string optString(const Json& params, const char* key, const std::string& fallback = {}) {
+    if (!params.is_object() || !params.contains(key) || !params[key].is_string()) return fallback;
+    return params[key].get<std::string>();
+}
+
+ServerInfo serverFromJson(const Json& j) {
+    ServerInfo s;
+    s.kind = serverKindFromId(optString(j, "kind"));
+    s.id = optString(j, "id");
+    s.name = optString(j, "name");
+    s.version = optString(j, "version");
+    s.product = optString(j, "product");
+    s.url = optString(j, "url");
+    return s;
+}
+
+const char* platformName() {
+#if defined(__ANDROID__)
+    return "android";
+#elif defined(__EMSCRIPTEN__)
+    return "web";
+#elif defined(__APPLE__)
+#if TARGET_OS_IPHONE
+    return "ios";
+#else
+    return "macos";
+#endif
+#elif defined(_WIN32)
+    return "windows";
+#elif defined(__linux__)
+    return "linux";
+#else
+    return "unknown";
+#endif
+}
+
+bool isSupported(ServerKind kind) { return kind == ServerKind::Jellyfin || kind == ServerKind::Silo; }
+
+std::string supportNote(ServerKind kind) {
+    switch (kind) {
+    case ServerKind::Jellyfin:
+    case ServerKind::Silo: return "";
+    case ServerKind::Emby:
+    case ServerKind::Plex:
+    case ServerKind::Navidrome: return std::string(serverKindName(kind)) + " support arrives in Phase 2";
+    case ServerKind::Audiobookshelf: return "Audiobookshelf support arrives with the Books tab in Phase 4";
+    case ServerKind::Unknown: return "Finstack doesn't know this server yet";
+    }
+    return "";
+}
+
+} // namespace
+
+Json toJson(const ServerInfo& s) {
+    return Json{{"kind", serverKindId(s.kind)}, {"kindName", serverKindName(s.kind)}, {"id", s.id},
+                {"name", s.name},  {"version", s.version}, {"product", s.product}, {"url", s.url}};
+}
+
+Json toJson(const Account& a) {
+    return Json{{"id", a.id},
+                {"server", toJson(a.server)},
+                {"userId", a.userId},
+                {"userName", a.userName},
+                {"createdAt", a.createdAt}};
+}
+
+CoreConfig CoreConfig::fromJson(const Json& j) {
+    CoreConfig c;
+    c.dataDir = optString(j, "dataDir");
+    c.platform = optString(j, "platform", platformName());
+    c.deviceName = optString(j, "deviceName");
+    c.deviceId = optString(j, "deviceId");
+    c.clientName = optString(j, "clientName", "Finstack");
+    c.clientVersion = optString(j, "clientVersion", FINSTACK_VERSION);
+    return c;
+}
+
+Core::Core(CoreConfig config) : config_(std::move(config)) {
+    if (config_.dataDir.empty()) throw Error(ErrorCode::InvalidArgument, "dataDir is required");
+    if (config_.platform.empty()) config_.platform = platformName();
+    std::string dbPath = ":memory:";
+    if (config_.dataDir != ":memory:") {
+        std::error_code ec;
+        std::filesystem::create_directories(config_.dataDir, ec);
+        dbPath = (std::filesystem::path(config_.dataDir) / "finstack.db").string();
+    }
+    db_ = std::make_unique<Database>(dbPath);
+
+    if (config_.deviceId.empty()) {
+        Json stored = getSetting("device.id", nullptr);
+        if (stored.is_string() && !stored.get<std::string>().empty()) {
+            config_.deviceId = stored.get<std::string>();
+        } else {
+            config_.deviceId = randomHex(16);
+            setSetting("device.id", config_.deviceId);
+        }
+    }
+    if (config_.deviceName.empty()) config_.deviceName = std::string("Finstack on ") + config_.platform;
+    if (config_.clientVersion.empty()) config_.clientVersion = FINSTACK_VERSION;
+
+    identity_.clientName = config_.clientName;
+    identity_.clientVersion = config_.clientVersion;
+    identity_.deviceName = config_.deviceName;
+    identity_.deviceId = config_.deviceId;
+
+    http_ = makeBuiltinTransport();
+    secrets_ = std::make_unique<DatabaseSecretStore>(*db_);
+    registerCommands();
+    log::info(kTag, "Finstack core " + std::string(FINSTACK_VERSION) + " started on " + config_.platform);
+}
+
+Core::~Core() = default;
+
+void Core::setHttp(std::unique_ptr<HttpTransport> http) {
+    std::lock_guard<std::mutex> lock(setupMutex_);
+    http_ = std::move(http);
+}
+
+void Core::setSecrets(std::unique_ptr<SecretStore> secrets) {
+    std::lock_guard<std::mutex> lock(setupMutex_);
+    secrets_ = std::move(secrets);
+}
+
+HttpTransport& Core::http() {
+    std::lock_guard<std::mutex> lock(setupMutex_);
+    if (!http_) throw Error(ErrorCode::Internal, "No HTTP client: the app must supply one (fs_core_set_http)");
+    return *http_;
+}
+
+SecretStore& Core::secrets() {
+    std::lock_guard<std::mutex> lock(setupMutex_);
+    return *secrets_;
+}
+
+std::unique_ptr<Connector> Core::connectorFor(ServerKind kind) {
+    switch (kind) {
+    case ServerKind::Jellyfin:
+    case ServerKind::Silo:
+    case ServerKind::Emby: return makeJellyfinConnector(http(), identity_);
+    default: throw Error(ErrorCode::Unsupported, supportNote(kind));
+    }
+}
+
+// ---------------------------------------------------------------- storage helpers
+
+Json Core::getSetting(const std::string& key, const Json& fallback) {
+    auto rows = db_->query("SELECT value FROM settings WHERE key = ?", {key});
+    if (rows.empty() || !rows[0][0]) return fallback;
+    try {
+        return Json::parse(*rows[0][0]);
+    } catch (const std::exception&) {
+        return fallback;
+    }
+}
+
+void Core::setSetting(const std::string& key, const Json& value) {
+    if (value.is_null()) {
+        db_->run("DELETE FROM settings WHERE key = ?", {key});
+        return;
+    }
+    db_->run("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+             {key, value.dump()});
+}
+
+static Account accountFromRow(const Database::Row& r) {
+    Account a;
+    a.id = r[0].value_or("");
+    a.server.kind = serverKindFromId(r[1].value_or(""));
+    a.server.id = r[2].value_or("");
+    a.server.name = r[3].value_or("");
+    a.server.url = r[4].value_or("");
+    a.server.version = r[5].value_or("");
+    a.server.product = r[6].value_or("");
+    a.userId = r[7].value_or("");
+    a.userName = r[8].value_or("");
+    a.createdAt = std::stoll(r[9].value_or("0"));
+    return a;
+}
+
+static const char* kAccountColumns =
+    "id, server_kind, server_id, server_name, server_url, server_version, server_product, user_id, user_name, "
+    "created_at";
+
+std::vector<Account> Core::accounts() {
+    std::vector<Account> out;
+    for (const auto& r : db_->query(std::string("SELECT ") + kAccountColumns + " FROM accounts ORDER BY created_at"))
+        out.push_back(accountFromRow(r));
+    return out;
+}
+
+Account Core::account(const std::string& accountId) {
+    auto rows = db_->query(std::string("SELECT ") + kAccountColumns + " FROM accounts WHERE id = ?", {accountId});
+    if (rows.empty()) throw Error(ErrorCode::NotFound, "No account " + accountId);
+    return accountFromRow(rows[0]);
+}
+
+Session Core::session(const Account& a) {
+    auto token = secrets().get("token." + a.id);
+    if (!token || token->empty())
+        throw Error(ErrorCode::Auth, "Signed out of " + a.server.name + ". Sign in again.");
+    return Session{a.server, a.userId, *token};
+}
+
+void Core::saveLibraries(const std::string& accountId, const std::vector<Library>& libraries) {
+    db_->transaction([&] {
+        db_->run("DELETE FROM libraries WHERE account_id = ?", {accountId});
+        for (const Library& l : libraries) {
+            db_->run("INSERT INTO libraries(account_id, id, name, collection_type, tab, image_tag, sort_index) "
+                     "VALUES(?, ?, ?, ?, ?, ?, ?)",
+                     {accountId, l.id, l.name, l.collectionType, tabId(l.tab), l.imageTag, l.sortIndex});
+        }
+    });
+}
+
+std::vector<Library> Core::cachedLibraries(const std::string& accountId) {
+    std::vector<Library> out;
+    for (const auto& r : db_->query("SELECT id, name, collection_type, tab, image_tag, sort_index FROM libraries "
+                                    "WHERE account_id = ? ORDER BY sort_index",
+                                    {accountId})) {
+        Library l;
+        l.accountId = accountId;
+        l.id = r[0].value_or("");
+        l.name = r[1].value_or("");
+        l.collectionType = r[2].value_or("");
+        l.tab = tabFromId(r[3].value_or("")).value_or(Tab::MoviesTv);
+        l.imageTag = r[4].value_or("");
+        l.sortIndex = std::stoi(r[5].value_or("0"));
+        out.push_back(std::move(l));
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- the command bus
+
+Json Core::call(const std::string& method, const Json& params) {
+    try {
+        auto it = commands_.find(method);
+        if (it == commands_.end()) throw Error(ErrorCode::NotFound, "Unknown command \"" + method + "\"");
+        return Json{{"ok", true}, {"result", it->second(params)}};
+    } catch (const Error& e) {
+        if (e.code() == ErrorCode::Internal || e.code() == ErrorCode::Database)
+            log::error(kTag, method + ": " + e.what());
+        else
+            log::debug(kTag, method + ": " + e.what());
+        Json err{{"code", errorCodeName(e.code())}, {"message", e.what()}};
+        if (e.httpStatus()) err["status"] = e.httpStatus();
+        return Json{{"ok", false}, {"error", err}};
+    } catch (const Json::exception& e) {
+        return Json{{"ok", false}, {"error", {{"code", "invalid_argument"}, {"message", e.what()}}}};
+    } catch (const std::exception& e) {
+        log::error(kTag, method + " failed: " + e.what());
+        return Json{{"ok", false}, {"error", {{"code", "internal"}, {"message", e.what()}}}};
+    }
+}
+
+std::string Core::callText(const std::string& method, const std::string& paramsJson) {
+    Json params = Json::object();
+    if (!paramsJson.empty()) {
+        try {
+            params = Json::parse(paramsJson);
+        } catch (const std::exception& e) {
+            return Json{{"ok", false},
+                        {"error", {{"code", "invalid_argument"}, {"message", std::string("Bad JSON: ") + e.what()}}}}
+                .dump();
+        }
+    }
+    // Invalid UTF-8 from a server must never take the app down: replace it.
+    return call(method, params).dump(-1, ' ', false, Json::error_handler_t::replace);
+}
+
+void Core::registerCommands() {
+    // ---- about
+    commands_["core.info"] = [this](const Json&) {
+        return Json{{"version", FINSTACK_VERSION},
+                    {"platform", config_.platform},
+                    {"deviceName", identity_.deviceName},
+                    {"deviceId", identity_.deviceId},
+                    {"sqlite", Database::sqliteVersion()},
+                    {"schema", db_->schemaVersion()},
+                    {"audioEngine", std::string("Sonica ") + sonica_version()},
+                    {"builtinHttp", makeBuiltinTransport() != nullptr}};
+    };
+
+    // ---- servers and accounts
+    commands_["server.discover"] = [this](const Json& p) {
+        ServerInfo s = discoverServer(http(), identity_, requireString(p, "address"));
+        Json j = toJson(s);
+        j["supported"] = isSupported(s.kind);
+        j["note"] = supportNote(s.kind);
+        return j;
+    };
+
+    commands_["auth.signIn"] = [this](const Json& p) {
+        ServerInfo server;
+        if (p.contains("server") && p["server"].is_object()) {
+            server = serverFromJson(p["server"]);
+        } else {
+            server = discoverServer(http(), identity_, requireString(p, "address"));
+        }
+        if (server.url.empty()) throw Error(ErrorCode::InvalidArgument, "The server has no address");
+        if (!isSupported(server.kind)) throw Error(ErrorCode::Unsupported, supportNote(server.kind));
+
+        auto connector = connectorFor(server.kind);
+        SignInResult r = connector->signIn(server, requireString(p, "username"), optString(p, "password"));
+
+        Account a;
+        a.server = r.server;
+        a.userId = r.userId;
+        a.userName = r.userName;
+        a.id = (a.server.id.empty() ? a.server.url : a.server.id) + "." + a.userId;
+        a.createdAt = nowSeconds();
+
+        db_->run(std::string("INSERT INTO accounts(") + kAccountColumns +
+                     ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+                     "server_name = excluded.server_name, server_url = excluded.server_url, "
+                     "server_version = excluded.server_version, server_product = excluded.server_product, "
+                     "user_name = excluded.user_name",
+                 {a.id, serverKindId(a.server.kind), a.server.id, a.server.name, a.server.url, a.server.version,
+                  a.server.product, a.userId, a.userName, static_cast<std::int64_t>(a.createdAt)});
+        secrets().put("token." + a.id, r.token);
+        log::info(kTag, "Signed in to " + a.server.name + " as " + a.userName);
+
+        // Fetch the libraries now, so the bottom bar is right the moment sign-in finishes.
+        try {
+            auto libs = connector->libraries(Session{a.server, a.userId, r.token});
+            for (auto& l : libs) l.accountId = a.id;
+            saveLibraries(a.id, libs);
+        } catch (const Error& e) {
+            log::warn(kTag, std::string("Signed in, but the libraries didn't load: ") + e.what());
+        }
+        return toJson(account(a.id));
+    };
+
+    commands_["accounts.list"] = [this](const Json&) {
+        Json list = Json::array();
+        for (const Account& a : accounts()) list.push_back(toJson(a));
+        return list;
+    };
+
+    commands_["accounts.remove"] = [this](const Json& p) {
+        Account a = account(requireString(p, "accountId"));
+        try {
+            if (auto token = secrets().get("token." + a.id))
+                connectorFor(a.server.kind)->signOut(Session{a.server, a.userId, *token});
+        } catch (const std::exception& e) {
+            log::warn(kTag, std::string("Sign-out request failed (removing anyway): ") + e.what());
+        }
+        secrets().remove("token." + a.id);
+        db_->run("DELETE FROM accounts WHERE id = ?", {a.id});
+        return Json{{"removed", a.id}};
+    };
+
+    // ---- libraries and tabs
+    commands_["libraries.list"] = [this](const Json& p) {
+        const std::string only = optString(p, "accountId");
+        const bool refresh = p.is_object() && p.value("refresh", false);
+        const std::string tabFilter = optString(p, "tab");
+        const int imageWidth = p.is_object() ? p.value("imageWidth", 400) : 400;
+
+        Json libs = Json::array();
+        Json errors = Json::array();
+        bool stale = false;
+        for (const Account& a : accounts()) {
+            if (!only.empty() && a.id != only) continue;
+            std::vector<Library> list = cachedLibraries(a.id);
+            std::optional<Session> s;
+            try {
+                s = session(a);
+                if (refresh || list.empty()) {
+                    list = connectorFor(a.server.kind)->libraries(*s);
+                    for (auto& l : list) l.accountId = a.id;
+                    saveLibraries(a.id, list);
+                }
+            } catch (const Error& e) {
+                stale = true;
+                errors.push_back(Json{{"accountId", a.id}, {"code", errorCodeName(e.code())}, {"message", e.what()}});
+            }
+            for (const Library& l : list) {
+                if (!tabFilter.empty() && tabFilter != tabId(l.tab)) continue;
+                std::string image;
+                if (s) {
+                    try {
+                        image = connectorFor(a.server.kind)->libraryImageUrl(*s, l, imageWidth);
+                    } catch (const Error&) {
+                    }
+                }
+                libs.push_back(Json{{"accountId", a.id},
+                                    {"serverName", a.server.name},
+                                    {"id", l.id},
+                                    {"name", l.name},
+                                    {"collectionType", l.collectionType},
+                                    {"tab", tabId(l.tab)},
+                                    {"imageUrl", image}});
+            }
+        }
+        return Json{{"libraries", libs}, {"stale", stale}, {"errors", errors}};
+    };
+
+    commands_["tabs.available"] = [this](const Json&) {
+        std::map<std::string, int> counts;
+        for (const auto& r : db_->query("SELECT tab, COUNT(*) FROM libraries GROUP BY tab"))
+            counts[r[0].value_or("")] = std::stoi(r[1].value_or("0"));
+        Json tabs = Json::array();
+        for (Tab t : allTabs()) {
+            const int n = counts.count(tabId(t)) ? counts[tabId(t)] : 0;
+            if (t != Tab::Profile && n == 0) continue;
+            tabs.push_back(Json{{"id", tabId(t)}, {"title", tabTitle(t)}, {"libraryCount", n}});
+        }
+        return Json{{"tabs", tabs}};
+    };
+
+    // ---- themes
+    commands_["themes.list"] = [](const Json&) {
+        Json list = Json::array();
+        for (const auto& t : themeSummaries())
+            list.push_back(Json{{"id", t.id}, {"name", t.name}, {"tagline", t.tagline}});
+        return list;
+    };
+    commands_["themes.get"] = [](const Json& p) { return builtinTheme(requireString(p, "id")); };
+    commands_["themes.current"] = [this](const Json&) {
+        const Json id = getSetting("ui.theme", "cinema");
+        try {
+            return builtinTheme(id.is_string() ? id.get<std::string>() : "cinema");
+        } catch (const Error&) {
+            return builtinTheme("cinema");
+        }
+    };
+    commands_["themes.validate"] = [](const Json& p) {
+        Json problems = Json::array();
+        for (const auto& s : validateTheme(requireField(p, "theme"))) problems.push_back(s);
+        return Json{{"valid", problems.empty()}, {"problems", problems}};
+    };
+
+    // ---- settings
+    commands_["settings.get"] = [this](const Json& p) {
+        return getSetting(requireString(p, "key"), p.is_object() && p.contains("default") ? p["default"] : Json());
+    };
+    commands_["settings.set"] = [this](const Json& p) {
+        const std::string key = requireString(p, "key");
+        const Json value = p.contains("value") ? p["value"] : Json();
+        if (key == "ui.theme") builtinTheme(value.is_string() ? value.get<std::string>() : "");  // throws if unknown
+        setSetting(key, value);
+        return Json{{"key", key}, {"value", value}};
+    };
+}
+
+} // namespace finstack

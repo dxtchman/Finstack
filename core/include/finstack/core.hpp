@@ -1,0 +1,76 @@
+#pragma once
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "finstack/connector.hpp"
+#include "finstack/database.hpp"
+#include "finstack/http.hpp"
+#include "finstack/json.hpp"
+#include "finstack/model.hpp"
+#include "finstack/secrets.hpp"
+
+namespace finstack {
+
+struct CoreConfig {
+    std::string dataDir;      // ":memory:" for an in-memory database
+    std::string platform;     // "android", "linux", ...
+    std::string deviceName;
+    std::string deviceId;     // optional
+    std::string clientName = "Finstack";
+    std::string clientVersion;
+
+    static CoreConfig fromJson(const Json& j);
+};
+
+// The core behind finstack.h: owns the database, the connectors and the command table.
+class Core {
+public:
+    explicit Core(CoreConfig config);
+    ~Core();
+
+    // The host's HTTP; replaces the built-in client. Must be set before the first call when there is no
+    // built-in client (phones, web).
+    void setHttp(std::unique_ptr<HttpTransport> http);
+    void setSecrets(std::unique_ptr<SecretStore> secrets);
+
+    // Runs a command and returns {"ok":true,"result":...} or {"ok":false,"error":{...}}. Never throws.
+    Json call(const std::string& method, const Json& params);
+    // The same, for text in and out (what finstack.h uses).
+    std::string callText(const std::string& method, const std::string& paramsJson);
+
+    const ClientIdentity& identity() const { return identity_; }
+    Database& database() { return *db_; }
+
+private:
+    using Handler = std::function<Json(const Json&)>;
+    void registerCommands();
+
+    HttpTransport& http();
+    SecretStore& secrets();
+    std::unique_ptr<Connector> connectorFor(ServerKind kind);
+    Account account(const std::string& accountId);
+    Session session(const Account& account);
+    std::vector<Account> accounts();
+    void saveLibraries(const std::string& accountId, const std::vector<Library>& libraries);
+    std::vector<Library> cachedLibraries(const std::string& accountId);
+
+    Json getSetting(const std::string& key, const Json& fallback);
+    void setSetting(const std::string& key, const Json& value);
+
+    CoreConfig config_;
+    ClientIdentity identity_;
+    std::unique_ptr<Database> db_;
+    std::unique_ptr<HttpTransport> http_;
+    std::unique_ptr<SecretStore> secrets_;
+    std::mutex setupMutex_;
+    std::map<std::string, Handler> commands_;
+};
+
+Json toJson(const ServerInfo& s);
+Json toJson(const Account& a);
+
+} // namespace finstack

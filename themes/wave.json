@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "wave",
+  "name": "Wave",
+  "tagline": "Jellywave colours, gradients and glow",
+  "colors": {
+    "background": "#0E0F14",
+    "surface": "#171922",
+    "surfaceHigh": "#20232E",
+    "text": "#F1F1F5",
+    "textDim": "#9A9DAE",
+    "accent": "#B66CF0",
+    "onAccent": "#FFFFFF",
+    "playButton": "#B66CF0",
+    "onPlayButton": "#FFFFFF",
+    "error": "#FF6B6B"
+  },
+  "gradients": {
+    "accent": { "colors": ["#B66CF0", "#00A4DC"], "stops": [0, 1] }
+  },
+  "typography": { "headingWeight": 700, "headingTracking": 0 },
+  "shape": { "cardRadius": 16, "buttonRadius": 999, "barRadius": 24 },
+  "layout": { "hero": "banner", "nav": "rail", "bar": "floating", "landscapeRows": false, "titlesOnCards": false },
+  "effects": { "glass": false, "glow": true, "hoverScale": 1.04 }
+}
