@@ -4,10 +4,11 @@ Kotlin + Jetpack Compose screens on top of the C++ core (`libfinstack.so`).
 
 ## Install
 
-Every push builds the APK in GitHub Actions. Open the latest **CI** run on the repository's Actions tab,
-download the **finstack-android** artifact, unzip it and open the APK on the phone (allow installs from your
-browser or file manager when Android asks). Each build is signed with the same key, so new builds install over
-old ones and keep your sign-in.
+On the phone, open **[the android-preview release](https://github.com/dxtchman/finstack/releases/tag/android-preview)**,
+tap the APK and allow the install when Android asks. CI replaces it with every push to `main` that passes all
+checks. Each build is signed with the same key, so new builds install over old ones and keep your sign-in.
+
+Every CI run (branches too) also keeps the APK as its **finstack-android** artifact on the Actions tab.
 
 ## What it does (Phase 0)
 

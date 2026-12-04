@@ -29,7 +29,7 @@ Eight phases. Nothing is called done until it has worked on a real device, not j
 ## Phase 0 checklist
 
 - [x] Monorepo with the Sonica engine in `core/audio`
-- [ ] CMake for the core; GitHub Actions for Android, Linux, Windows, Mac and an iPhone compile
+- [x] CMake for the core; GitHub Actions for Android, Linux, Windows, Mac and an iPhone compile
 - [x] Core: `finstack.h`, HTTP (built-in on desktop, the host's on phones), JSON, SQLite, logging, settings
 - [x] Theme format and Cinema, Glass, Wave
 - [x] Server-neutral model and the connector interface; Jellyfin connector

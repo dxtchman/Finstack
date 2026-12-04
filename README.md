@@ -76,5 +76,6 @@ On Fedora: `sudo dnf install cmake ninja-build gcc-c++ openssl-devel`.
 
 ### The Android app
 
-See [apps/android/README.md](apps/android/README.md). Every push builds an APK in GitHub Actions; download it
-from the run's **finstack-android** artifact and install it on the phone.
+See [apps/android/README.md](apps/android/README.md). To install on a phone, open
+[the android-preview release](https://github.com/dxtchman/finstack/releases/tag/android-preview) there and tap
+the APK.

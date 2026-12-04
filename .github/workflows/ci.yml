@@ -6,9 +6,11 @@
 #   macos     Apple Silicon, Homebrew OpenSSL: the same
 #   ios       the core for the iPhone, built only (CI can't run iPhone code): proves it compiles and links
 #   android   the Android app: the core through the NDK, Kotlin + Compose; the APK is kept as a download
+#   android-preview   on main, when everything above passed: the APK as the "android-preview" pre-release, so the
+#                     phone can install it from one fixed link
 #
 # The Sonica engine's own full checks (FFmpeg on every platform, the Kotlin golden files, web) are in sonica.yml.
-# Nothing here releases, deploys or uses secrets.
+# Only android-preview writes anything (the pre-release), with the workflow's own token.
 name: CI
 
 on:
@@ -275,7 +277,39 @@ jobs:
           extra="$("$nm" -D --defined-only "$so" | grep -v ' T Java_com_andy_finstack_core_FinstackNative_' | grep -v ' T JNI_OnLoad' || true)"
           if [ -n "$extra" ]; then echo "::error::libfinstack.so exports more than its JNI functions:"; echo "$extra"; exit 1; fi
 
+      - name: Name the APK
+        run: |
+          mkdir -p dist
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "dist/Finstack-0.1.${GITHUB_RUN_NUMBER}.apk"
+
       - uses: actions/upload-artifact@v7
         with:
           name: finstack-android
-          path: apps/android/app/build/outputs/apk/release/*.apk
+          path: dist/*.apk
+
+  android-preview:
+    name: Android preview release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [linux, windows, macos, ios, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: finstack-android
+          path: dist
+
+      - name: Replace the android-preview pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          apk="$(ls dist/*.apk)"
+          gh release delete android-preview --yes --cleanup-tag || true
+          notes="The latest Android build of main ($(echo "$GITHUB_SHA" | cut -c1-7)), after every CI check passed.
+
+          Open this page on the phone, tap the APK, and allow the install when Android asks. New builds install over old ones and keep your sign-in."
+          gh release create android-preview "$apk" --prerelease --target "$GITHUB_SHA" \
+            --title "Android preview $(basename "$apk" .apk | sed 's/Finstack-//')" --notes "$notes"
