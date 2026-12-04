@@ -216,16 +216,20 @@ TEST_CASE("files on this computer") {
     }
     if (url[7] != '/') url.insert(7, "/");
     auto t = std::shared_ptr<StreamTransport>(makeBuiltinStreamTransport());
-    ByteStream s(t, url, {});
-    REQUIRE(s.open());
-    CHECK(s.size() == 700000);
-    REQUIRE(s.seek(650000));
-    CHECK(readAll(s) == data.substr(650000));
-    REQUIRE(s.seek(1));
-    CHECK(readN(s, 5) == data.substr(1, 5));
+    {
+        // Closed before the file is deleted: Windows won't delete a file that's open.
+        ByteStream s(t, url, {});
+        REQUIRE(s.open());
+        CHECK(s.size() == 700000);
+        REQUIRE(s.seek(650000));
+        CHECK(readAll(s) == data.substr(650000));
+        REQUIRE(s.seek(1));
+        CHECK(readN(s, 5) == data.substr(1, 5));
+    }
 
     ByteStream missing(t, "file:///no/such/file.mkv", {});
     CHECK_FALSE(missing.open());
     CHECK(missing.error().find("/no/such/file.mkv") != std::string::npos);
-    std::filesystem::remove(path);
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
 }
