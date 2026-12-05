@@ -83,6 +83,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -505,10 +506,14 @@ internal fun MusicChip(text: String, selected: Boolean, small: Boolean = false, 
     Text(
         text,
         style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-        color = if (selected) theme.onAccent.toColor() else theme.text.toColor(),
+        color = if (selected && !theme.glass) theme.onAccent.toColor() else theme.text.toColor(),
+        fontWeight = if (selected && theme.glass) FontWeight.SemiBold else null,
         modifier = Modifier
-            .then(if (selected) Modifier.clip(RoundedCornerShape(18.dp)).background(theme.accent.toColor())
-                  else Modifier.glassCard(RoundedCornerShape(18.dp), theme.surface.toColor()))
+            .then(when {
+                selected && theme.glass -> Modifier.glassLens(RoundedCornerShape(50))
+                selected -> Modifier.clip(RoundedCornerShape(18.dp)).background(theme.accent.toColor())
+                else -> Modifier.glassCard(if (theme.glass) RoundedCornerShape(50) else RoundedCornerShape(18.dp), theme.surface.toColor())
+            })
             .clickable(onClick = onClick)
             .padding(horizontal = if (small) 12.dp else 14.dp, vertical = if (small) 6.dp else 8.dp),
     )
@@ -879,40 +884,51 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
         }
     }
     val duration = playback.music.optLong("durationMs")
-    val miniShape = RoundedCornerShape(if (theme.glass) 22.dp else 14.dp)
-    Surface(
-        color = if (theme.glass) Color.Transparent else theme.surfaceHigh.toColor(),
-        shape = miniShape,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-            .then(if (theme.glass) Modifier.panel(miniShape, theme.surfaceHigh.toColor()) else Modifier),
+    val glass = theme.glass
+    // Floating, it lines up with the tab bar under it: the same width and height (and shrinks with it in Glass).
+    val floating = theme.floatingBar
+    val miniShape = if (glass) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
+    val height by androidx.compose.animation.core.animateDpAsState(
+        if (glass && model.barCompact) BarHeightCompact else BarHeight, label = "mini height")
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(
+        modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp, vertical = 4.dp)
+            .then(if (floating) Modifier.height(height) else Modifier)
+            .glassPress(press)
+            .then(if (glass) Modifier.shadow(16.dp, miniShape, ambientColor = Color.Black.copy(alpha = 0.45f),
+                spotColor = Color.Black.copy(alpha = 0.45f)) else Modifier)
+            .panel(miniShape, theme.surfaceHigh.toColor()),
     ) {
-        Column {
-            Row(
-                Modifier.fillMaxWidth().clickable { model.open(NowPlayingPage()) }
-                    .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() })
-                    .swipeVertical(onUp = { model.open(NowPlayingPage()) }, onDown = { playback.miniTucked = true })
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MusicCover(song.primaryImage, 44.dp)
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(song.name, style = MaterialTheme.typography.bodyMedium, color = theme.text.toColor(), maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    Text(song.artistLine, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onClick = { playback.toggleMusic() }) {
-                    Icon(if (playback.musicPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playback.musicPlaying) "Pause" else "Play", tint = theme.text.toColor())
-                }
-                IconButton(onClick = { playback.nextSong() }, enabled = playback.music.optBoolean("hasNext")) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = theme.text.toColor())
-                }
+        Row(
+            Modifier.fillMaxSize().clickable(interactionSource = press, indication = null) { model.open(NowPlayingPage()) }
+                .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() })
+                .swipeVertical(onUp = { model.open(NowPlayingPage()) }, onDown = { playback.miniTucked = true })
+                .padding(start = if (glass) 7.dp else 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.fillMaxHeight().aspectRatio(1f).clip(if (glass) CircleShape else RoundedCornerShape(8.dp))) {
+                MusicCover(song.primaryImage, size = null, round = glass, modifier = Modifier.fillMaxSize())
             }
-            val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-            Box(Modifier.fillMaxWidth().height(2.dp)) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(theme.accent.toColor()))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(song.name, style = MaterialTheme.typography.bodyMedium, color = theme.text.toColor(), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, fontWeight = if (glass) FontWeight.SemiBold else null)
+                Text(song.artistLine, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            IconButton(onClick = { playback.toggleMusic() }) {
+                Icon(if (playback.musicPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (playback.musicPlaying) "Pause" else "Play", tint = theme.text.toColor())
+            }
+            IconButton(onClick = { playback.nextSong() }, enabled = playback.music.optBoolean("hasNext")) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = theme.text.toColor())
+            }
+        }
+        // How far into the song: a thin line along the bottom (inset from the round ends in Glass).
+        val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (glass) 28.dp else 0.dp)
+            .padding(bottom = if (glass) 3.dp else 0.dp).height(2.dp).clip(RoundedCornerShape(1.dp))
+            .background(theme.text.toColor().copy(alpha = if (glass) 0.12f else 0f))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(theme.accent.toColor()))
         }
     }
 }

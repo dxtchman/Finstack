@@ -251,7 +251,8 @@ internal fun LetterScrubber(letters: List<Pair<String, Int>>, modifier: Modifier
             val bubble = 64.dp
             val y = with(density) { (touchY.toDp() - bubble / 2).coerceAtLeast(0.dp) }
             Box(Modifier.align(Alignment.TopEnd).padding(end = 44.dp).offset(y = y).size(bubble)
-                .shadow(10.dp, CircleShape).panel(CircleShape, theme.surfaceHigh.toColor()),
+                .shadow(10.dp, CircleShape).clip(CircleShape).background(theme.surfaceHigh.toColor().copy(alpha = 0.92f))
+                .liquidEdge(CircleShape),
                 contentAlignment = Alignment.Center) {
                 Text(all[i], style = MaterialTheme.typography.headlineMedium, color = theme.text.toColor(), fontWeight = FontWeight.SemiBold)
             }

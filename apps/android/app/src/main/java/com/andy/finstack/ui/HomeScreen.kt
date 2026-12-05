@@ -59,6 +59,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import dev.chrisbanes.haze.haze
@@ -132,6 +138,11 @@ fun HomeScreen(model: AppModel) {
     val haze = androidx.compose.runtime.remember { dev.chrisbanes.haze.HazeState() }
     androidx.compose.runtime.CompositionLocalProvider(LocalHazeState provides haze) {
     Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+        // The page, with the Glass theme's backdrop under it: what the floating glass (the bar, the mini player)
+        // blurs. Glass inside it is drawn without the blur (it would blur itself).
+        Box(Modifier.fillMaxSize().then(if (theme.glass) Modifier.haze(haze) else Modifier)) {
+        if (theme.glass) GlassBackdrop()
+        androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides true) {
         Column(Modifier.fillMaxSize()) {
             // On the Music tab, Refresh copies the music library again.
             Header(selected.title, tabs, onTab = { chosen = it }, refreshing = if (music) model.musicSync != null else model.refreshing,
@@ -139,8 +150,17 @@ fun HomeScreen(model: AppModel) {
                 onSearch = if (selected.id == "movies_tv") ({ model.open(SearchPage()) }) else null) {
                 scope.launch { if (music) model.syncMusic() else model.refresh() }
             }
-            // In the Glass theme the floating panels blur this page as it scrolls under them.
-            Box(Modifier.weight(1f).fillMaxWidth().then(if (theme.glass) Modifier.haze(haze) else Modifier)) {
+            // Scrolling down shrinks the Glass tab bar to its icons; scrolling up brings it back.
+            val scrollWatch = remember {
+                object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+                    override fun onPreScroll(available: androidx.compose.ui.geometry.Offset,
+                                             source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                        if (available.y < -6f) model.barCompact = true else if (available.y > 6f) model.barCompact = false
+                        return androidx.compose.ui.geometry.Offset.Zero
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth().then(if (theme.glass) Modifier.nestedScroll(scrollWatch) else Modifier)) {
                 when (selected.id) {
                     "profile" -> ProfileTab(model)
                     "movies_tv" -> MoviesTvTab(model)
@@ -149,6 +169,8 @@ fun HomeScreen(model: AppModel) {
                 }
             }
             if (!theme.floatingBar) BottomControls(model, tabs, selected.id) { chosen = it }
+        }
+        }
         }
         if (theme.floatingBar) {
             Box(Modifier.align(Alignment.BottomCenter)) { BottomControls(model, tabs, selected.id) { chosen = it } }
@@ -171,7 +193,9 @@ private fun Header(title: String, tabs: List<TabUi>, onTab: (String) -> Unit, re
         Box(Modifier.weight(1f)) {
             Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.headlineSmall, color = theme.text.toColor())
+                // Glass: a large, bold title, as Apple sets them.
+                Text(title, style = if (theme.glass) MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp) else MaterialTheme.typography.headlineSmall, color = theme.text.toColor())
                 Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Other tabs", tint = theme.textDim.toColor(),
                     modifier = Modifier.padding(start = 2.dp).size(22.dp))
             }
@@ -186,20 +210,31 @@ private fun Header(title: String, tabs: List<TabUi>, onTab: (String) -> Unit, re
             }
         }
         if (onSearch != null) {
-            IconButton(onClick = onSearch) {
-                Icon(Icons.Filled.Search, contentDescription = "Search", tint = theme.textDim.toColor())
-            }
+            HeaderButton(Icons.Filled.Search, "Search", onSearch)
         }
         if (showRefresh) {
             if (refreshing) {
                 CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), color = theme.accent.toColor(),
                     strokeWidth = 2.dp)
             } else {
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = theme.textDim.toColor())
-                }
+                HeaderButton(Icons.Filled.Refresh, "Refresh", onRefresh)
             }
         }
+    }
+}
+
+/** A header button: in the Glass theme a small round of glass that gives when pressed. */
+@Composable
+private fun HeaderButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    if (!theme.glass) {
+        IconButton(onClick = onClick) { Icon(icon, contentDescription = label, tint = theme.textDim.toColor()) }
+        return
+    }
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(Modifier.padding(horizontal = 4.dp).size(42.dp).glassPress(press).glassCard(CircleShape, theme.surface.toColor())
+        .clickable(interactionSource = press, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = label, tint = theme.text.toColor(), modifier = Modifier.size(21.dp))
     }
 }
 
@@ -208,11 +243,13 @@ private fun Header(title: String, tabs: List<TabUi>, onTab: (String) -> Unit, re
  * sideways. Cinema draws it edge to edge; Glass and Wave float it.
  */
 @Composable
-private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, onSelect: (String) -> Unit) {
+private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, compact: Boolean = false,
+                      onSelect: (String) -> Unit) {
     val theme = LocalTheme.current
+    if (theme.glass) return GlassTabBar(tabs, selected, compact, onTuck, onSelect)
     val shape = RoundedCornerShape(theme.barRadius.dp)
     val surface = theme.surface.toColor().copy(alpha = if (theme.glass) 0.82f else 1f)
-    val outer = if (theme.floatingBar) Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)
+    val outer = if (theme.floatingBar) Modifier.navigationBarsPadding().padding(horizontal = BarSideGap, vertical = 8.dp)
     else Modifier
 
     Box(outer) {
@@ -250,11 +287,81 @@ private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, o
 private fun BottomControls(model: AppModel, tabs: List<TabUi>, selected: String, onSelect: (String) -> Unit) {
     val theme = LocalTheme.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (!model.playback.miniTucked) MiniPlayer(model, if (theme.floatingBar) Modifier.padding(horizontal = 8.dp) else Modifier)
+        if (!model.playback.miniTucked) MiniPlayer(model)
         if (model.barTucked) TuckedHandle(model, atBottom = true)
         else {
             if (model.playback.miniTucked) TuckedHandle(model, atBottom = false)
-            BottomBar(tabs, selected, onTuck = { model.barTucked = true }, onSelect = onSelect)
+            BottomBar(tabs, selected, onTuck = { model.barTucked = true }, compact = model.barCompact, onSelect = onSelect)
+        }
+    }
+}
+
+/**
+ * The Glass theme's tab bar, after Apple's Liquid Glass: a floating capsule of clear glass; a brighter lens slides to
+ * the chosen tab with a spring; while you scroll down it shrinks to its icons. Swipe it down (or tap the handle) to
+ * tuck it away.
+ */
+@Composable
+private fun GlassTabBar(tabs: List<TabUi>, selected: String, compact: Boolean, onTuck: () -> Unit, onSelect: (String) -> Unit) {
+    val theme = LocalTheme.current
+    val shape = RoundedCornerShape(50)
+    val index = tabs.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+    val height by androidx.compose.animation.core.animateDpAsState(if (compact) BarHeightCompact else BarHeight,
+        androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f), label = "height")
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // The handle: tap it (or swipe the bar down) to tuck the bar away.
+        Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onTuck).padding(horizontal = 20.dp, vertical = 4.dp)) {
+            Box(Modifier.size(width = 26.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.35f)))
+        }
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().padding(horizontal = BarSideGap)
+                .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+                .panel(shape, theme.surface.toColor())
+                .swipeVertical(onUp = {}, onDown = onTuck)
+                .height(height)
+                .padding(4.dp),
+        ) {
+            val itemWidth = maxWidth / tabs.size.coerceAtLeast(1)
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val itemPx = with(density) { itemWidth.toPx() }
+            // Drag along the bar to slide between tabs: a glass lens follows the finger, and letting go picks the tab
+            // under it. Otherwise the chosen tab simply shows brighter (no box behind it).
+            var dragX by remember { mutableStateOf<Float?>(null) }
+            val under = dragX?.let { (it / itemPx).toInt().coerceIn(0, tabs.size - 1) }
+            Box(Modifier.fillMaxSize().pointerInput(tabs) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragX = it.x },
+                    onDragEnd = { under?.let { i -> onSelect(tabs[i].id) }; dragX = null },
+                    onDragCancel = { dragX = null },
+                ) { change, amount ->
+                    change.consume()
+                    dragX = ((dragX ?: change.position.x) + amount).coerceIn(0f, itemPx * tabs.size - 1f)
+                }
+            }) {
+                dragX?.let { x ->
+                    val lensX = with(density) { (x - itemPx / 2).coerceIn(0f, itemPx * (tabs.size - 1)).toDp() }
+                    Box(Modifier.offset(x = lensX).width(itemWidth).fillMaxHeight().glassLens(shape))
+                }
+                Row(Modifier.fillMaxSize()) {
+                    for ((i, tab) in tabs.withIndex()) {
+                        val chosen = if (under != null) i == under else tab.id == selected
+                        val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                        val tint by androidx.compose.animation.animateColorAsState(
+                            if (chosen) theme.text.toColor() else theme.text.toColor().copy(alpha = 0.45f), label = "tab tint")
+                        Column(
+                            Modifier.width(itemWidth).fillMaxHeight().glassPress(press)
+                                .clickable(interactionSource = press, indication = null) { onSelect(tab.id) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(tabIcon(tab.id), contentDescription = tab.title, modifier = Modifier.size(if (compact) 22.dp else 24.dp),
+                                tint = tint)
+                            if (!compact) Text(tab.title, fontSize = 10.5.sp, maxLines = 1,
+                                fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium, color = tint)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -280,15 +387,15 @@ private fun TuckedHandle(model: AppModel, atBottom: Boolean) {
             .panel(shape, theme.surfaceHigh.toColor())
             .clickable(onClick = bring)
             .swipeVertical(onUp = bring, onDown = {})
-            .padding(horizontal = 12.dp, vertical = 2.dp),
+            .padding(start = if (miniTucked) 6.dp else 18.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (miniTucked) {
-            MusicCover(song.primaryImage, 20.dp)
-            Spacer(Modifier.width(6.dp))
+            Box(Modifier.size(32.dp).clip(CircleShape)) { MusicCover(song.primaryImage, size = null, round = true, modifier = Modifier.fillMaxSize()) }
+            Spacer(Modifier.width(10.dp))
         }
         Icon(Icons.Filled.KeyboardArrowUp, contentDescription = if (model.barTucked) "Show the tabs" else "Show the player",
-            tint = theme.text.toColor(), modifier = Modifier.size(20.dp))
+            tint = theme.text.toColor(), modifier = Modifier.size(26.dp))
     }
 }
 
@@ -299,12 +406,7 @@ private fun BarItem(tab: TabUi, selected: Boolean, width: Dp, onClick: () -> Uni
         Modifier.width(width).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .then(if (selected) Modifier.background(theme.accentBrush(alpha = 0.24f)) else Modifier)
-                .padding(horizontal = 16.dp, vertical = 3.dp),
-        ) {
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 3.dp)) {
             Icon(tabIcon(tab.id), contentDescription = null, modifier = Modifier.size(21.dp),
                 tint = if (selected) theme.text.toColor() else theme.textDim.toColor())
         }

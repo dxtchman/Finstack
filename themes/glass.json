@@ -2,13 +2,13 @@
   "schema": 1,
   "id": "glass",
   "name": "Glass",
-  "tagline": "Frosted panels, soft depth, quiet motion",
+  "tagline": "Liquid glass: clear, bright-edged panels that float over your content",
   "colors": {
-    "background": "#101217",
-    "surface": "#1C1F27",
-    "surfaceHigh": "#2A2E39",
+    "background": "#0B0D14",
+    "surface": "#1A1D27",
+    "surfaceHigh": "#262A36",
     "text": "#F5F5F7",
-    "textDim": "#A1A1AA",
+    "textDim": "#A8ACB8",
     "accent": "#F5F5F7",
     "onAccent": "#111111",
     "playButton": "#F5F5F7",
@@ -16,10 +16,38 @@
     "error": "#FF6B6B"
   },
   "gradients": {
-    "background": { "colors": ["#1B1F2A", "#0E1015", "#0A0B0E"], "stops": [0, 0.55, 1] }
+    "background": {
+      "colors": [
+        "#141A2E",
+        "#0C0E16",
+        "#08090D"
+      ],
+      "stops": [
+        0,
+        0.55,
+        1
+      ]
+    }
   },
-  "typography": { "headingWeight": 600, "headingTracking": -0.2 },
-  "shape": { "cardRadius": 14, "buttonRadius": 999, "barRadius": 28 },
-  "layout": { "hero": "carousel", "nav": "pillBar", "bar": "floating", "landscapeRows": true, "titlesOnCards": false },
-  "effects": { "glass": true, "glow": false, "hoverScale": 1.05 }
+  "typography": {
+    "headingWeight": 700,
+    "headingTracking": -0.4
+  },
+  "shape": {
+    "cardRadius": 22,
+    "buttonRadius": 999,
+    "barRadius": 999
+  },
+  "layout": {
+    "hero": "carousel",
+    "nav": "pillBar",
+    "bar": "floating",
+    "landscapeRows": true,
+    "titlesOnCards": false
+  },
+  "effects": {
+    "glass": true,
+    "glow": false,
+    "hoverScale": 1.05
+  }
 }
