@@ -397,13 +397,11 @@ private fun Controls(
         Column(Modifier.fillMaxWidth().align(Alignment.BottomStart).safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(formatClock(position), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                Slider(
+                ThemedSlider(
                     value = position.coerceIn(0, duration).toFloat(),
                     onValueChange = onDrag,
                     onValueChangeFinished = onDragEnd,
                     valueRange = 0f..duration.toFloat(),
-                    colors = SliderDefaults.colors(thumbColor = theme.accent.toColor(),
-                        activeTrackColor = theme.accent.toColor(), inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                 )
                 Text("-" + formatClock(duration - position), color = Color.White, style = MaterialTheme.typography.labelMedium)

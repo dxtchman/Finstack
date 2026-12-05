@@ -435,7 +435,7 @@ fun NowPlayingScreen(model: AppModel) {
             WaveformSeek(bars, shown, duration, listOf(main, second, third),
                 onDrag = { dragging = it }, onSeek = { playback.seekMusic(it); dragging = null })
         } else {
-            Slider(
+            ThemedSlider(
                 value = shown.coerceIn(0, duration).toFloat(),
                 onValueChange = { dragging = it },
                 onValueChangeFinished = {
@@ -443,7 +443,7 @@ fun NowPlayingScreen(model: AppModel) {
                     dragging = null
                 },
                 valueRange = 0f..duration.toFloat(),
-                colors = SliderDefaults.colors(thumbColor = main, activeTrackColor = main, inactiveTrackColor = dim.copy(alpha = 0.3f)),
+                accent = main,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
         }
@@ -633,9 +633,9 @@ private fun SpeedDialog(model: AppModel, accent: Color, onDone: () -> Unit) {
         text = {
             Column {
                 Text(String.format(Locale.US, "Speed  %.2f×", speed), color = theme.text.toColor())
-                Slider(value = speed, onValueChange = { speed = (it * 20).roundToInt() / 20f },
+                ThemedSlider(value = speed, onValueChange = { speed = (it * 20).roundToInt() / 20f },
                     onValueChangeFinished = { model.setMusicSetting("speed", speed.toDouble()) },
-                    valueRange = 0.5f..2f, colors = sliderColors)
+                    valueRange = 0.5f..2f, accent = accent)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (v in listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) {
                         MusicChip(if (v == 1f) "1×" else "$v×", selected = abs(speed - v) < 0.01f, small = true) {
@@ -647,9 +647,9 @@ private fun SpeedDialog(model: AppModel, accent: Color, onDone: () -> Unit) {
                 val st = semitones.roundToInt()
                 Text(if (st == 0) "Pitch  as recorded" else "Pitch  ${if (st > 0) "+" else ""}$st semitones",
                     color = theme.text.toColor(), modifier = Modifier.padding(top = 16.dp))
-                Slider(value = semitones, onValueChange = { semitones = it.roundToInt().toFloat() },
+                ThemedSlider(value = semitones, onValueChange = { semitones = it.roundToInt().toFloat() },
                     onValueChangeFinished = { model.setMusicSetting("pitch", 2.0.pow(semitones / 12.0)) },
-                    valueRange = -6f..6f, steps = 11, colors = sliderColors)
+                    valueRange = -6f..6f, steps = 11, accent = accent)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text("Skip silence", color = theme.text.toColor())

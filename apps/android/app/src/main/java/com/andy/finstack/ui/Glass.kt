@@ -38,6 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.TransformOrigin
@@ -454,4 +458,49 @@ fun GlassMenuHost(model: AppModel) {
             layout(constraints.maxWidth, constraints.maxHeight) { menu.place(x, y) }
         }
     }
+}
+
+/**
+ * A slider: in the Glass theme a thin glass track with a bright fill and a round glass knob (it catches the light like
+ * the panels); elsewhere the usual slider in the theme's colours.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ThemedSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier,
+                 valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0,
+                 onValueChangeFinished: (() -> Unit)? = null, accent: Color? = null) {
+    val theme = LocalTheme.current
+    val tint = accent ?: theme.accent.toColor()
+    if (!theme.glass) {
+        androidx.compose.material3.Slider(value = value, onValueChange = onValueChange, modifier = modifier,
+            valueRange = valueRange, steps = steps, onValueChangeFinished = onValueChangeFinished,
+            colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = tint, activeTrackColor = tint,
+                inactiveTrackColor = theme.textDim.toColor().copy(alpha = 0.3f)))
+        return
+    }
+    val press = remember { MutableInteractionSource() }
+    androidx.compose.material3.Slider(
+        value = value, onValueChange = onValueChange, modifier = modifier, valueRange = valueRange, steps = steps,
+        onValueChangeFinished = onValueChangeFinished, interactionSource = press,
+        thumb = {
+            val pressed by press.collectIsPressedAsState()
+            val dragged by press.collectIsDraggedAsState()
+            val grow by animateFloatAsState(if (pressed || dragged) 1.18f else 1f,
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy), label = "knob")
+            Box(Modifier.size(26.dp).graphicsLayer { scaleX = grow; scaleY = grow }
+                .shadow(8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(Color.White, Color(0xFFE6E8EE))))
+                .liquidEdge(CircleShape, 1.4f))
+        },
+        track = { state ->
+            val span = (state.valueRange.endInclusive - state.valueRange.start).takeIf { it > 0f } ?: 1f
+            val f = ((state.value - state.valueRange.start) / span).coerceIn(0f, 1f)
+            Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.10f))
+                .liquidEdge(RoundedCornerShape(50), 0.7f)) {
+                Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(RoundedCornerShape(50))
+                    .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.55f), tint.copy(alpha = 0.95f)))))
+            }
+        },
+    )
 }

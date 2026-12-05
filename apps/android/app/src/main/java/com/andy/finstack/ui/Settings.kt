@@ -265,7 +265,7 @@ internal fun SettingSlider(title: String, value: Float, range: ClosedFloatingPoi
             Text(title, style = MaterialTheme.typography.bodyLarge, color = theme.text.toColor(), modifier = Modifier.weight(1f))
             Text(label(shown), style = MaterialTheme.typography.bodyMedium, color = theme.accent.toColor())
         }
-        Slider(
+        ThemedSlider(
             value = shown.coerceIn(range.start, range.endInclusive),
             onValueChange = {
                 moving = true
@@ -277,8 +277,6 @@ internal fun SettingSlider(title: String, value: Float, range: ClosedFloatingPoi
             },
             valueRange = range,
             steps = steps,
-            colors = SliderDefaults.colors(thumbColor = theme.accent.toColor(), activeTrackColor = theme.accent.toColor(),
-                inactiveTrackColor = theme.textDim.toColor().copy(alpha = 0.3f)),
         )
     }
 }
