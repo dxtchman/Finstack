@@ -162,6 +162,7 @@ class MusicList(private val method: String, private val sortBy: String, private 
 class MusicHome {
     var section by mutableStateOf("foryou")
     val forYou = ForYouState()
+    val radio = RadioState()
     var query by mutableStateOf("")
     /** Which songs: all of them, or one of the smart lists. */
     var songList by mutableStateOf("all")
@@ -188,7 +189,7 @@ class MusicHome {
         "songs" -> songLists[songList]
         "playlists" -> playlists
         "folders" -> folders
-        "genres", "foryou" -> null
+        "genres", "foryou", "radio" -> null
         else -> albums
     }
 
@@ -373,6 +374,7 @@ fun MusicTab(model: AppModel) {
                 "folders" -> FolderList(model, list!!, account, bottomRoom)
                 "genres" -> GenreList(model, home, account, bottomRoom)
                 "foryou" -> ForYouList(model, home.forYou, account, bottomRoom)
+                "radio" -> RadioList(model, home.radio, query, bottomRoom)
                 else -> AlbumGrid(model, list!!, account, query, bottomRoom)
             }
             if (letterKind != null && list != null && home.letters.size > 1) {
@@ -390,7 +392,7 @@ fun MusicTab(model: AppModel) {
 
 private val MUSIC_SECTIONS = listOf(
     "foryou" to "For You", "albums" to "Albums", "artists" to "Artists", "songs" to "Songs", "playlists" to "Playlists",
-    "genres" to "Genres", "folders" to "Folders",
+    "genres" to "Genres", "folders" to "Folders", "radio" to "Radio",
 )
 
 private val SMART_LISTS = listOf(
@@ -414,8 +416,8 @@ internal fun MusicChip(text: String, selected: Boolean, small: Boolean = false, 
         style = if (small) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
         color = if (selected) theme.onAccent.toColor() else theme.text.toColor(),
         modifier = Modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (selected) theme.accent.toColor() else theme.surface.toColor())
+            .then(if (selected) Modifier.clip(RoundedCornerShape(18.dp)).background(theme.accent.toColor())
+                  else Modifier.glassCard(RoundedCornerShape(18.dp), theme.surface.toColor()))
             .clickable(onClick = onClick)
             .padding(horizontal = if (small) 12.dp else 14.dp, vertical = if (small) 6.dp else 8.dp),
     )
@@ -780,10 +782,12 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
         }
     }
     val duration = playback.music.optLong("durationMs")
+    val miniShape = RoundedCornerShape(if (theme.glass) 22.dp else 14.dp)
     Surface(
-        color = theme.surfaceHigh.toColor(),
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+        color = if (theme.glass) Color.Transparent else theme.surfaceHigh.toColor(),
+        shape = miniShape,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+            .then(if (theme.glass) Modifier.panel(miniShape, theme.surfaceHigh.toColor()) else Modifier),
     ) {
         Column {
             Row(

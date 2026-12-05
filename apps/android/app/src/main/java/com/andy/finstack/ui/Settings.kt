@@ -104,7 +104,16 @@ fun SoundSettings(model: AppModel) {
             label = { if (it.toInt() == 0) "Gapless" else "${it.toInt()} s" }) { model.setMusicSetting("crossfadeSec", it.toInt()) }
         SettingSwitch("Crossfade within an album", "Off: an album's songs always run straight into each other",
             s.optBoolean("crossfadeSameAlbum")) { model.setMusicSetting("crossfadeSameAlbum", it) }
-        SettingSwitch("Automix", "Blends songs on the beat", s.optBoolean("automix")) { model.setMusicSetting("automix", it) }
+        SettingSwitch("Automix", "Blends songs on the beat, the new one at the old one's tempo (with the music analyzer's beats)",
+            s.optBoolean("automix")) { model.setMusicSetting("automix", it) }
+        if (s.optBoolean("automix")) {
+            SettingChoice("Automix blend", s.optString("automixStyle", "mix"), listOf("mix" to "The best for each change",
+                "blend" to "Blend", "bassswap" to "Bass swap", "filter" to "Filter sweep", "echo" to "Echo out")) {
+                model.setMusicSetting("automixStyle", it)
+            }
+            SettingChoice("Automix length", s.optInt("automixBeats", 16).toString(), listOf("8" to "8 beats", "16" to "16 beats",
+                "32" to "32 beats")) { model.setMusicSetting("automixBeats", it.toInt()) }
+        }
         SettingSwitch("Volume leveling", "Plays every song at the same loudness",
             s.optString("leveling", "track") != "off") { model.setMusicSetting("leveling", if (it) "track" else "off") }
     }
@@ -186,7 +195,9 @@ internal fun decibels(v: Float): String = when {
 @Composable
 internal fun SettingsCard(content: @Composable () -> Unit) {
     val theme = LocalTheme.current
-    Surface(color = theme.surface.toColor(), shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(8f).dp)) {
+    val shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(8f).dp)
+    Surface(color = if (theme.glass) androidx.compose.ui.graphics.Color.Transparent else theme.surface.toColor(), shape = shape,
+        modifier = if (theme.glass) Modifier.glassCard(shape, theme.surface.toColor()) else Modifier) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             content()

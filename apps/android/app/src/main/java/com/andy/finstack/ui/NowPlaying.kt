@@ -68,6 +68,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -76,6 +77,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -236,8 +239,21 @@ fun NowPlayingScreen(model: AppModel) {
     val base = theme.background.toColor()
     val background = Brush.verticalGradient(listOf(lerp(base, main, 0.45f), lerp(base, second, 0.18f), base))
 
+    // The Glass theme: the cover itself, large and blurred, behind everything (as Apple Music does), dimmed so
+    // the text stays clear.
+    if (theme.glass && song != null) {
+        Box(Modifier.fillMaxSize()) {
+            RemoteImage(song.primaryImage, contentDescription = null,
+                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.6f; scaleY = 1.6f }
+                    .then(Modifier.blurIfSupported(90.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop) {}
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f),
+                Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.75f)))))
+        }
+    }
+
     Column(
-        Modifier.fillMaxSize().background(background).statusBarsPadding().navigationBarsPadding()
+        Modifier.fillMaxSize().then(if (theme.glass && song != null) Modifier else Modifier.background(background))
+            .statusBarsPadding().navigationBarsPadding()
             .swipeVertical(onUp = {}, onDown = { model.back() })
             .padding(horizontal = 24.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -264,11 +280,7 @@ fun NowPlayingScreen(model: AppModel) {
                 if (lyrics) {
                     LyricsView(extras, position, main) { playback.seekMusic(it) }
                 } else {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        MusicCover(song.primaryImage, size = null,
-                            modifier = Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true)
-                                .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() }))
-                    }
+                    CoverView(model, song.primaryImage, playback.musicPlaying, listOf(main, second, third))
                 }
             }
         }
@@ -291,7 +303,12 @@ fun NowPlayingScreen(model: AppModel) {
         var dragging by remember { mutableStateOf<Float?>(null) }
         val shown = dragging?.toLong() ?: position
         val bars = extras.bars
-        if (bars != null && bars.isNotEmpty()) {
+        val live = song.json.optBoolean("radio")
+        if (live) {
+            // A radio station: nothing to seek, just how long it has been on.
+            Text("LIVE  ·  ${formatClock(position)}", style = MaterialTheme.typography.labelLarge, color = main,
+                modifier = Modifier.padding(top = 20.dp, bottom = 12.dp))
+        } else if (bars != null && bars.isNotEmpty()) {
             WaveformSeek(bars, shown, duration, listOf(main, second, third),
                 onDrag = { dragging = it }, onSeek = { playback.seekMusic(it); dragging = null })
         } else {
@@ -308,7 +325,7 @@ fun NowPlayingScreen(model: AppModel) {
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
             )
         }
-        Row(Modifier.fillMaxWidth()) {
+        if (!live) Row(Modifier.fillMaxWidth()) {
             Text(formatClock(shown), style = MaterialTheme.typography.labelMedium, color = theme.textDim.toColor())
             Spacer(Modifier.weight(1f))
             Text("-" + formatClock(duration - shown), style = MaterialTheme.typography.labelMedium,
@@ -598,3 +615,111 @@ private fun LyricsView(extras: SongExtras, positionMs: Long, accent: Color, onSe
 }
 
 private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+
+
+/** Whether the cover shows as a spinning disc (tap the cover to switch). Kept for the session. */
+private object CoverStyle {
+    var disc by mutableStateOf(true)
+}
+
+/**
+ * The cover as Sonica shows it: a record that spins while the song plays, with the visualizer as a ring of bars
+ * around it; or square, with the bars beneath. Tap to switch; swipe sideways to change songs.
+ */
+@Composable
+private fun CoverView(model: AppModel, url: String, playing: Boolean, colors: List<Color>) {
+    val playback = model.playback
+    val bands = rememberSpectrum(model, playing)
+    var angle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing, CoverStyle.disc) {
+        if (!playing || !CoverStyle.disc) return@LaunchedEffect
+        var last = System.nanoTime()
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { now ->
+                angle = (angle + (now - last) / 1e9f * 360f / 8f) % 360f  // a turn every 8 seconds
+                last = now
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true)
+            .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() })
+            .clickable { CoverStyle.disc = !CoverStyle.disc }, contentAlignment = Alignment.Center) {
+            if (CoverStyle.disc) {
+                // The bars around the record.
+                Canvas(Modifier.fillMaxSize()) {
+                    val n = bands.size
+                    if (n == 0) return@Canvas
+                    val c = center
+                    val inner = size.minDimension * 0.40f
+                    val reach = size.minDimension * 0.10f
+                    val total = n * 2
+                    for (i in 0 until total) {
+                        // Mirrored: low notes at the top on both sides.
+                        val b = bands[if (i < n) i else total - 1 - i]
+                        val a = (i.toFloat() / total) * 2 * Math.PI.toFloat() - Math.PI.toFloat() / 2
+                        val len = 4f + b * reach
+                        val dx = kotlin.math.cos(a)
+                        val dy = kotlin.math.sin(a)
+                        drawLine(along(colors, i.toFloat() / total).copy(alpha = 0.85f),
+                            Offset(c.x + dx * inner, c.y + dy * inner), Offset(c.x + dx * (inner + len), c.y + dy * (inner + len)),
+                            strokeWidth = size.minDimension / total * 1.6f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    }
+                }
+                Box(Modifier.fillMaxSize(0.78f).graphicsLayer { rotationZ = angle }.clip(CircleShape)
+                    .background(Color(0xFF111111)), contentAlignment = Alignment.Center) {
+                    MusicCover(url, size = null, round = true, modifier = Modifier.fillMaxSize(0.94f))
+                    // The record's grooves and its middle.
+                    Canvas(Modifier.fillMaxSize()) {
+                        for (r in listOf(0.40f, 0.44f, 0.47f)) drawCircle(Color.Black.copy(alpha = 0.18f), radius = size.minDimension * r,
+                            style = Stroke(width = 2f))
+                        drawCircle(Color(0xFF111111), radius = size.minDimension * 0.06f)
+                        drawCircle(colors.first(), radius = size.minDimension * 0.02f)
+                    }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    MusicCover(url, size = null, modifier = Modifier.weight(1f).aspectRatio(1f))
+                    Canvas(Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp)) {
+                        val n = bands.size
+                        if (n == 0) return@Canvas
+                        val w = size.width / n
+                        for (i in 0 until n) {
+                            val h = 3f + bands[i] * size.height
+                            drawRoundRect(along(colors, i.toFloat() / n), topLeft = Offset(i * w + w * 0.2f, size.height - h),
+                                size = Size(w * 0.6f, h), cornerRadius = CornerRadius(w * 0.3f, w * 0.3f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The visualizer's bands, asked of the core about 30 times a second while playing, eased so they move smoothly. */
+@Composable
+private fun rememberSpectrum(model: AppModel, playing: Boolean): List<Float> {
+    var bands by remember { mutableStateOf(List(48) { 0f }) }
+    LaunchedEffect(playing) {
+        if (!playing) {
+            bands = List(48) { 0f }
+            return@LaunchedEffect
+        }
+        while (true) {
+            val fresh = try {
+                val a = model.core.obj("music.spectrum", JSONObject().put("bands", 48)).optJSONArray("bands")
+                if (a == null) null else (0 until a.length()).map { a.optDouble(it).toFloat() }
+            } catch (e: CoreException) {
+                null
+            }
+            if (fresh != null && fresh.size == bands.size)
+                bands = bands.mapIndexed { i, old -> if (fresh[i] > old) fresh[i] else old * 0.8f + fresh[i] * 0.2f }
+            delay(33)
+        }
+    }
+    return bands
+}
+
+/** A blur on Android 12 and later (earlier ones can't blur a view; the dimming over it is enough there). */
+private fun Modifier.blurIfSupported(radius: androidx.compose.ui.unit.Dp): Modifier =
+    if (android.os.Build.VERSION.SDK_INT >= 31) this.then(Modifier.blur(radius)) else this

@@ -78,7 +78,30 @@ internal fun ForYouList(model: AppModel, state: ForYouState, account: String, bo
     val made = mixes.filter { it.optString("kind") !in listOf("mood", "decade") }
     val moods = mixes.filter { it.optString("kind") == "mood" }
     val decades = mixes.filter { it.optString("kind") == "decade" }
+    val scope = rememberCoroutineScope()
     LazyColumn(state = state.list, contentPadding = PaddingValues(bottom = bottomRoom), modifier = Modifier.fillMaxSize()) {
+        item(key = "dj") {
+            val on = model.playback.music.optBoolean("dj")
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .glassCard(RoundedCornerShape(theme.cardRadius.dp), theme.surface.toColor())
+                .clickable {
+                    scope.launch {
+                        try {
+                            model.core.obj("music.dj", JSONObject().put("accountId", account).put("on", !on))
+                            model.playback.loadMusic()
+                        } catch (e: CoreException) {
+                            model.playback.problem = e.message
+                        }
+                    }
+                }.padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (on) "DJ is on" else "DJ", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(),
+                        fontWeight = FontWeight.SemiBold)
+                    Text(if (on) "Tap to stop the DJ" else "A set for right now, blended on the beat, with someone talking you through it",
+                        style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
+                }
+            }
+        }
         if (made.isNotEmpty()) item(key = "made") { MixRow(model, account, "Made for you", made) }
         if (moods.isNotEmpty()) item(key = "moods") { MixRow(model, account, "Moods", moods) }
         if (decades.isNotEmpty()) item(key = "decades") { MixRow(model, account, "Decades", decades) }

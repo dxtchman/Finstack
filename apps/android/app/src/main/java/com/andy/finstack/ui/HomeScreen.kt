@@ -57,6 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import dev.chrisbanes.haze.haze
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -116,6 +117,8 @@ fun HomeScreen(model: AppModel) {
     }
     val music = selected.id == "music"
 
+    val haze = androidx.compose.runtime.remember { dev.chrisbanes.haze.HazeState() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalHazeState provides haze) {
     Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
         Column(Modifier.fillMaxSize()) {
             // On the Music tab, Refresh copies the music library again.
@@ -124,7 +127,8 @@ fun HomeScreen(model: AppModel) {
                 onSearch = if (selected.id == "movies_tv") ({ model.open(SearchPage()) }) else null) {
                 scope.launch { if (music) model.syncMusic() else model.refresh() }
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            // In the Glass theme the floating panels blur this page as it scrolls under them.
+            Box(Modifier.weight(1f).fillMaxWidth().then(if (theme.glass) Modifier.haze(haze) else Modifier)) {
                 when (selected.id) {
                     "profile" -> ProfileTab(model)
                     "movies_tv" -> MoviesTvTab(model)
@@ -144,7 +148,9 @@ fun HomeScreen(model: AppModel) {
             }
         }
     }
+    }
 }
+
 
 @Composable
 private fun Header(title: String, refreshing: Boolean, showRefresh: Boolean, onSearch: (() -> Unit)?,
@@ -188,10 +194,10 @@ private fun BottomBar(tabs: List<TabUi>, selected: String, onSelect: (String) ->
 
     Box(outer) {
         Surface(
-            color = surface,
+            color = if (theme.glass) Color.Transparent else surface,
             shape = if (theme.floatingBar) shape else RoundedCornerShape(0.dp),
-            border = if (theme.glass) BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)) else null,
-            modifier = if (theme.floatingBar) Modifier.shadow(12.dp, shape) else Modifier,
+            modifier = (if (theme.floatingBar) Modifier.shadow(12.dp, shape) else Modifier)
+                .then(if (theme.glass) Modifier.panel(shape, theme.surface.toColor()) else Modifier),
         ) {
             BoxWithConstraints(Modifier.fillMaxWidth().then(
                 if (theme.floatingBar) Modifier else Modifier.navigationBarsPadding()
