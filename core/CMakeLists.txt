@@ -67,6 +67,7 @@ add_library(finstack_core STATIC
     src/palette.cpp
     src/autoeq.cpp
     src/mixes.cpp
+    src/quick_movie.cpp
     src/sonic.cpp
     src/prompt_mix.cpp
     src/genre_families.cpp

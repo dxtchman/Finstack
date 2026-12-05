@@ -59,6 +59,7 @@ class AppModel(val core: FinstackCore) {
     var genreVersion by mutableIntStateOf(0)
     /** Accounts already checked for the first-run genre and artist picks this run. */
     val tasteChecked = HashSet<String>()
+    val mediaTasteChecked = HashSet<String>()
     /** For work that outlives a screen (playback commands, reloading after the player closes). */
     val scope: CoroutineScope = MainScope()
 

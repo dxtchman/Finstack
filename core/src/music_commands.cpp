@@ -6,6 +6,7 @@
 #include <random>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <ctime>
@@ -1244,6 +1245,34 @@ void Core::registerMusicCommands() {
         if (optBool(p, "on", true)) list.insert(list.begin(), station);
         setSetting("radio.favorites", list);
         return Json{{"stations", list}};
+    };
+    // Songs saved on the phone (the app reads them from the system's media index): played from their files.
+    commands_["music.local.play"] = [this](const Json& p) {
+        if (!p.contains("songs") || !p["songs"].is_array() || p["songs"].empty()) throw Error(ErrorCode::InvalidArgument, "Which songs?");
+        std::vector<Json> songs;
+        for (const auto& s : p["songs"]) {
+            const std::string path = s.value("path", std::string());
+            if (path.empty() || path[0] != '/') continue;
+            // file:// with the characters a path can't carry as they are written as %XX.
+            std::string url = "file://";
+            for (unsigned char ch : path) {
+                if (std::isalnum(ch) || std::strchr("/-_.~!$&'()*+,;=:@", ch)) url += static_cast<char>(ch);
+                else {
+                    char buf[4];
+                    std::snprintf(buf, sizeof buf, "%%%02X", ch);
+                    url += buf;
+                }
+            }
+            const std::string artist = s.value("artist", std::string());
+            Json song{{"id", "local:" + s.value("id", path)}, {"name", s.value("title", std::string())}, {"album", s.value("album", std::string())},
+                      {"albumArtist", artist}, {"artists", artist.empty() ? Json::array() : Json::array({Json{{"name", artist}}})},
+                      {"runtimeMs", s.value("durationMs", 0LL)}, {"streamUrl", url}, {"local", true}};
+            songs.push_back(std::move(song));
+        }
+        if (songs.empty()) throw Error(ErrorCode::InvalidArgument, "Those songs have no files");
+        pauseVideo();
+        musicPlayer().play(std::move(songs), static_cast<int>(optInt(p, "start", 0)), optBool(p, "shuffle", false));
+        return musicPlayer().state();
     };
     commands_["radio.play"] = [this](const Json& p) {
         if (!p.contains("station") || !p["station"].is_object()) throw Error(ErrorCode::InvalidArgument, "Which station?");

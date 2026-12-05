@@ -1,4 +1,8 @@
 // The Movies/TV commands: home rows, browsing, details, shows, search and user data. Music has its own (music.*).
+#include "quick_movie.hpp"
+#include <ctime>
+#include <random>
+#include <set>
 #include <future>
 #include <set>
 
@@ -98,6 +102,31 @@ void Core::registerMediaCommands() {
                         q.limit = limit;
                         return o.connector->items(o.session, q).items;
                     });
+                    // The genres and films picked the first time Media opened: a row for two of the genres, and films
+                    // like one of the picked films.
+                    const Json picks = getSetting("media.taste.picks." + a.id, Json::object());
+                    std::vector<std::string> likedGenres;
+                    for (const auto& g : picks.value("genres", Json::array()))
+                        if (g.is_string()) likedGenres.push_back(g.get<std::string>());
+                    std::mt19937 rnd(std::random_device{}());
+                    std::shuffle(likedGenres.begin(), likedGenres.end(), rnd);
+                    for (size_t gi = 0; gi < likedGenres.size() && gi < 2; gi++)
+                        ask("because:" + likedGenres[gi], "Because you like " + likedGenres[gi], "poster", false, [&o, limit, g = likedGenres[gi]] {
+                            ItemQuery q;
+                            q.types = {ItemType::Movie};
+                            q.genres = {g};
+                            q.played = false;
+                            q.sortBy = SortBy::Random;
+                            q.limit = limit;
+                            return o.connector->items(o.session, q).items;
+                        });
+                    const Json films = picks.value("films", Json::array());
+                    if (films.is_array() && !films.empty()) {
+                        const Json f = films[std::uniform_int_distribution<size_t>(0, films.size() - 1)(rnd)];
+                        if (f.is_object() && !f.value("id", std::string()).empty())
+                            ask("like:" + f.value("id", std::string()), "More like " + f.value("name", std::string("what you picked")), "poster", false,
+                                [&o, limit, id = f.value("id", std::string())] { return o.connector->similar(o.session, id, limit); });
+                    }
                     ask("favorites", "Your favorites", "poster", false, [&o, limit] {
                         ItemQuery q;
                         q.types = {ItemType::Movie, ItemType::Series};
@@ -227,6 +256,120 @@ void Core::registerMediaCommands() {
         return Json{{"items", listJson(items, o.account.id)}};
     };
 
+    // ---- Media's taste: the genres and films picked the first time Media opens (rows on the home page follow them)
+    commands_["media.taste.picker"] = [this](const Json& p) {
+        Open o = open(requireString(p, "accountId"));
+        Json genres = Json::array();
+        for (const auto& g : o.connector->genres(o.session, "", {ItemType::Movie, ItemType::Series})) genres.push_back(g);
+        ItemQuery q;
+        q.types = {ItemType::Movie};
+        q.sortBy = SortBy::Rating;
+        q.descending = true;
+        q.limit = 120;
+        if (const auto g = optStrings(p, "genres"); !g.empty()) q.genres = g;
+        auto items = o.connector->items(o.session, q).items;
+        // Well known and well liked first, but not only the top of one list: a few at random from the best 120.
+        std::shuffle(items.begin(), items.end(), std::mt19937(std::random_device{}()));
+        std::stable_sort(items.begin(), items.end(), [](const MediaItem& a, const MediaItem& b) {
+            return (a.images.primary.empty() ? 1 : 0) < (b.images.primary.empty() ? 1 : 0);
+        });
+        if (items.size() > 60) items.resize(60);
+        return Json{{"genres", genres}, {"films", listJson(items, o.account.id)},
+                    {"picks", getSetting("media.taste.picks." + o.account.id, Json::object())}};
+    };
+    commands_["media.taste.pick"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        Json picks = getSetting("media.taste.picks." + accountId, Json::object());
+        if (!picks.is_object()) picks = Json::object();
+        picks["asked"] = true;
+        if (!optBool(p, "skip", false)) {
+            picks["genres"] = p.value("genres", Json::array());
+            Json films = Json::array();
+            for (const auto& f : p.value("films", Json::array()))
+                if (f.is_object()) films.push_back(Json{{"id", f.value("id", std::string())}, {"name", f.value("name", std::string())}});
+            picks["films"] = films;
+        }
+        setSetting("media.taste.picks." + accountId, picks);
+        return picks;
+    };
+    commands_["media.taste.picks"] = [this](const Json& p) {
+        return getSetting("media.taste.picks." + requireString(p, "accountId"), Json::object());
+    };
+    // ---- Quick movie: a film for right now from a sentence
+    commands_["media.quick"] = [this](const Json& p) {
+        Open o = open(requireString(p, "accountId"));
+        const std::string text = optString(p, "text");
+        std::set<std::string> skip;
+        for (const auto& id : optStrings(p, "skip")) skip.insert(id);
+        const auto serverGenres = o.connector->genres(o.session, "", {ItemType::Movie});
+        const std::time_t now = std::time(nullptr);
+        std::tm tm{};
+#ifdef _WIN32
+        gmtime_s(&tm, &now);
+#else
+        gmtime_r(&now, &tm);
+#endif
+        const quick_movie::Ask ask = quick_movie::parse(text, serverGenres, tm.tm_year + 1900);
+        std::set<std::string> liked;
+        for (const auto& g : getSetting("media.taste.picks." + o.account.id, Json::object()).value("genres", Json::array()))
+            if (g.is_string()) {
+                std::string l = g.get<std::string>();
+                for (char& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                liked.insert(l);
+            }
+        const auto fetch = [&](bool withGenres, bool withYears) {
+            ItemQuery q;
+            q.types = {ItemType::Movie};
+            if (!ask.rewatch) q.played = false;
+            if (withGenres) q.genres = ask.genres;
+            if (withYears) q.years = ask.years;
+            q.sortBy = SortBy::Random;
+            q.limit = 250;
+            return o.connector->items(o.session, q).items;
+        };
+        std::mt19937 rnd(std::random_device{}());
+        std::uniform_real_distribution<double> jitter(0.0, 1.0);
+        const auto best = [&](const std::vector<MediaItem>& items) {
+            std::vector<std::pair<double, const MediaItem*>> scored;
+            for (const auto& m : items) {
+                if (skip.count(m.id)) continue;
+                const double sc = quick_movie::score(ask, m, liked, jitter(rnd));
+                if (sc >= 0) scored.emplace_back(sc, &m);
+            }
+            std::sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            return scored;
+        };
+        auto items = fetch(true, true);
+        auto scored = best(items);
+        bool loose = false;
+        if (scored.empty() && !ask.genres.empty()) {
+            // Nothing fit everything: the closest without the genre filter on the server (the score still counts it).
+            items = fetch(false, true);
+            scored = best(items);
+        }
+        if (scored.empty()) {
+            quick_movie::Ask any;
+            any.rewatch = ask.rewatch;
+            items = fetch(false, false);
+            for (const auto& m : items)
+                if (!skip.count(m.id)) {
+                    const double sc = quick_movie::score(any, m, liked, jitter(rnd));
+                    if (sc >= 0) scored.emplace_back(sc, &m);
+                }
+            std::sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            loose = true;
+        }
+        if (scored.empty()) throw Error(ErrorCode::NotFound, "There are no films left to suggest");
+        const MediaItem& pick = *scored.front().second;
+        std::vector<MediaItem> others;
+        for (size_t i = 1; i < scored.size() && others.size() < 4; i++) others.push_back(*scored[i].second);
+        MediaItem pickCopy = pick;
+        pickCopy.accountId = o.account.id;
+        std::string line = quick_movie::reply(ask, pick);
+        if (loose) line = "Nothing matched all of that, so here's something different. " + line;
+        return Json{{"pick", toJson(pickCopy)}, {"others", listJson(others, o.account.id)}, {"understood", ask.summary()},
+                    {"reply", line}, {"exact", !loose}};
+    };
     commands_["items.genres"] = [this](const Json& p) {
         Open o = open(requireString(p, "accountId"));
         const std::string parent = optString(p, "parentId");

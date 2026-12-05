@@ -136,6 +136,15 @@ fun MoviesTvTab(model: AppModel) {
 private fun MediaHomeRows(model: AppModel) {
     val theme = LocalTheme.current
     LaunchedEffect(Unit) { if (!model.homeLoaded) model.loadHome() }
+    // The first time Media opens: what do you like to watch? (once per server)
+    val tasteAccount = model.librariesFor("movies_tv").firstOrNull()?.accountId
+    LaunchedEffect(tasteAccount) {
+        val account = tasteAccount ?: return@LaunchedEffect
+        if (account in model.mediaTasteChecked) return@LaunchedEffect
+        model.mediaTasteChecked += account
+        val picks = runCatching { model.core.obj("media.taste.picks", org.json.JSONObject().put("accountId", account)) }.getOrNull()
+        if (picks != null && !picks.optBoolean("asked")) model.open(MediaTastePage(account))
+    }
     // The spotlight arriving above where the page was (last time's rows had none): show it.
     val first = model.homeRows.firstOrNull()?.id ?: ""
     LaunchedEffect(first) {
@@ -167,9 +176,11 @@ private fun MediaHomeRows(model: AppModel) {
                 }
             }
         }
+        if (model.homeLoaded && model.homeRows.none { it.style == "hero" }) item(key = "quick") { QuickMovieCard(model) }
         items(model.homeRows, key = { it.id }) { row ->
             if (row.style == "hero") {
                 Spotlight(model, row.items)
+                QuickMovieCard(model)
             } else {
                 ItemRow(row.title, row.items, wide = row.wide) { model.openItem(it) }
             }

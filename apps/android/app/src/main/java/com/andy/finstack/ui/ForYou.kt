@@ -123,7 +123,7 @@ private fun MixRow(model: AppModel, account: String, title: String, mixes: List<
 
 /** A mix: four of its covers in a square, its name and what it is. */
 @Composable
-private fun MixCard(mix: JSONObject, width: Dp, onClick: () -> Unit) {
+internal fun MixCard(mix: JSONObject, width: Dp, onClick: () -> Unit) {
     val theme = LocalTheme.current
     val covers = strings(mix.optJSONArray("covers"))
     Column(Modifier.width(width).clickable(onClick = onClick)) {

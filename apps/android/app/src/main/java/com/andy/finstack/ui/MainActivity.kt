@@ -93,6 +93,7 @@ fun FinstackApp(model: AppModel) {
             startError = e.message ?: e.javaClass.simpleName
         }
     }
+    Welcome.load(androidx.compose.ui.platform.LocalContext.current)
     FinstackTheme(model.theme) {
         val error = startError
         val glass = model.theme.glass
@@ -103,6 +104,7 @@ fun FinstackApp(model: AppModel) {
         when {
             error != null -> Problem(error)
             !model.started -> Loading()
+            !Welcome.done -> WelcomeScreen(model)
             model.accounts.isEmpty() || model.addingServer -> SignInScreen(model)
             else -> Box(Modifier.fillMaxSize()) {
                 HomeScreen(model)

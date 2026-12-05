@@ -985,6 +985,21 @@ TEST_CASE("the queue and the audio settings come back after a restart") {
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("songs saved on the phone play from their files") {
+    MusicFixture f;
+    f.fail("music.local.play", Json{{"songs", Json::array()}});
+    f.fail("music.local.play", Json{{"songs", Json::array({Json{{"id", "1"}, {"title", "No file"}}})}});
+    const Json state = f.ok("music.local.play", Json{{"songs", Json::array({
+        Json{{"id", "7"}, {"title", "Song A"}, {"artist", "Band"}, {"album", "LP"}, {"durationMs", 1000}, {"path", "/sdcard/Music/a b#1.mp3"}},
+        Json{{"id", "8"}, {"title", "Song B"}, {"artist", ""}, {"durationMs", 2000}, {"path", "/sdcard/Music/b.flac"}}})}});
+    const Json queue = f.ok("music.queue", Json::object());
+    INFO(queue.dump());
+    REQUIRE(queue["entries"].size() == 2);
+    CHECK(queue["entries"][0]["song"]["id"] == "local:7");
+    CHECK(queue["entries"][0]["song"]["streamUrl"] == "file:///sdcard/Music/a%20b%231.mp3");
+    CHECK(queue["entries"][0]["song"]["albumArtist"] == "Band");
+}
+
 #else
 
 TEST_CASE("builds without the players say so") {

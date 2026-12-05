@@ -13,6 +13,7 @@
 #include "../../core/src/taste_picker.hpp"
 #include "../../core/src/room_tune.hpp"
 #include "../../core/src/base64.hpp"
+#include "../../core/src/quick_movie.hpp"
 #include "sonica/dsp/biquad.hpp"
 #include <random>
 
@@ -368,4 +369,42 @@ TEST_CASE("Room Tune: finds a room's bump and dip and evens them out") {
 
     CHECK(finstack::base64::encode("Ma") == "TWE=");
     CHECK(finstack::base64::decode("TWFu\nTWE=") == "ManMa");
+}
+
+TEST_CASE("quick movie: reading what someone wants to watch") {
+    using namespace finstack::quick_movie;
+    const std::vector<std::string> genres = {"Action", "Comedy", "Horror", "Science Fiction", "Family", "Drama"};
+    Ask a = parse("Something short and funny from the 90s", genres, 2026);
+    CHECK(a.genres == std::vector<std::string>{"Comedy"});
+    REQUIRE(a.years.size() == 10);
+    CHECK(a.years.front() == 1990);
+    CHECK(a.maxMinutes == 100);
+    CHECK(a.words.empty());
+    CHECK(a.summary() == "a short comedy from the 90s");
+
+    a = parse("a scary sci fi movie about zombies", genres, 2026);
+    CHECK(a.genres == std::vector<std::string>{"Horror", "Science Fiction"});
+    CHECK(a.words == std::vector<std::string>{"zombies"});
+
+    a = parse("great 2000s action I've seen before", genres, 2026);
+    CHECK(a.minRating == 7.0);
+    CHECK(a.rewatch);
+    CHECK(a.years.front() == 2000);
+    // Genres the server doesn't have aren't asked for.
+    CHECK(parse("a western", genres, 2026).genres.empty());
+
+    finstack::MediaItem m;
+    m.name = "The Mask";
+    m.year = 1994;
+    m.runtimeMs = 101 * 60000;
+    m.genres = {"Comedy", "Fantasy"};
+    m.communityRating = 6.9;
+    const Ask funny = parse("short funny 90s", genres, 2026);
+    CHECK(score(funny, m, {}, 0.0) < 0);  // 101 minutes isn't short
+    const Ask comedy = parse("funny 90s", genres, 2026);
+    CHECK(score(comedy, m, {}, 0.0) > 0);
+    m.userData.played = true;
+    CHECK(score(comedy, m, {}, 0.0) < 0);  // seen, and not asked to rewatch
+    m.userData.played = false;
+    CHECK(reply(comedy, m) == "How about The Mask (1994)? A 101-minute comedy you haven't seen yet, rated 6.9.");
 }

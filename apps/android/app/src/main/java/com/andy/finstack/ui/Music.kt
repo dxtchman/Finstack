@@ -469,8 +469,7 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
                 "playlists" -> PlaylistList(model, list!!, account, query, bottomRoom)
                 "folders" -> FolderList(model, list!!, account, bottomRoom)
                 // Songs saved on this phone (not the server's folders).
-                "local" -> Text("Songs saved on this phone will show here, played and mixed alongside your server's. " +
-                    "They come with the phone-songs update.", color = theme.textDim.toColor(), modifier = Modifier.padding(20.dp))
+                "local" -> LocalList(model, query, bottomRoom)
                 "genres" -> GenreList(model, home, account, bottomRoom)
                 "foryou" -> ForYouList(model, home.forYou, account, bottomRoom)
                 "radio" -> RadioList(model, home.radio, query, bottomRoom)

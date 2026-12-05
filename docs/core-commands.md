@@ -94,6 +94,10 @@ thumb and logo; a season borrows its show's poster; a song its album's cover.
 | `items.list` | `accountId`; optional `parentId`, `types`, `recursive` (default true), `sortBy` (default `name`), `descending`, `played` (true / false / absent), `favorite`, `resumable`, `genres`, `years`, `search`, `startsWith` (a letter, or `#` for digits and symbols), `personId`, `artistId`, `albumId`, `ids`, `start`, `limit` (1–500, default 100) | `items`, `total`, `start`. With a library as `parentId` and no `types`, lists what that library is browsed by (movies, shows, collections...); mixed folders are browsed one level at a time. `types: ["person"]` lists people |
 | `items.get` | `accountId`, `id` | One item with details |
 | `items.similar` | `accountId`, `id`, `limit` (default 12) | `items` |
+| `media.taste.picker` | `accountId`, `genres` (optional: only films in them) | `genres` (the server's film and show genres), `films` (60 well-liked films, a few at random from the best 120), `picks` (what was picked before) |
+| `media.taste.pick` | `accountId`, `genres`, `films` (`id`, `name`), or `skip` | The picks, kept with `asked: true`. The home page gets "Because you like <genre>" rows for two picked genres and "More like <film>" for one picked film |
+| `media.taste.picks` | `accountId` | The picks (`asked`, `genres`, `films`) |
+| `media.quick` | `accountId`, `text` ("something short and funny from the 90s"; empty = anything), `skip` (ids already offered) | `pick` (a film), `others` (up to 4 more), `understood` ("a short comedy from the 90s"), `reply` (the line offered with it), `exact` (false when nothing fit all of it). Unseen films unless the sentence says seen or again; the picked genres count a little |
 | `items.genres` | `accountId`, `parentId` (optional), `types` (optional) | `genres`: names |
 | `items.setPlayed` | `accountId`, `id`, `played` | `userData` as the server now has it |
 | `items.setFavorite` | `accountId`, `id`, `favorite` | `userData` |
@@ -201,6 +205,7 @@ queue survives a restart (setting `music.queue`); the player picks it up paused 
 | `radio.favorites` | none | `stations` you starred |
 | `radio.favorite` | `station`, `on` (default true) | `stations` |
 | `radio.play` | `station` | The state: the station plays live (no seeking, no plays reported) |
+| `music.local.play` | `songs` (`id`, `title`, `artist`, `album`, `durationMs`, `path`: songs saved on the phone, from its media index), `start`, `shuffle` | The state: the songs play from their files (`file://`), nothing reported to a server |
 | `music.settings.get` | none | The audio settings (below) |
 | `music.settings.set` | any of the audio settings | The audio settings. Only what's given changes; applied straight away |
 
