@@ -347,7 +347,7 @@ private fun GlassTabBar(tabs: List<TabUi>, selected: String, compact: Boolean, o
                         val chosen = if (under != null) i == under else tab.id == selected
                         val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                         val tint by androidx.compose.animation.animateColorAsState(
-                            if (chosen) theme.text.toColor() else theme.text.toColor().copy(alpha = 0.45f), label = "tab tint")
+                            if (chosen) theme.text.toColor() else theme.text.toColor().copy(alpha = 0.62f), label = "tab tint")
                         Column(
                             Modifier.width(itemWidth).fillMaxHeight().glassPress(press)
                                 .clickable(interactionSource = press, indication = null) { onSelect(tab.id) },
