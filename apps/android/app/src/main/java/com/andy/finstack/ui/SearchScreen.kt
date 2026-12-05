@@ -82,27 +82,34 @@ fun SearchScreen(model: AppModel, page: SearchPage) {
                 modifier = Modifier.weight(1f).focusRequester(focus),
             )
         }
-        LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp + LocalPageBottom.current),
-            modifier = Modifier.fillMaxSize().imePadding()) {
-            for (p in page.problems) item { Text(p, color = theme.error.toColor(), modifier = Modifier.padding(16.dp)) }
-            item(key = "movies") { ItemRow("Movies", page.movies) { model.openItem(it) } }
-            item(key = "series") { ItemRow("Shows", page.series) { model.openItem(it) } }
-            item(key = "episodes") { ItemRow("Episodes", page.episodes, wide = true) { model.openItem(it) } }
-            item(key = "collections") { ItemRow("Collections", page.collections) { model.openItem(it) } }
-            if (page.people.isNotEmpty()) item(key = "people") {
-                SectionHeader("People")
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(page.people, key = { it.accountId + "/" + it.id }) { p ->
-                        PersonCard(p.name, "", p.primaryImage) { model.openItem(p) }
-                    }
+        SearchResults(model, page, 24.dp + LocalPageBottom.current)
+    }
+}
+
+/** What a search found: films, shows, episodes, collections, people. */
+@Composable
+fun SearchResults(model: AppModel, page: SearchPage, bottomRoom: androidx.compose.ui.unit.Dp) {
+    val theme = LocalTheme.current
+    LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = bottomRoom),
+        modifier = Modifier.fillMaxSize().imePadding()) {
+        for (p in page.problems) item { Text(p, color = theme.error.toColor(), modifier = Modifier.padding(16.dp)) }
+        item(key = "movies") { ItemRow("Movies", page.movies) { model.openItem(it) } }
+        item(key = "series") { ItemRow("Shows", page.series) { model.openItem(it) } }
+        item(key = "episodes") { ItemRow("Episodes", page.episodes, wide = true) { model.openItem(it) } }
+        item(key = "collections") { ItemRow("Collections", page.collections) { model.openItem(it) } }
+        if (page.people.isNotEmpty()) item(key = "people") {
+            SectionHeader("People")
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(page.people, key = { it.accountId + "/" + it.id }) { p ->
+                    PersonCard(p.name, "", p.primaryImage) { model.openItem(p) }
                 }
             }
-            if (page.query.isNotBlank() && !page.searching && page.empty && page.problems.isEmpty()) {
-                item(key = "none") {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        Text("Nothing found for “${page.query.trim()}”", color = theme.textDim.toColor())
-                    }
+        }
+        if (page.query.isNotBlank() && !page.searching && page.empty && page.problems.isEmpty()) {
+            item(key = "none") {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text("Nothing found for “${page.query.trim()}”", color = theme.textDim.toColor())
                 }
             }
         }

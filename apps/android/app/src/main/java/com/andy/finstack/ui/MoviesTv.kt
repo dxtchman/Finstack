@@ -50,6 +50,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.height
@@ -63,9 +65,75 @@ import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------- the Movies/TV tab
 
-/** Continue watching, Next up and the newest in each library, then the libraries themselves. */
+/** The Media tab's sections: Home, then each library; and what the search box is looking for. */
+class MediaHome {
+    var query by mutableStateOf("")
+    var section by mutableStateOf("home")
+    val libraries = HashMap<String, LibraryPage>()
+    val search = SearchPage()
+}
+
+/**
+ * The Media tab, laid out as the Music tab is: the search box, the sections right under it (Home, then each library),
+ * and the sections as pages to swipe through. Home with words in the search box shows what the search finds; a
+ * library with words in it finds them in that library.
+ */
 @Composable
 fun MoviesTvTab(model: AppModel) {
+    val theme = LocalTheme.current
+    val home = model.mediaHome
+    val libraries = model.librariesFor("movies_tv")
+    val sections = listOf("home" to "Home") + libraries.map { (it.accountId + "/" + it.id) to it.name }
+    val scope = rememberCoroutineScope()
+    val bottomRoom = (if (theme.floatingBar) 120.dp else 16.dp) + (if (model.playback.musicActive && theme.floatingBar) 72.dp else 0.dp)
+    val pager = androidx.compose.foundation.pager.rememberPagerState(
+        initialPage = sections.indexOfFirst { it.first == home.section }.coerceAtLeast(0)) { sections.size }
+    val chips = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(pager.currentPage, sections.size) {
+        home.section = sections.getOrNull(pager.currentPage)?.first ?: "home"
+        chips.animateScrollToItem((pager.currentPage - 1).coerceAtLeast(0))
+    }
+    val query = home.query.trim()
+    // Home: the search across every server.
+    LaunchedEffect(query) {
+        home.search.query = query
+        if (query.isNotEmpty()) {
+            kotlinx.coroutines.delay(350)
+            home.search.search(model.core, query)
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        MusicSearchField(home.query, "Search films, shows and people") { home.query = it }
+        LazyRow(state = chips, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(sections, key = { _, s -> s.first }) { i, (id, title) ->
+                MusicChip(title, selected = home.section == id) { scope.launch { pager.animateScrollToPage(i) } }
+            }
+        }
+        androidx.compose.foundation.pager.HorizontalPager(state = pager, beyondViewportPageCount = 1,
+            key = { sections[it].first }, modifier = Modifier.fillMaxSize()) { i ->
+            val id = sections[i].first
+            if (id == "home") {
+                if (query.isEmpty()) MediaHomeRows(model) else SearchResults(model, home.search, bottomRoom)
+            } else {
+                val library = libraries.first { it.accountId + "/" + it.id == id }
+                val page = home.libraries.getOrPut(id) { LibraryPage(library.accountId, library.id, library.name) }
+                LaunchedEffect(query) {
+                    if (page.search != query) {
+                        if (query.isNotEmpty()) kotlinx.coroutines.delay(350)
+                        page.search = query
+                        page.load(model.core, reset = true)
+                    }
+                }
+                LibraryContent(model, page, bottomRoom)
+            }
+        }
+    }
+}
+
+/** Continue watching, Next up and the newest in each library: the Media tab's Home. */
+@Composable
+private fun MediaHomeRows(model: AppModel) {
     val theme = LocalTheme.current
     LaunchedEffect(Unit) { if (!model.homeLoaded) model.loadHome() }
     // The spotlight arriving above where the page was (last time's rows had none): show it.
@@ -102,26 +170,8 @@ fun MoviesTvTab(model: AppModel) {
         items(model.homeRows, key = { it.id }) { row ->
             if (row.style == "hero") {
                 Spotlight(model, row.items)
-                // Straight to a library.
-                if (libraries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(libraries, key = { "chip/" + it.accountId + "/" + it.id }) { library ->
-                        MusicChip(library.name, selected = false) { model.open(LibraryPage(library.accountId, library.id, library.name)) }
-                    }
-                }
             } else {
                 ItemRow(row.title, row.items, wide = row.wide) { model.openItem(it) }
-            }
-        }
-        if (libraries.isNotEmpty()) {
-            item(key = "libraries") {
-                SectionHeader("Libraries")
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(libraries, key = { it.accountId + "/" + it.id }) { library ->
-                        LibraryTile(library) { model.open(LibraryPage(library.accountId, library.id, library.name)) }
-                    }
-                }
             }
         }
         if (model.homeLoaded && model.homeRows.isEmpty() && libraries.isEmpty()) {
@@ -233,6 +283,16 @@ private fun LibraryTile(library: LibraryUi, onClick: () -> Unit) {
 @Composable
 fun LibraryScreen(model: AppModel, page: LibraryPage) {
     val theme = LocalTheme.current
+    Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+        BackBar(page.title, onBack = { model.back() })
+        LibraryContent(model, page, bottomRoom = 24.dp + LocalPageBottom.current)
+    }
+}
+
+/** A library's grid with its filters and sort: on its own page, or as a section of the Media tab. */
+@Composable
+fun LibraryContent(model: AppModel, page: LibraryPage, bottomRoom: Dp = 24.dp) {
+    val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(page) { page.start(model.core) }
 
@@ -251,18 +311,19 @@ fun LibraryScreen(model: AppModel, page: LibraryPage) {
         if (nearEnd && page.canLoadMore && page.items.isNotEmpty()) page.load(model.core, reset = false)
     }
 
-    Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
-        BackBar(page.title, onBack = { model.back() }) {
+    Column(Modifier.fillMaxSize()) {
+        // The sort, beside the filters.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { FilterBar(page) { reload() } }
             SortMenu(page) { reload() }
         }
-        FilterBar(page) { reload() }
         LazyVerticalGrid(
             state = page.grid,
             columns = GridCells.Adaptive(minSize = 108.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp + LocalPageBottom.current),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomRoom),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             if (page.total >= 0) {
                 item(span = { GridItemSpan(maxLineSpan) }) {

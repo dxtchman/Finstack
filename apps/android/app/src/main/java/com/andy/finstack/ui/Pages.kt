@@ -32,6 +32,8 @@ class LibraryPage(val accountId: String, val parentId: String, val title: String
     var favorites by mutableStateOf(false)
     var genre by mutableStateOf("")
     var letter by mutableStateOf("")
+    /** Words to find in the library (the Media tab's search box). */
+    var search by mutableStateOf("")
     var genres by mutableStateOf<List<String>>(emptyList())
     val grid = LazyGridState()
     private var started = false
@@ -78,6 +80,7 @@ class LibraryPage(val accountId: String, val parentId: String, val title: String
             if (favorites) p.put("favorite", true)
             if (genre.isNotBlank()) p.put("genres", JSONArray().put(genre))
             if (letter.isNotBlank()) p.put("startsWith", letter)
+            if (search.isNotBlank()) p.put("search", search)
             val page = core.obj("items.list", p)
             if (asked != generation) return
             items.addAll(items(page.optJSONArray("items")))

@@ -256,6 +256,7 @@ class MusicHome {
         "songs" -> songLists[songList]
         "playlists" -> playlists
         "folders" -> folders
+        "local" -> null
         "genres", "foryou", "radio" -> null
         else -> albums
     }
@@ -466,6 +467,9 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
                 "songs" -> SongList(model, list!!, account, query, bottomRoom)
                 "playlists" -> PlaylistList(model, list!!, account, query, bottomRoom)
                 "folders" -> FolderList(model, list!!, account, bottomRoom)
+                // Songs saved on this phone (not the server's folders).
+                "local" -> Text("Songs saved on this phone will show here, played and mixed alongside your server's. " +
+                    "They come with the phone-songs update.", color = theme.textDim.toColor(), modifier = Modifier.padding(20.dp))
                 "genres" -> GenreList(model, home, account, bottomRoom)
                 "foryou" -> ForYouList(model, home.forYou, account, bottomRoom)
                 "radio" -> RadioList(model, home.radio, query, bottomRoom)
@@ -488,8 +492,8 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
 }
 
 private val MUSIC_SECTIONS = listOf(
-    "foryou" to "For You", "albums" to "Albums", "artists" to "Artists", "songs" to "Songs", "playlists" to "Playlists",
-    "genres" to "Genres", "folders" to "Folders", "radio" to "Radio",
+    "foryou" to "For You", "songs" to "Songs", "albums" to "Albums", "artists" to "Artists", "playlists" to "Playlists",
+    "genres" to "Genres", "local" to "Local", "radio" to "Radio",
 )
 
 private val SMART_LISTS = listOf(

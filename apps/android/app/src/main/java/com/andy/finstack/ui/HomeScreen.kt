@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -135,6 +136,7 @@ fun HomeScreen(model: AppModel) {
                         is TastePage -> TasteScreen(model, top)
                         is TastePickerPage -> TastePickerScreen(model, top)
                         is SoundPage -> SoundPageScreen(model)
+                        is TabSettingsPage -> TabSettingsScreen(model, top)
                         is NowPlayingPage -> NowPlayingScreen(model)
                         is QueuePage -> QueueScreen(model, top)
                     }
@@ -170,9 +172,14 @@ fun HomeScreen(model: AppModel) {
         androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides true) {
         Column(Modifier.fillMaxSize()) {
             // On the Music tab, Refresh copies the music library again.
-            Header(selected.title, onMenu = { tabMenu = true }, refreshing = if (music) model.musicSync != null else model.refreshing,
+            Header(selected.title, onMenu = { tabMenu = true },
+                onSettings = when (selected.id) {
+                    "movies_tv" -> ({ model.open(TabSettingsPage("media")) })
+                    "music" -> ({ model.open(TabSettingsPage("music")) })
+                    else -> null
+                }, refreshing = if (music) model.musicSync != null else model.refreshing,
                 showRefresh = selected.id != "profile",
-                onSearch = if (selected.id == "movies_tv") ({ model.open(SearchPage()) }) else null) {
+                onSearch = null) {
                 scope.launch { if (music) model.syncMusic() else model.refresh() }
             }
             // Scrolling down shrinks the Glass tab bar to its icons; scrolling up brings it back.
@@ -185,12 +192,26 @@ fun HomeScreen(model: AppModel) {
                     }
                 }
             }
+            // The tabs as pages side by side: swipe between them, and past the last section of one tab into the next
+            // (the sections' pagers hand the swipe on when they're at their end).
+            val tabPager = androidx.compose.foundation.pager.rememberPagerState(
+                initialPage = tabs.indexOfFirst { it.id == selected.id }.coerceAtLeast(0)) { tabs.size }
+            LaunchedEffect(tabPager.settledPage) {
+                tabs.getOrNull(tabPager.settledPage)?.let { if (it.id != chosen) chosen = it.id }
+            }
+            LaunchedEffect(selected.id, tabs.size) {
+                val i = tabs.indexOfFirst { it.id == selected.id }
+                if (i >= 0 && i != tabPager.settledPage) tabPager.animateScrollToPage(i)
+            }
             Box(Modifier.weight(1f).fillMaxWidth().then(if (theme.glass) Modifier.nestedScroll(scrollWatch) else Modifier)) {
-                when (selected.id) {
-                    "profile" -> ProfileTab(model)
-                    "movies_tv" -> MoviesTvTab(model)
-                    "music" -> MusicTab(model)
-                    else -> LibraryTab(model, selected.id)
+                androidx.compose.foundation.pager.HorizontalPager(state = tabPager, key = { tabs[it].id },
+                    modifier = Modifier.fillMaxSize()) { i ->
+                    when (tabs[i].id) {
+                        "profile" -> ProfileTab(model)
+                        "movies_tv" -> MoviesTvTab(model)
+                        "music" -> MusicTab(model)
+                        else -> LibraryTab(model, tabs[i].id)
+                    }
                 }
             }
             if (!theme.floatingBar) BottomControls(model, tabs, selected.id) { chosen = it }
@@ -215,7 +236,7 @@ fun HomeScreen(model: AppModel) {
 
 
 @Composable
-private fun Header(title: String, onMenu: () -> Unit, refreshing: Boolean, showRefresh: Boolean,
+private fun Header(title: String, onMenu: () -> Unit, onSettings: (() -> Unit)? = null, refreshing: Boolean, showRefresh: Boolean,
                    onSearch: (() -> Unit)?, onRefresh: () -> Unit) {
     val theme = LocalTheme.current
     Row(
@@ -236,6 +257,8 @@ private fun Header(title: String, onMenu: () -> Unit, refreshing: Boolean, showR
         if (onSearch != null) {
             HeaderButton(Icons.Filled.Search, "Search", onSearch)
         }
+        // This tab's own settings.
+        if (onSettings != null) HeaderButton(Icons.Filled.Settings, "$title settings", onSettings)
         if (showRefresh) {
             if (refreshing) {
                 CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), color = theme.accent.toColor(),
@@ -695,14 +718,8 @@ private fun ProfileTab(model: AppModel) {
             }
         }
 
-        SectionTitle("Playback")
-        PlaybackSettings(model)
-        if (model.musicAccount != null) {
-            SectionTitle("Sound")
-            SoundSettings(model)
-            SectionTitle("Music library")
-            MusicLibrarySettings(model)
-        }
+        Text("Settings for films and shows, and for music, are on the Media and Music tabs (the gear by Refresh).",
+            style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
 
         SectionTitle("About")
         val about = model.about
@@ -754,5 +771,33 @@ private fun ThemeRow(choice: ThemeChoice, selected: Boolean, onClick: () -> Unit
             Text(choice.tagline, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
         }
         if (selected) Text("In use", style = MaterialTheme.typography.labelSmall, color = theme.accent.toColor())
+    }
+}
+
+/** A tab's own settings, opened from the gear on its header: "Media Settings" or "Music Settings". */
+class TabSettingsPage(val kind: String) : Page() {
+    override suspend fun start(core: com.andy.finstack.core.FinstackCore) {}
+}
+
+@Composable
+fun TabSettingsScreen(model: AppModel, page: TabSettingsPage) {
+    val theme = LocalTheme.current
+    Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+        BackBar(if (page.kind == "media") "Media Settings" else "Music Settings", onBack = { model.back() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalPageBottom.current),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (page.kind == "media") {
+                SectionTitle("Playback")
+                PlaybackSettings(model)
+            } else if (model.musicAccount != null) {
+                SectionTitle("Playback and sound")
+                SoundSettings(model)
+                SectionTitle("Music library")
+                MusicLibrarySettings(model)
+            } else {
+                Text("There's no music library on your servers.", color = theme.textDim.toColor())
+            }
+        }
     }
 }
