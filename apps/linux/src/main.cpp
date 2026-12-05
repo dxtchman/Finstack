@@ -5,6 +5,9 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QTimer>
+
+#include <cstdio>
 
 #include "bridge.hpp"
 
@@ -19,16 +22,22 @@ int main(int argc, char** argv) {
     app.setOrganizationName("Finstack");
     app.setApplicationName("Finstack");
     app.setApplicationVersion(FINSTACK_DESKTOP_VERSION);
-    app.setWindowIcon(QIcon::fromTheme("multimedia-video-player"));
+    QGuiApplication::setDesktopFileName("finstack");  // the menu entry (finstack.desktop) and its icon
+    app.setWindowIcon(QIcon::fromTheme("finstack", QIcon::fromTheme("multimedia-video-player")));
     QQuickStyle::setStyle("Basic");
 
     Bridge bridge;
     QQmlApplicationEngine engine;
     bridge.setEngine(&engine);
     engine.rootContext()->setContextProperty("core", &bridge);
-    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); },
-                     Qt::QueuedConnection);
-    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Finstack/qml/Main.qml")));
-    if (engine.rootObjects().isEmpty()) engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Finstack/Main.qml")));
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Finstack/Main.qml")));
+    if (engine.rootObjects().isEmpty()) return 1;
+    // FINSTACK_START_CHECK=1 (CI): the window has loaded; it quits once it has settled.
+    if (qEnvironmentVariableIsSet("FINSTACK_START_CHECK"))
+        QTimer::singleShot(2000, &app, [] {
+            std::puts("window ready");
+            std::fflush(stdout);
+            QCoreApplication::exit(0);
+        });
     return app.exec();
 }

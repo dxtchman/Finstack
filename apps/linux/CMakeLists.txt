@@ -9,29 +9,22 @@ qt_add_executable(finstack-desktop
     src/bridge.cpp
     src/bridge.hpp
 )
+# The QML files sit beside the module's qmldir in the resources (qrc:/qt/qml/Finstack/Main.qml, not .../qml/Main.qml):
+# from a subfolder the files can't see the module, so Theme isn't the singleton the compiled code expects and the
+# window never finishes loading.
+set(_fs_qml Main Theme Glass Sidebar SideRow ServerSetup MediaHome PosterRow Poster MusicPage SongRow AlbumPage
+    PlayerBar NowPlaying Settings IconButton Chip)
+set(_fs_qml_files)
+foreach(_name IN LISTS _fs_qml)
+    set_source_files_properties(qml/${_name}.qml PROPERTIES QT_RESOURCE_ALIAS ${_name}.qml)
+    list(APPEND _fs_qml_files qml/${_name}.qml)
+endforeach()
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(finstack-desktop
     URI Finstack
     VERSION 1.0
     RESOURCE_PREFIX /qt/qml
-    QML_FILES
-        qml/Main.qml
-        qml/Theme.qml
-        qml/Glass.qml
-        qml/Sidebar.qml
-        qml/SideRow.qml
-        qml/ServerSetup.qml
-        qml/MediaHome.qml
-        qml/PosterRow.qml
-        qml/Poster.qml
-        qml/MusicPage.qml
-        qml/SongRow.qml
-        qml/AlbumPage.qml
-        qml/PlayerBar.qml
-        qml/NowPlaying.qml
-        qml/Settings.qml
-        qml/IconButton.qml
-        qml/Chip.qml
+    QML_FILES ${_fs_qml_files}
 )
 
 target_link_libraries(finstack-desktop PRIVATE finstack_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)

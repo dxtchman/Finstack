@@ -223,14 +223,14 @@ jobs:
       - name: Build
         run: cmake --build build --target finstack-desktop
 
-      # The window's files load (a QML mistake exits with 1); it's stopped after ten seconds.
+      # The window loads and settles: a hang, a QML mistake or a name it can't find fails this.
       - name: Start it without a screen
         run: |
           set +e
-          QT_QPA_PLATFORM=offscreen HOME="$RUNNER_TEMP" timeout 10 build/apps/linux/finstack 2>&1 | tee start.log
+          QT_QPA_PLATFORM=offscreen FINSTACK_START_CHECK=1 HOME="$RUNNER_TEMP" timeout 30 build/apps/linux/finstack 2>&1 | tee start.log
           code=${PIPESTATUS[0]}
-          if grep -E "qrc:.*(Error|error|is not a type|not installed)" start.log; then exit 1; fi
-          [ "$code" = 124 ] || [ "$code" = 0 ]
+          if grep -E "qrc:.*(Error|error|is not a type|not installed|Unable to assign|ReferenceError|TypeError)" start.log; then exit 1; fi
+          [ "$code" = 0 ] && grep -q "window ready" start.log
 
       # One file that runs on any recent Linux (Fedora, Arch, ...): the program with its own Qt, FFmpeg and mpv.
       - name: AppImage
@@ -239,6 +239,7 @@ jobs:
           QML_SOURCES_PATHS: ${{ github.workspace }}/apps/linux/qml
           APPIMAGE_EXTRACT_AND_RUN: 1
           LDAI_COMP: zstd
+          EXTRA_PLATFORM_PLUGINS: libqoffscreen.so
         run: |
           sudo apt-get install -y --no-install-recommends libfuse2t64 file qt6-base-dev-tools
           curl -fsSL -o linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
@@ -251,6 +252,16 @@ jobs:
             --desktop-file apps/linux/finstack.desktop --icon-file apps/linux/finstack.png
           [ -f Finstack-x86_64.AppImage ] || mv Finstack*.AppImage Finstack-x86_64.AppImage
           ls -la Finstack-x86_64.AppImage
+
+      # The AppImage itself starts with only what it carries.
+      - name: Start the AppImage without a screen
+        run: |
+          set +e
+          QT_QPA_PLATFORM=offscreen FINSTACK_START_CHECK=1 APPIMAGE_EXTRACT_AND_RUN=1 HOME="$RUNNER_TEMP" \
+            timeout 60 ./Finstack-x86_64.AppImage 2>&1 | tee appimage.log
+          code=${PIPESTATUS[0]}
+          if grep -E "qrc:.*(Error|error|is not a type|not installed|Unable to assign|ReferenceError|TypeError)|Could not find the Qt platform plugin|could not be loaded" appimage.log; then exit 1; fi
+          [ "$code" = 0 ] && grep -q "window ready" appimage.log
 
       - uses: actions/upload-artifact@v7
         with:
