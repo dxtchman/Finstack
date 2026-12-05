@@ -35,7 +35,7 @@ qt_add_qml_module(finstack-desktop
 )
 
 target_link_libraries(finstack-desktop PRIVATE finstack_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
-target_compile_definitions(finstack-desktop PRIVATE FINSTACK_DESKTOP_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(finstack-desktop PRIVATE FINSTACK_DESKTOP_VERSION="${PROJECT_VERSION}" QT_NO_KEYWORDS)
 set_target_properties(finstack-desktop PROPERTIES
     OUTPUT_NAME Finstack
     MACOSX_BUNDLE TRUE

@@ -38,7 +38,7 @@ public:
     Q_INVOKABLE QVariantList scanFolders(const QStringList& folders);
     Q_INVOKABLE QString localPath(const QUrl& url) const { return url.toLocalFile(); }
 
-signals:
+Q_SIGNALS:
     void event(const QString& type, const QVariant& data);
 
 private:

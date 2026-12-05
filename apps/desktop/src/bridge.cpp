@@ -57,7 +57,7 @@ Bridge::Bridge(QObject* parent) : QObject(parent) {
         } catch (const std::exception&) {
         }
         const QString t = QString::fromStdString(type);
-        QMetaObject::invokeMethod(this, [this, t, data] { emit event(t, data); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, t, data] { Q_EMIT event(t, data); }, Qt::QueuedConnection);
     });
     pool_.setMaxThreadCount(6);
 }
