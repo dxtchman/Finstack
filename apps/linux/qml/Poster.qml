@@ -25,7 +25,7 @@ Item {
         }
         Rectangle { anchors.fill: parent; radius: 12; color: "transparent"; border.color: area.containsMouse ? Theme.accent : Theme.rim; border.width: area.containsMouse ? 2 : 1 }
         Rectangle {
-            visible: p.item.userData && p.item.userData.positionMs > 0 && p.item.runtimeMs > 0
+            visible: !!(p.item.userData && p.item.userData.positionMs > 0 && p.item.runtimeMs > 0)
             anchors { left: parent.left; bottom: parent.bottom; margins: 6 }
             height: 4; radius: 2; color: Theme.accent
             width: visible ? (parent.width - 12) * Math.min(1, p.item.userData.positionMs / p.item.runtimeMs) : 0

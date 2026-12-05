@@ -12,7 +12,7 @@ Glass {
     property real pos: m.positionMs || 0
     property bool seeking: false
     Timer {
-        interval: 500; repeat: true; running: bar.m.playing && !bar.seeking
+        interval: 500; repeat: true; running: !!bar.m.playing && !bar.seeking
         onTriggered: bar.pos = Math.min(bar.pos + 500 * (bar.m.speed || 1), bar.m.durationMs || 0)
     }
     onMChanged: if (!seeking) pos = m.positionMs || 0
