@@ -18,12 +18,13 @@ void check(bool ok, const std::string& what) {
 }
 
 constexpr int kRate = 44100;
+constexpr double kTestPi = 3.14159265358979323846;
 
 // A 440 Hz tone, seconds long, both channels.
 std::vector<float> tone(double seconds) {
     const int n = static_cast<int>(seconds * kRate);
     std::vector<float> s(static_cast<size_t>(n) * 2);
-    for (int i = 0; i < n; i++) s[i * 2] = s[i * 2 + 1] = static_cast<float>(0.5 * std::sin(2 * M_PI * 440.0 * i / kRate));
+    for (int i = 0; i < n; i++) s[i * 2] = s[i * 2 + 1] = static_cast<float>(0.5 * std::sin(2 * kTestPi * 440.0 * i / kRate));
     return s;
 }
 
@@ -88,7 +89,7 @@ int main() {
         cut.configure(kRate);
         std::vector<float> buf(kRate * 2);
         for (int i = 0; i < kRate; i++) {
-            const float v = static_cast<float>(0.5 * std::sin(2 * M_PI * hz * i / kRate));
+            const float v = static_cast<float>(0.5 * std::sin(2 * kTestPi * hz * i / kRate));
             buf[i * 2] = v;
             buf[i * 2 + 1] = centred ? v : 0.f;
         }

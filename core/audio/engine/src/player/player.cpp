@@ -1220,6 +1220,7 @@ int64_t Player::positionMs() const {
 std::vector<float> Player::spectrum(int bands) const {
     const Impl& m = *impl_;
     constexpr int N = 1024;
+    constexpr double kPi = 3.14159265358979323846;
     std::vector<float> out(static_cast<size_t>(std::clamp(bands, 1, 128)), 0.f);
     std::vector<double> re(N), im(N, 0.0);
     int rate = 0;
@@ -1231,7 +1232,7 @@ std::vector<float> Player::spectrum(int bands) const {
         const int64_t end = std::min(m.playedFrame, m.written);
         if (end < N) return out;
         for (int i = 0; i < N; i++) {
-            const double w = 0.5 - 0.5 * std::cos(2 * M_PI * i / (N - 1));  // Hann
+            const double w = 0.5 - 0.5 * std::cos(2 * kPi * i / (N - 1));  // Hann
             re[i] = m.history[static_cast<size_t>((end - N + i) % Impl::kHistory)] * w;
         }
     }
@@ -1243,7 +1244,7 @@ std::vector<float> Player::spectrum(int bands) const {
         if (i < j) std::swap(re[i], re[j]), std::swap(im[i], im[j]);
     }
     for (int len = 2; len <= N; len <<= 1) {
-        const double a = -2 * M_PI / len;
+        const double a = -2 * kPi / len;
         for (int i = 0; i < N; i += len)
             for (int k = 0; k < len / 2; k++) {
                 const double cr = std::cos(a * k), ci = std::sin(a * k);
