@@ -412,6 +412,7 @@ StreamOpen openFile(const std::string& url, long long offset) {
 #include <condition_variable>
 #include <thread>
 
+#include "ca_bundle.hpp"
 #include "finstack/url.hpp"
 
 namespace finstack {
@@ -441,6 +442,7 @@ public:
             client.set_read_timeout(seconds, 0);
             client.set_follow_location(true);
             client.enable_server_certificate_verification(true);
+            if (const auto& ca = caBundleFile(); !ca.empty()) client.set_ca_cert_path(ca);
             auto res = client.Get(
                 path, h,
                 [this](const httplib::Response& r) {

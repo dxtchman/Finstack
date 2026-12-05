@@ -8,6 +8,7 @@
 #endif
 #include <httplib.h>
 
+#include "ca_bundle.hpp"
 #include "finstack/url.hpp"
 
 #include <algorithm>
@@ -40,6 +41,7 @@ public:
         client.set_write_timeout(seconds, 0);
         client.set_follow_location(true);
         client.enable_server_certificate_verification(true);
+        if (const auto& ca = caBundleFile(); !ca.empty()) client.set_ca_cert_path(ca);
 
         httplib::Headers headers;
         std::string contentType = "application/octet-stream";
