@@ -901,7 +901,8 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
     ) {
         Row(
             Modifier.fillMaxSize().clickable(interactionSource = press, indication = null) { model.open(NowPlayingPage()) }
-                .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() })
+                // Swipe it away (sideways or down) to hide it; up opens the player.
+                .swipeSongs(onNext = { playback.miniTucked = true }, onPrevious = { playback.miniTucked = true })
                 .swipeVertical(onUp = { model.open(NowPlayingPage()) }, onDown = { playback.miniTucked = true })
                 .padding(start = if (glass) 7.dp else 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
