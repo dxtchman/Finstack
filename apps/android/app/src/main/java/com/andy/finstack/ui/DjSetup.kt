@@ -57,6 +57,7 @@ class DjSetupPage(val accountId: String) : Page() {
     var mood by mutableStateOf("normal")
     var playing by mutableStateOf<String?>(null)  // what's making its preview
     var problem by mutableStateOf("")
+    override suspend fun start(core: com.andy.finstack.core.FinstackCore) {}
 }
 
 /** The DJ's moods: the core says how each sounds; the names are what the picker shows. */

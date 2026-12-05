@@ -170,6 +170,7 @@ class AdventurePage(val accountId: String, start: Item?) : Page() {
     var results by mutableStateOf<List<Item>>(emptyList())
     var busy by mutableStateOf(false)
     var problem by mutableStateOf("")
+    override suspend fun start(core: com.andy.finstack.core.FinstackCore) {}
 }
 
 @Composable
