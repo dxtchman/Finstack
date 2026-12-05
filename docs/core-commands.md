@@ -41,9 +41,12 @@ Every platform talks to the core with `fs_core_call(core, "<command>", "<params 
 | `accounts.remove` | `accountId` | `removed`. Signs out on the server, forgets the token and the cached libraries |
 
 Server kinds: `jellyfin`, `emby`, `plex`, `silo`, `navidrome`, `audiobookshelf`, `unknown`. Finstack signs in to
-Jellyfin, Emby and Silo; discovery also recognises Plex, Navidrome/Subsonic and Audiobookshelf, so the app can
-say what it found. Emby is spoken to with its own header names (`X-Emby-Authorization`, `X-Emby-Token`) and its
-own routes (the ones Jellyfin calls legacy), and has no Quick Connect.
+Jellyfin, Emby, Silo and Navidrome (or any Subsonic server); discovery also recognises Plex and Audiobookshelf, so
+the app can say what it found. Emby is spoken to with its own header names (`X-Emby-Authorization`, `X-Emby-Token`) and its
+own routes (the ones Jellyfin calls legacy), and has no Quick Connect. Navidrome and other Subsonic servers are
+music only: their music folders are the libraries, every request is signed with the username, a salt and
+md5(password + salt) (so the account keeps the password in the secret store), and the music copy is made whole each
+time, since Subsonic can't say what changed. Folders aren't browsed there yet.
 
 ## Libraries and tabs
 

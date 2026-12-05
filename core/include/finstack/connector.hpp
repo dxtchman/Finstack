@@ -34,6 +34,9 @@ public:
     virtual ~Connector() = default;
 
     virtual ServerKind kind() const = 0;
+    // Whether items() can be asked for only what changed since a time (ItemQuery::changedSince); servers that
+    // can't have their music copied whole each time.
+    virtual bool canListChanges() const { return true; }
 
     // ---------------------------------------------------------------- servers and sign-in
 
@@ -112,6 +115,8 @@ public:
 Tab tabForCollection(const std::string& collectionType, const std::string& name);
 
 std::unique_ptr<Connector> makeJellyfinConnector(HttpTransport& http, ClientIdentity identity);
+// Navidrome and any other Subsonic server (music only).
+std::unique_ptr<Connector> makeSubsonicConnector(HttpTransport& http, ClientIdentity identity);
 
 // Probes the URLs candidateServerUrls() suggests until one answers as a known server. Throws the most useful
 // error when none does.

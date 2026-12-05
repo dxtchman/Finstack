@@ -2,6 +2,7 @@
 // artists, songs, 200 at a time) and replaces the copy in one transaction, so a failed sync leaves the old copy.
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <ctime>
 #include <future>
 #include <map>
@@ -87,10 +88,12 @@ void forEachPage(Connector& c, const Session& s, ItemQuery q, std::chrono::milli
     q.lean = true;
     const int size = q.limit;
     // The first page says how many there are; the rest are asked for kParallelPages at a time, handed on in order.
+    // Servers that don't say (Subsonic: total -1) are asked until a page comes back short.
     ItemPage first = pageWithRetry(c, s, q, delay);
-    const int total = first.total;
+    const bool known = first.total >= 0;
+    const int total = known ? first.total : INT_MAX;
     int next = static_cast<int>(first.items.size());
-    const bool more = !first.items.empty() && next < total;
+    const bool more = !first.items.empty() && next < total && (known || next >= size);
     fn(first);
     if (!more) return;
     while (next < total) {
@@ -348,6 +351,7 @@ void MusicLibrary::syncChanges(Connector& connector, const Session& session, con
 MusicLibrary::Counts MusicLibrary::sync(Connector& connector, const Session& session, const std::string& accountId,
                                         const std::string& libraryId,
                                         const std::function<void(int, int)>& progress, bool full) {
+    if (!connector.canListChanges()) full = true;
     if (!full) {
         const auto last = db_.query("SELECT synced_at FROM music_sync WHERE account_id = ? AND library_id = ?",
                                     {accountId, libraryId});

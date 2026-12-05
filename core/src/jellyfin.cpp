@@ -1049,9 +1049,13 @@ std::optional<ServerInfo> probeOther(HttpTransport& http, const std::string& bas
         return s;
     }
     if (auto r = fetch("/rest/ping.view?f=json"); r.answered() && r.body.find("subsonic-response") != std::string::npos) {
-        s.kind = ServerKind::Navidrome;
-        s.name = contains(r.body, "navidrome") ? "Navidrome" : "Subsonic server";
-        return s;
+        try {
+            return makeSubsonicConnector(http, ClientIdentity{})->probe(base);
+        } catch (const Error&) {
+            s.kind = ServerKind::Navidrome;
+            s.name = contains(r.body, "navidrome") ? "Navidrome" : "Subsonic server";
+            return s;
+        }
     }
     if (auto r = fetch("/status"); r.ok() && contains(r.body, "audiobookshelf")) {
         s.kind = ServerKind::Audiobookshelf;
