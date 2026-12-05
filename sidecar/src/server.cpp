@@ -494,7 +494,17 @@ int serve(const Config& cfg) {
     // after five. New songs are mapped once a night, at indexAt (local time).
     std::atomic<bool> running{true};
     std::thread janitor([&] {
+        // Started after tonight's time: the first run is tomorrow (not straight away on every restart).
         std::string lastNight;
+        {
+            const std::time_t now = std::time(nullptr);
+            std::tm tm{};
+            localtime_r(&now, &tm);
+            char hm[6], day[11];
+            std::strftime(hm, sizeof hm, "%H:%M", &tm);
+            std::strftime(day, sizeof day, "%Y-%m-%d", &tm);
+            if (std::string(hm) >= cfg.indexAt) lastNight = day;
+        }
         while (running) {
             for (int i = 0; i < 30 && running; i++) std::this_thread::sleep_for(std::chrono::seconds(1));
             voice.unloadIfIdle(std::chrono::minutes(10));
