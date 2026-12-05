@@ -77,7 +77,7 @@ itself as well as the proxy doing so.
 ## Installing
 
 `sidecar/install/install.sh` puts the program in `~/.local/bin`, the service in `~/.config/systemd/user`, and with
-`--models` fetches Kokoro (about 125 MB) into `~/.local/share/finstack-sidecar/models/kokoro`. The service keeps the
+`--models` fetches Kokoro (kokoro-int8-multi-lang-v1_0 from k2-fsa/sherpa-onnx, 132 MB, only the English files kept) and ONNX Runtime 1.31 (from csukuangfj/onnxruntime-libs, 8 MB; microsoft/onnxruntime's GitHub page is gone) into `~/.local/share/finstack-sidecar/models/kokoro`. The service keeps the
 Sidecar under 2.5 GB of memory; the voice model unloads after ten quiet minutes and the line writer after eight.
 
 ## Moods
@@ -85,3 +85,9 @@ Sidecar under 2.5 GB of memory; the voice model unloads after ten quiet minutes 
 The DJ's mood (`djMood`: normal, hype, chill, sassy, angry, sad, funny) changes the words most: the phone's own lines
 have a set for each mood, and `/dj/write` adds the mood to the writer's rules. `/speak` takes `mood` too and nudges the
 delivery (pace and loudness), which costs nothing extra. No second voice model is needed for moods.
+
+## Measured (Andy's PC, 6 threads, 2026-12-05)
+
+A first line, model load included: 5 s of speech in 3.1 s. Warm: 9 to 11 s of speech in 2.3 to 2.8 s (about four times
+faster than it plays). About 450 MB of memory while the voice is loaded; nothing after ten quiet minutes. Lines said
+before come from the disk cache at once.

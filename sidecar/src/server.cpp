@@ -287,7 +287,9 @@ int serve(const Config& cfg) {
         for (const char* f : {"model.int8.onnx", "model.onnx"}) {
             const fs::path p = fs::path(cfg.voiceModelDir) / f;
             if (fs::exists(p, ec))
-                return std::chrono::duration_cast<std::chrono::seconds>(fs::last_write_time(p, ec).time_since_epoch()).count();
+                return std::chrono::duration_cast<std::chrono::seconds>(
+                           std::chrono::clock_cast<std::chrono::system_clock>(fs::last_write_time(p, ec)).time_since_epoch())
+                    .count();
         }
         return 0;
     };
@@ -384,7 +386,9 @@ int serve(const Config& cfg) {
             return;
         }
         const auto size = fs::file_size(p, ec);
-        const auto mtime = std::chrono::duration_cast<std::chrono::seconds>(fs::last_write_time(p, ec).time_since_epoch()).count();
+        const auto mtime = std::chrono::duration_cast<std::chrono::seconds>(
+                               std::chrono::clock_cast<std::chrono::system_clock>(fs::last_write_time(p, ec)).time_since_epoch())
+                               .count();
         res.set_header("ETag", "\"" + std::to_string(mtime) + "-" + std::to_string(size) + "\"");
         res.set_content(readFile(p), "application/octet-stream");
     });
