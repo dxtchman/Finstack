@@ -53,6 +53,9 @@ public:
         /** MP3: seek by the table of contents / bitrate without reading through the file (for a song that is
          *  still downloading). Faster, but a seek can land up to a frame (26 ms) off. Off = sample-exact. */
         bool fastSeek = false;
+        /** A song read over the network: decide the format from its first 128 KB and half second (FFmpeg's
+         *  defaults read up to 5 MB and 5 seconds first). */
+        bool quickProbe = false;
     };
 
     /**

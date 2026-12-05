@@ -10,8 +10,8 @@
 //
 // Translated from desktop/src/main/kotlin/com/andy/jellywave/desktop/DesktopEngine.kt (its mixer and lanes).
 // Speed and pitch are a time stretch (dsp/stretch.hpp) and the resampler; skipping silence leaves out the rest of a
-// long quiet stretch. Not here yet: the beat-matched tempo stretch (a blend plays both songs at their own tempo),
-// the DJ's voice and the spectrum.
+// long quiet stretch. A beat-matched blend brings the new song in at the old one's tempo (the plan's ratio) and
+// eases it back to its own over the next seconds. Not here yet: the DJ's voice.
 #pragma once
 
 #include <cstdint>
@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "sonica/automix.hpp"
 #include "sonica/decoder.hpp"
@@ -129,6 +130,9 @@ public:
     PlayerStatus status() const;
     bool isPlaying() const;
     int64_t positionMs() const;
+    /** The visualizer: how loud each of `bands` pitch bands (40 Hz to 16 kHz) is in what the speakers are playing
+     *  now, 0..1. All zero while paused. */
+    std::vector<float> spectrum(int bands) const;
     /** The output's sample rate (0 while none is open). */
     int outputRate() const;
 

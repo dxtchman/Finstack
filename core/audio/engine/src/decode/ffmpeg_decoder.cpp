@@ -150,7 +150,6 @@ public:
         io_->seekable = reader_->size() >= 0 ? AVIO_SEEKABLE_NORMAL : 0;
         Options plain = o;
         plain.headers.clear();
-        plain.fastSeek = false;
         return open(std::string(), plain, error);
     }
 
@@ -176,6 +175,12 @@ public:
         // the file), but then labels the landing with the asked-for time, so it can be a frame (26 ms) off.
         // Exact by default; fast only when asked (a song still downloading, where reading through would wait).
         if (o.fastSeek) av_dict_set(&opts, "fflags", "fastseek", 0);
+        // A song read over the network: FFmpeg's defaults (reading up to 5 MB and 5 seconds of sound to be sure of
+        // the format) cost seconds before the first sound. A sound file says what it is within its first frames.
+        if (o.quickProbe) {
+            av_dict_set(&opts, "probesize", "131072", 0);
+            av_dict_set(&opts, "analyzeduration", "500000", 0);
+        }
         int err = avformat_open_input(&fmt_, io_ ? "" : url.c_str(), nullptr, &opts);
         av_dict_free(&opts);
         if (err < 0) return failed(error, "Can't open: " + avError(err)); // fmt_ is freed and nulled on failure

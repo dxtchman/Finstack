@@ -294,6 +294,15 @@ public:
     /** Song time per output time: the speed it plays at (for the position). */
     double speed() const { return speed_; }
 
+    /** Automix: this song's tempo against its own, to match the song it blends with (1 = its own). */
+    void setRatio(double r) { ratio_ = std::clamp(r, 0.8, 1.25); }
+    /** After a blend: back towards its own tempo, a little each block (about 8 seconds from 8% off). */
+    void easeRatio(int frames, int outRate) {
+        if (ratio_ == 1.0 || outRate <= 0) return;
+        const double step = 0.01 * frames / outRate;  // 1% a second
+        ratio_ = ratio_ > 1.0 ? std::max(1.0, ratio_ - step) : std::min(1.0, ratio_ + step);
+    }
+
     /**
      * Renders up to frames frames at outR into dst. Returns frames made (0 while loading), or -1 when the song
      * is over. onEnd is asked for the next song when this one runs out (null = none); old sources go to bury.
@@ -378,7 +387,7 @@ private:
         rate_ = src_->rate();
         outRate_ = outR;
         const double pitch = std::clamp(static_cast<double>(pb.pitch), 0.5, 2.0);
-        const double speed = std::clamp(static_cast<double>(pb.speed), 0.5, 3.0);
+        const double speed = std::clamp(static_cast<double>(pb.speed), 0.5, 3.0) * ratio_;
         const double tempo = speed / pitch;
         const bool stretch = std::fabs(tempo - 1.0) > 1e-3;
         if (stretching_ && !stretch) {
@@ -481,6 +490,7 @@ private:
     bool stretchReady_ = false;
     bool stretching_ = false;
     double speed_ = 1.0;
+    double ratio_ = 1.0;  // Automix's tempo match
     int quietRun_ = 0;
     int rate_ = 0;
     int outRate_ = 0;
@@ -577,6 +587,10 @@ struct Player::Impl {
     FloatRing ring;
     /** Frames the card has taken from the ring. */
     std::atomic<int64_t> consumed{0};
+    /** The last frames sent out (mono), by frame number, for the visualizer's spectrum. */
+    static constexpr int kHistory = 16384;
+    std::vector<float> history = std::vector<float>(kHistory, 0.f);
+    int64_t playedFrame = 0;  // what the speakers are playing, from trackLocked
     /** The card (or pull()) is to empty the ring at its next call: a jump (play, seek, stop). */
     std::atomic<bool> clearAsked{false};
     /** After a clear: the timeline restarts where the card is. */
@@ -760,6 +774,8 @@ struct Player::Impl {
         if (!src) return;
         incoming = std::make_unique<Lane>(std::move(src));
         incoming->wantRate = rate;
+        // Beat-matched: the new song comes in at the old one's tempo, then eases back to its own.
+        if (plan.beatMatched() && plan.ratio > 0.f) incoming->setRatio(plan.ratio);
         // Started late (a seek past the start of the blend): blend over what's left of the song.
         const int64_t dur = c.src().durationMs();
         const int64_t left = dur > 0 ? static_cast<int64_t>(static_cast<double>(dur) - c.songMs()) : plan.fadeMs;
@@ -831,6 +847,7 @@ struct Player::Impl {
             fire.push_back(std::move(events.front().second));
             events.pop_front();
         }
+        playedFrame = played;
         while (marks.size() > 1 && marks[1].frame <= played) marks.pop_front();
         const Mark* m = nullptr;
         for (const auto& k : marks)
@@ -927,6 +944,7 @@ struct Player::Impl {
                                 return nextPlan ? nullptr : takeNextIfReady(rate, channels);
                             },
                             bury);
+        if (!blend) c->easeRatio(got > 0 ? got : 0, outR);
         double songMs = c->songMs();
         double speed = c->speed();
         std::string key = c->key();
@@ -994,6 +1012,8 @@ struct Player::Impl {
             }
         }
         ring.write(a, static_cast<size_t>(frames) * 2);
+        for (int i = 0; i < frames; i++)
+            history[static_cast<size_t>((written + i) % kHistory)] = (a[i * 2] + a[i * 2 + 1]) * 0.5f;
         written += frames;
         marks.push_back(Mark{written, key, songMs, dur, speed});
         while (marks.size() > 400) marks.pop_front();
@@ -1189,6 +1209,69 @@ bool Player::isPlaying() const {
 int64_t Player::positionMs() const {
     std::lock_guard<std::mutex> g(impl_->lock);
     return std::max<int64_t>(0, static_cast<int64_t>(impl_->audiblePos));
+}
+
+std::vector<float> Player::spectrum(int bands) const {
+    const Impl& m = *impl_;
+    constexpr int N = 1024;
+    std::vector<float> out(static_cast<size_t>(std::clamp(bands, 1, 128)), 0.f);
+    std::vector<double> re(N), im(N, 0.0);
+    int rate = 0;
+    {
+        std::lock_guard<std::mutex> g(m.lock);
+        rate = m.outRate;
+        if (m.paused || !m.cur || rate <= 0) return out;
+        // The window that ends where the speakers are now.
+        const int64_t end = std::min(m.playedFrame, m.written);
+        if (end < N) return out;
+        for (int i = 0; i < N; i++) {
+            const double w = 0.5 - 0.5 * std::cos(2 * M_PI * i / (N - 1));  // Hann
+            re[i] = m.history[static_cast<size_t>((end - N + i) % Impl::kHistory)] * w;
+        }
+    }
+    // In-place radix-2 FFT.
+    for (int i = 1, j = 0; i < N; i++) {
+        int bit = N >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) std::swap(re[i], re[j]), std::swap(im[i], im[j]);
+    }
+    for (int len = 2; len <= N; len <<= 1) {
+        const double a = -2 * M_PI / len;
+        for (int i = 0; i < N; i += len)
+            for (int k = 0; k < len / 2; k++) {
+                const double cr = std::cos(a * k), ci = std::sin(a * k);
+                const double xr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci;
+                const double xi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+                re[i + k + len / 2] = re[i + k] - xr, im[i + k + len / 2] = im[i + k] - xi;
+                re[i + k] += xr, im[i + k] += xi;
+            }
+    }
+    // Bands spaced evenly in pitch from 40 Hz to 16 kHz; each the loudest bin in it, in dB, tilted up 3 dB an octave
+    // (music has most of its energy low down). Shown against the loudest band of this moment, so the
+    // shape always shows; near silence shows nothing.
+    const int n = static_cast<int>(out.size());
+    std::vector<double> db(static_cast<size_t>(n));
+    double top = -200;
+    for (int b = 0; b < n; b++) {
+        const double f0 = 40.0 * std::pow(400.0, static_cast<double>(b) / n);
+        const double f1 = 40.0 * std::pow(400.0, static_cast<double>(b + 1) / n);
+        int k0 = std::max(1, static_cast<int>(f0 * N / rate)), k1 = std::max(k0 + 1, static_cast<int>(f1 * N / rate));
+        k1 = std::min(k1, N / 2);
+        double peak = 0;
+        for (int k = k0; k < k1; k++) peak = std::max(peak, std::hypot(re[k], im[k]));
+        db[b] = 20 * std::log10(peak / (N / 4.0) + 1e-9) + 3.0 * std::log2(std::sqrt(f0 * f1) / 1000.0);
+        top = std::max(top, db[b]);
+    }
+    if (top < -60) return out;
+    // The top 24 dB, squared so the loud bands stand out from the rest.
+    const double floor = top - 24.0;
+    const double gain = std::clamp((top + 60.0) / 40.0, 0.0, 1.0);  // quiet passages draw shorter
+    for (int b = 0; b < n; b++) {
+        const double v = std::clamp((db[b] - floor) / 24.0, 0.0, 1.0);
+        out[b] = static_cast<float>(v * v * gain);
+    }
+    return out;
 }
 
 int Player::outputRate() const {
