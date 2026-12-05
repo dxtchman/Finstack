@@ -769,7 +769,9 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
     ) {
         Column {
             Row(
-                Modifier.fillMaxWidth().clickable { model.open(NowPlayingPage()) }.padding(8.dp),
+                Modifier.fillMaxWidth().clickable { model.open(NowPlayingPage()) }
+                    .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() })
+                    .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MusicCover(song.primaryImage, 44.dp)
@@ -790,130 +792,6 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
             val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
             Box(Modifier.fillMaxWidth().height(2.dp)) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(theme.accent.toColor()))
-            }
-        }
-    }
-}
-
-@Composable
-fun NowPlayingScreen(model: AppModel) {
-    val playback = model.playback
-    val theme = LocalTheme.current
-    val music = playback.music
-    val song = playback.song
-    var position by remember { mutableLongStateOf(0L) }
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    LaunchedEffect(Unit) {
-        playback.loadMusic()
-        while (true) {
-            position = playback.musicPositionMs()
-            delay(250)
-        }
-    }
-    Column(
-        Modifier.fillMaxSize().background(theme.backgroundBrush()).statusBarsPadding().navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { model.back() }) {
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close", tint = theme.text.toColor())
-            }
-            Text("Now playing", style = MaterialTheme.typography.titleSmall, color = theme.textDim.toColor(),
-                textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-            IconButton(onClick = { model.open(QueuePage()) }) {
-                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = theme.text.toColor())
-            }
-        }
-        if (song == null) {
-            Spacer(Modifier.weight(1f))
-            Text("Nothing is playing.", color = theme.textDim.toColor())
-            Spacer(Modifier.weight(1f))
-        } else {
-            val account = model.musicAccount ?: song.accountId
-            Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                MusicCover(song.primaryImage, size = null,
-                    modifier = Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true))
-            }
-            Text(song.name, style = MaterialTheme.typography.titleLarge, color = theme.text.toColor(), maxLines = 2,
-                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-            Text(song.artistLine, style = MaterialTheme.typography.titleSmall, color = theme.accent.toColor(), maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(enabled = song.albumArtistId.isNotBlank()) {
-                    model.open(ArtistPage(account, song.albumArtistId))
-                }.padding(2.dp))
-            if (song.album.isNotBlank()) {
-                Text(song.album, style = MaterialTheme.typography.bodyMedium, color = theme.textDim.toColor(), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(enabled = song.albumId.isNotBlank()) {
-                        model.open(AlbumPage(account, song.albumId))
-                    }.padding(2.dp))
-            }
-
-            val duration = music.optLong("durationMs").coerceAtLeast(1)
-            val shown = dragging?.toLong() ?: position
-            Slider(
-                value = shown.coerceIn(0, duration).toFloat(),
-                onValueChange = { dragging = it },
-                onValueChangeFinished = {
-                    dragging?.let { playback.seekMusic(it.toLong()) }
-                    dragging = null
-                },
-                valueRange = 0f..duration.toFloat(),
-                colors = SliderDefaults.colors(thumbColor = theme.accent.toColor(), activeTrackColor = theme.accent.toColor(),
-                    inactiveTrackColor = theme.textDim.toColor().copy(alpha = 0.3f)),
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            )
-            Row(Modifier.fillMaxWidth()) {
-                Text(formatClock(shown), style = MaterialTheme.typography.labelMedium, color = theme.textDim.toColor())
-                Spacer(Modifier.weight(1f))
-                Text("-" + formatClock(duration - shown), style = MaterialTheme.typography.labelMedium,
-                    color = theme.textDim.toColor())
-            }
-
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val shuffle = music.optBoolean("shuffle")
-                IconButton(onClick = { playback.setShuffle(!shuffle) }) {
-                    Icon(Icons.Filled.Shuffle, contentDescription = if (shuffle) "Shuffle on" else "Shuffle off",
-                        tint = if (shuffle) theme.accent.toColor() else theme.textDim.toColor())
-                }
-                IconButton(onClick = { playback.previousSong() }) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = theme.text.toColor(),
-                        modifier = Modifier.size(36.dp))
-                }
-                Box(
-                    Modifier.size(68.dp).clip(CircleShape).background(theme.playButton.toColor())
-                        .clickable { playback.toggleMusic() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (music.optBoolean("buffering")) {
-                        CircularProgressIndicator(Modifier.size(28.dp), color = theme.onPlayButton.toColor(), strokeWidth = 2.dp)
-                    } else {
-                        Icon(if (playback.musicPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (playback.musicPlaying) "Pause" else "Play",
-                            tint = theme.onPlayButton.toColor(), modifier = Modifier.size(36.dp))
-                    }
-                }
-                IconButton(onClick = { playback.nextSong() }, enabled = music.optBoolean("hasNext")) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = theme.text.toColor(),
-                        modifier = Modifier.size(36.dp))
-                }
-                val repeat = music.optString("repeat", "off")
-                IconButton(onClick = { playback.cycleRepeat() }) {
-                    Icon(if (repeat == "one") Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                        contentDescription = when (repeat) { "all" -> "Repeat all"; "one" -> "Repeat this song"; else -> "Repeat off" },
-                        tint = if (repeat == "off") theme.textDim.toColor() else theme.accent.toColor())
-                }
-            }
-            val format = listOf(music.optString("format"), music.optString("output")).filter { it.isNotBlank() }
-                .joinToString("  ·  ")
-            if (format.isNotBlank()) {
-                Text(format, style = MaterialTheme.typography.labelSmall, color = theme.textDim.toColor(),
-                    modifier = Modifier.padding(bottom = 8.dp))
             }
         }
     }
