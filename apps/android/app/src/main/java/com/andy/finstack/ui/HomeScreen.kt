@@ -59,6 +59,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.animateFloat
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -419,7 +421,7 @@ private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: Strin
                                 // Dragging a tab moves it along the bar.
                                 detectHorizontalDragGestures(
                                     onDragEnd = {
-                                        val to = (i + kotlin.math.round(moved / itemPx).toInt()).coerceIn(0, tabs.size - 1)
+                                        val to = (i + (moved / itemPx).roundToInt()).coerceIn(0, tabs.size - 1)
                                         moved = 0f
                                         if (to != i) TabLayout.move(context, tabs.map { it.id }, tab.id, to)
                                     },
