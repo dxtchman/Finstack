@@ -146,7 +146,8 @@ private fun MixCard(mix: JSONObject, width: Dp, onClick: () -> Unit) {
             } else if (covers.size >= 4) {
                 Column(Modifier.fillMaxSize()) {
                     for (row in 0 until 2) Row(Modifier.weight(1f)) {
-                        for (col in 0 until 2) MusicCover(covers[row * 2 + col], size = null,
+                        // Square tiles: only the card's outer corners are round.
+                        for (col in 0 until 2) MusicCover(covers[row * 2 + col], size = null, corner = 0.dp,
                             modifier = Modifier.weight(1f).fillMaxHeight())
                     }
                 }
@@ -190,7 +191,7 @@ fun MixScreen(model: AppModel, page: MixPage) {
         when {
             page.error != null -> Text(page.error ?: "", color = theme.error.toColor(), modifier = Modifier.padding(20.dp))
             songs == null -> ListSpinner()
-            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp)) {
+            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp + LocalPageBottom.current)) {
                 item(key = "header") {
                     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
                         MixCard(page.mix.put("count", songs.size), 180.dp) {}

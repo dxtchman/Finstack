@@ -432,7 +432,7 @@ fun PlaylistScreen(model: AppModel, page: PlaylistPage) {
         when {
             page.error != null -> Text(page.error ?: "", color = theme.error.toColor(), modifier = Modifier.padding(20.dp))
             page.playlist == null -> ListSpinner()
-            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp)) {
+            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp + LocalPageBottom.current)) {
                 item(key = "header") {
                     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         MusicCover(page.playlist?.primaryImage ?: "", 200.dp)
@@ -537,7 +537,7 @@ fun GenreScreen(model: AppModel, page: GenrePage) {
         LazyVerticalGrid(
             state = page.albums.grid,
             columns = GridCells.Adaptive(minSize = 150.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 30.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 30.dp, top = 4.dp, bottom = 24.dp + LocalPageBottom.current),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
@@ -561,7 +561,7 @@ fun GenreScreen(model: AppModel, page: GenrePage) {
         }
         if (query.isEmpty() && page.letters.size > 1) {
             var jump by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-            LetterScrubber(page.letters, Modifier.fillMaxSize().padding(top = 4.dp, bottom = 24.dp)) { start ->
+            LetterScrubber(page.letters, Modifier.fillMaxSize().padding(top = 4.dp, bottom = 24.dp + LocalPageBottom.current)) { start ->
                 jump?.cancel()
                 jump = scope.launch {
                     val at = page.albums.jumpTo(model.core, page.accountId, query, model.musicVersion, start)

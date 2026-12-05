@@ -83,6 +83,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.PersonOff
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -366,14 +379,6 @@ fun MusicTab(model: AppModel) {
                 MusicChip(title, selected = home.section == id) { scope.launch { pager.animateScrollToPage(i) } }
             }
         }
-        // How big the library is.
-        val st = model.musicStatus
-        if (st.optInt("songs") > 0 && model.musicSync == null) {
-            val nf = java.text.NumberFormat.getIntegerInstance()
-            Text("${nf.format(st.optInt("songs"))} songs  ·  ${nf.format(st.optInt("albums"))} albums  ·  ${nf.format(st.optInt("artists"))} artists",
-                style = MaterialTheme.typography.labelMedium, color = theme.textDim.toColor(),
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp))
-        }
         model.musicSync?.let { (done, total) ->
             Surface(color = theme.surfaceHigh.toColor(), shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -435,6 +440,18 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
                 }
             }
         }
+        // How many there are in this section (or that match the search).
+        val nf = remember { java.text.NumberFormat.getIntegerInstance() }
+        val count: Pair<Int, String>? = when (section) {
+            "songs" -> list?.total?.takeIf { it > 0 }?.let { it to (if (it == 1) "song" else "songs") }
+            "albums" -> list?.total?.takeIf { it > 0 }?.let { it to (if (it == 1) "album" else "albums") }
+            "artists" -> list?.total?.takeIf { it > 0 }?.let { it to (if (it == 1) "artist" else "artists") }
+            "playlists" -> list?.total?.takeIf { it > 0 }?.let { it to (if (it == 1) "playlist" else "playlists") }
+            "genres" -> home.genres?.size?.takeIf { it > 0 }?.let { it to (if (it == 1) "genre" else "genres") }
+            else -> null
+        }
+        if (count != null) Text("${nf.format(count.first)} ${count.second}", style = MaterialTheme.typography.labelMedium,
+            color = theme.textDim.toColor(), modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp))
         list?.error?.let {
             Text(it, color = theme.error.toColor(), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
@@ -641,9 +658,10 @@ internal fun ListSpinner() {
 
 /** A cover (or an artist's photo), with a note or a person while there's none. */
 @Composable
-fun MusicCover(url: String, size: Dp?, modifier: Modifier = Modifier, round: Boolean = false, person: Boolean = false) {
+fun MusicCover(url: String, size: Dp?, modifier: Modifier = Modifier, round: Boolean = false, person: Boolean = false,
+               corner: Dp? = null) {
     val theme = LocalTheme.current
-    val shape = if (round) CircleShape else RoundedCornerShape(if (size != null && size < 80.dp) 6.dp else theme.cardRadius.dp)
+    val shape = if (round) CircleShape else RoundedCornerShape(corner ?: if (size != null && size < 80.dp) 6.dp else theme.cardRadius.dp)
     Box(
         (if (size != null) modifier.size(size) else modifier.fillMaxWidth().aspectRatio(1f))
             .clip(shape).background(theme.surfaceHigh.toColor()),
@@ -711,68 +729,31 @@ internal fun SongRow(model: AppModel, account: String, song: Item, lead: String?
 @Composable
 internal fun SongMenu(model: AppModel, account: String, song: Item, showAlbum: Boolean, onRemove: (() -> Unit)? = null) {
     val theme = LocalTheme.current
-    var menu by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     if (picking) PlaylistPicker(model, account, listOf(song.id)) { picking = false }
-    val lead: String? = if (showAlbum) null else ""
-    Box {
-            IconButton(onClick = { menu = true }) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = theme.textDim.toColor())
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Play next") }, onClick = {
-                    menu = false
-                    model.playback.addToQueue(account, idsJson(listOf(song.id)), next = true)
-                })
-                DropdownMenuItem(text = { Text("Add to queue") }, onClick = {
-                    menu = false
-                    model.playback.addToQueue(account, idsJson(listOf(song.id)), next = false)
-                })
-                if (song.albumId.isNotBlank() && lead == null) {
-                    DropdownMenuItem(text = { Text("Go to album") }, onClick = {
-                        menu = false
-                        model.open(AlbumPage(account, song.albumId))
-                    })
-                }
-                if (song.albumArtistId.isNotBlank()) {
-                    DropdownMenuItem(text = { Text("Go to artist") }, onClick = {
-                        menu = false
-                        model.open(ArtistPage(account, song.albumArtistId))
-                    })
-                }
-                DropdownMenuItem(text = { Text(if (song.favorite) "Remove from favorites" else "Add to favorites") },
-                    onClick = {
-                        menu = false
-                        model.setFavorite(account, song)
-                    })
-                DropdownMenuItem(text = { Text("Add to playlist…") }, onClick = {
-                    menu = false
-                    picking = true
-                })
-                DropdownMenuItem(text = { Text("Song radio") }, onClick = {
-                    menu = false
-                    model.openRadio(account, song, instant = false)
-                })
-                DropdownMenuItem(text = { Text("Instant mix") }, onClick = {
-                    menu = false
-                    model.openRadio(account, song, instant = true)
-                })
-                DropdownMenuItem(text = { Text("Don't play this song") }, onClick = {
-                    menu = false
-                    model.blockSong(account, song, artist = false)
-                })
-                DropdownMenuItem(text = { Text("Don't play this artist") }, onClick = {
-                    menu = false
-                    model.blockSong(account, song, artist = true)
-                })
-                if (onRemove != null) {
-                    DropdownMenuItem(text = { Text("Remove from this playlist") }, onClick = {
-                        menu = false
-                        onRemove()
-                    })
-                }
-            }
+    var corner by remember { mutableStateOf(Offset.Zero) }
+    IconButton(onClick = {
+        val entries = buildList {
+            add(MenuEntry("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) { model.playback.addToQueue(account, idsJson(listOf(song.id)), next = true) })
+            add(MenuEntry("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) { model.playback.addToQueue(account, idsJson(listOf(song.id)), next = false) })
+            if (song.albumId.isNotBlank() && showAlbum) add(MenuEntry("Go to album", Icons.Filled.Album) { model.open(AlbumPage(account, song.albumId)) })
+            if (song.albumArtistId.isNotBlank()) add(MenuEntry("Go to artist", Icons.Filled.Person) { model.open(ArtistPage(account, song.albumArtistId)) })
+            add(MenuEntry(if (song.favorite) "Remove from favorites" else "Add to favorites",
+                if (song.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) { model.setFavorite(account, song) })
+            add(MenuEntry("Add to playlist…", Icons.AutoMirrored.Filled.PlaylistAdd) { picking = true })
+            add(MenuEntry("Song radio", Icons.Filled.Radio) { model.openRadio(account, song, instant = false) })
+            add(MenuEntry("Instant mix", Icons.Filled.AutoAwesome) { model.openRadio(account, song, instant = true) })
+            add(MenuEntry("Don't play this song", Icons.Filled.Block) { model.blockSong(account, song, artist = false) })
+            add(MenuEntry("Don't play this artist", Icons.Filled.PersonOff) { model.blockSong(account, song, artist = true) })
+            if (onRemove != null) add(MenuEntry("Remove from this playlist", Icons.Filled.RemoveCircleOutline) { onRemove() })
         }
+        model.menu = MenuRequest(corner, entries)
+    }, modifier = Modifier.onGloballyPositioned { c ->
+        val p = c.positionInRoot()
+        corner = Offset(p.x + c.size.width, p.y + c.size.height * 0.7f)
+    }) {
+        Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = theme.textDim.toColor())
+    }
 }
 
 @Composable
@@ -789,13 +770,24 @@ internal fun PlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, onQueue: (()
             Spacer(Modifier.width(6.dp))
             Text("Play")
         }
-        OutlinedButton(onClick = onShuffle, shape = RoundedCornerShape(theme.buttonRadius.coerceAtMost(28f).dp)) {
+        if (theme.glass) {
+            // Glass: a capsule of glass rather than an outline.
+            Row(Modifier.height(40.dp).glassCard(RoundedCornerShape(50), theme.surface.toColor()).clickable(onClick = onShuffle)
+                .padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Shuffle, contentDescription = null, tint = theme.text.toColor(), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Shuffle", color = theme.text.toColor(), fontWeight = FontWeight.Medium)
+            }
+        } else OutlinedButton(onClick = onShuffle, shape = RoundedCornerShape(theme.buttonRadius.coerceAtMost(28f).dp)) {
             Icon(Icons.Filled.Shuffle, contentDescription = null, tint = theme.text.toColor(), modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Shuffle", color = theme.text.toColor())
         }
         if (onQueue != null) {
-            IconButton(onClick = onQueue) {
+            if (theme.glass) Box(Modifier.size(40.dp).glassCard(CircleShape, theme.surface.toColor()).clickable(onClick = onQueue),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Add to queue", tint = theme.text.toColor(), modifier = Modifier.size(20.dp))
+            } else IconButton(onClick = onQueue) {
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Add to queue", tint = theme.textDim.toColor())
             }
         }
@@ -814,7 +806,7 @@ fun AlbumScreen(model: AppModel, page: AlbumPage) {
         when {
             page.error != null -> Text(page.error ?: "", color = theme.error.toColor(), modifier = Modifier.padding(20.dp))
             album == null -> ListSpinner()
-            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp)) {
+            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp + LocalPageBottom.current)) {
                 item(key = "header") {
                     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         MusicCover(album.primaryImage, 220.dp)
@@ -874,7 +866,7 @@ fun ArtistScreen(model: AppModel, page: ArtistPage) {
         when {
             page.error != null -> Text(page.error ?: "", color = theme.error.toColor(), modifier = Modifier.padding(20.dp))
             artist == null -> ListSpinner()
-            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp)) {
+            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp + LocalPageBottom.current)) {
                 item(key = "header") {
                     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         MusicCover(artist.primaryImage, 160.dp, round = true, person = true)
@@ -944,7 +936,8 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
         if (glass && model.barCompact) BarHeightCompact else BarHeight, label = "mini height")
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
-        modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp, vertical = 4.dp)
+        // Floating: the same gap above the bar's handle as the handle has to the bar.
+        modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp).padding(top = 4.dp, bottom = if (floating) 0.dp else 4.dp)
             .then(if (floating) Modifier.height(height) else Modifier)
             .glassPress(press)
             .then(if (glass) Modifier.shadow(16.dp, miniShape, ambientColor = Color.Black.copy(alpha = 0.45f),
@@ -1032,7 +1025,7 @@ fun QueueScreen(model: AppModel, page: QueuePage) {
         if (order.isEmpty()) {
             Text("Nothing is queued.", color = theme.textDim.toColor(), modifier = Modifier.padding(20.dp))
         }
-        LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.navigationBarsPadding()) {
+        LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp + LocalPageBottom.current), modifier = Modifier.navigationBarsPadding()) {
             itemsIndexed(order, key = { _, e -> e.optString("entryId") }) { i, entry ->
                 val index by rememberUpdatedState(i)
                 val entryId = entry.optString("entryId")

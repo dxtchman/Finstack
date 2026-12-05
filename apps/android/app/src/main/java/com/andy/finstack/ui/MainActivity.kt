@@ -99,7 +99,7 @@ fun FinstackApp(model: AppModel) {
         // Glass: the light on the glass follows the phone's tilt; the backdrop sits under every screen.
         val light = rememberGlassLight(glass)
         androidx.compose.runtime.CompositionLocalProvider(LocalGlassLight provides light) {
-        if (glass) GlassBackdrop()
+        if (glass) GlassBackdrop(model.playback.song?.primaryImage)
         when {
             error != null -> Problem(error)
             !model.started -> Loading()

@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -77,6 +78,13 @@ import kotlin.math.sin
 // The Glass theme's material, after Apple's Liquid Glass: what's underneath shows through, blurred but clear, under a
 // whisper of tint; a bright rim catches the light on two sides, and that light moves as the phone tilts; a soft sheen
 // sits on the top of each panel. Pressed controls give a little, like a drop. Other themes get their plain surface.
+
+/** Room a page leaves at the bottom of its lists for what floats over it (the mini player). */
+val LocalPageBottom = staticCompositionLocalOf { 0.dp }
+
+/** A menu asked for by something deep in a list (a song's ⋮): shown by the screen's [GlassMenuHost]. */
+class MenuEntry(val text: String, val icon: ImageVector? = null, val action: () -> Unit)
+class MenuRequest(val anchor: Offset, val entries: List<MenuEntry>)
 
 /** The floating mini player and tab bar line up: the same gap at the sides, the same height. */
 val BarSideGap = 16.dp
@@ -308,21 +316,55 @@ fun Modifier.glassPress(interaction: MutableInteractionSource): Modifier {
     return this.graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
+/** The Glass theme's backdrop choices; Jellyfin's purple and blue is the default. Remembered on the phone. */
+object Backdrops {
+    val all = listOf("jellyfin" to "Jellyfin", "midnight" to "Midnight", "aurora" to "Aurora", "sunset" to "Sunset",
+        "ocean" to "Ocean", "nowplaying" to "Now playing")
+    var current by mutableStateOf("jellyfin")
+    private var loaded = false
+
+    fun load(context: android.content.Context) {
+        if (loaded) return
+        loaded = true
+        current = context.getSharedPreferences("finstack.ui", 0).getString("backdrop", "jellyfin") ?: "jellyfin"
+    }
+
+    fun set(context: android.content.Context, id: String) {
+        current = id
+        context.getSharedPreferences("finstack.ui", 0).edit().putString("backdrop", id).apply()
+    }
+}
+
 /**
- * The Glass theme's backdrop under every screen: near black, with a quiet wash of Jellyfin's purple from the top and
- * its blue from the bottom.
+ * The Glass theme's backdrop under every screen. Jellyfin (the default): near black with a quiet wash of its purple
+ * from the top and blue from the bottom. Midnight: black. Aurora, Sunset and Ocean: the same idea in other colours.
+ * Now playing: the playing song's cover, blurred and dimmed ([cover]).
  */
 @Composable
-fun GlassBackdrop() {
+fun GlassBackdrop(cover: String? = null) {
+    Backdrops.load(LocalContext.current)
+    val (top, bottom, glowTop, glowBottom) = when (Backdrops.current) {
+        "midnight" -> listOf(Color(0xFF050505), Color(0xFF020202), Color.Transparent, Color.Transparent)
+        "aurora" -> listOf(Color(0xFF06231F), Color(0xFF040B0E), Color(0xFF2EE6A8), Color(0xFF3A7BFF))
+        "sunset" -> listOf(Color(0xFF2A0C1E), Color(0xFF0C0608), Color(0xFFFF5F8F), Color(0xFFFFA14A))
+        "ocean" -> listOf(Color(0xFF071A33), Color(0xFF03070F), Color(0xFF2F8BFF), Color(0xFF00D2E0))
+        else -> listOf(Color(0xFF1A0F2E), Color(0xFF07101E), Color(0xFFAA5CC3), Color(0xFF00A4DC))
+    }
     Box(Modifier.fillMaxSize().background(Color(0xFF06060B))) {
+        if (Backdrops.current == "nowplaying" && !cover.isNullOrBlank()) {
+            RemoteImage(cover, contentDescription = null, modifier = Modifier.fillMaxSize()
+                .graphicsLayer { scaleX = 1.6f; scaleY = 1.6f }
+                .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(80.dp) else Modifier)) {}
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0.75f)))))
+            return@Box
+        }
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            drawRect(Brush.verticalGradient(listOf(Color(0xFF1A0F2E), Color(0xFF0A0812), Color(0xFF06060B), Color(0xFF07101E)),
-                startY = 0f, endY = h))
-            drawCircle(Brush.radialGradient(listOf(Color(0xFFAA5CC3).copy(alpha = 0.16f), Color.Transparent),
+            drawRect(Brush.verticalGradient(listOf(top, Color(0xFF0A0812), Color(0xFF06060B), bottom), startY = 0f, endY = h))
+            if (glowTop != Color.Transparent) drawCircle(Brush.radialGradient(listOf(glowTop.copy(alpha = 0.16f), Color.Transparent),
                 center = Offset(w * 0.15f, -h * 0.02f), radius = w * 1.1f), radius = w * 1.1f, center = Offset(w * 0.15f, -h * 0.02f))
-            drawCircle(Brush.radialGradient(listOf(Color(0xFF00A4DC).copy(alpha = 0.12f), Color.Transparent),
+            if (glowBottom != Color.Transparent) drawCircle(Brush.radialGradient(listOf(glowBottom.copy(alpha = 0.12f), Color.Transparent),
                 center = Offset(w * 0.9f, h * 1.02f), radius = w * 1.1f), radius = w * 1.1f, center = Offset(w * 0.9f, h * 1.02f))
         }
     }
@@ -373,5 +415,43 @@ fun GlassMenuItem(text: String, icon: ImageVector? = null, chosen: Boolean = fal
             fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
             modifier = Modifier.weight(1f).padding(start = if (icon != null) 14.dp else 0.dp))
         if (chosen) Icon(Icons.Filled.Check, contentDescription = "Chosen", tint = theme.text.toColor(), modifier = Modifier.size(18.dp))
+    }
+}
+
+/**
+ * Shows the menu something asked for ([AppModel.menu]) beside where it was tapped, in glass, kept on screen. Each
+ * screen with floating glass has one, outside what its glass shows.
+ */
+@Composable
+fun GlassMenuHost(model: AppModel) {
+    val request = model.menu ?: return
+    val theme = LocalTheme.current
+    var shown by remember(request) { mutableStateOf(false) }
+    LaunchedEffect(request) { shown = true }
+    val grow by animateFloatAsState(if (shown) 1f else 0.85f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow), label = "menu")
+    val fade by animateFloatAsState(if (shown) 1f else 0f, label = "menu fade")
+    val shape = RoundedCornerShape(26.dp)
+    val none = remember { MutableInteractionSource() }
+    val close = { model.menu = null }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f * fade))
+        .clickable(interactionSource = none, indication = null, onClick = close)) {
+        androidx.compose.ui.layout.Layout(content = {
+            Column(Modifier.graphicsLayer { scaleX = grow; scaleY = grow; alpha = fade; transformOrigin = TransformOrigin(1f, 0f) }
+                .widthIn(min = 210.dp, max = 280.dp)
+                .shadow(24.dp, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+                .then(if (theme.glass) Modifier.liquidGlass(shape, theme.surface.toColor().copy(alpha = 0.30f), blur = 26.dp)
+                      else Modifier.clip(shape).background(theme.surfaceHigh.toColor()))
+                .padding(vertical = 8.dp)) {
+                for (e in request.entries) GlassMenuItem(e.text, e.icon) { close(); e.action() }
+            }
+        }, modifier = Modifier.fillMaxSize()) { measurables, constraints ->
+            val menu = measurables.first().measure(constraints.copy(minWidth = 0, minHeight = 0))
+            // The menu's top right at the tap, moved to stay inside the screen.
+            val margin = 12.dp.roundToPx()
+            val x = (request.anchor.x.toInt() - menu.width).coerceIn(margin, (constraints.maxWidth - menu.width - margin).coerceAtLeast(margin))
+            var y = request.anchor.y.toInt()
+            if (y + menu.height > constraints.maxHeight - margin) y = (request.anchor.y.toInt() - menu.height).coerceAtLeast(margin)
+            layout(constraints.maxWidth, constraints.maxHeight) { menu.place(x, y) }
+        }
     }
 }

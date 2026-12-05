@@ -49,6 +49,8 @@ data class ThemeChoice(val id: String, val name: String, val tagline: String, va
 class AppModel(val core: FinstackCore) {
     /** The tab bar tucked away; a small handle at the bottom brings it back. */
     var barTucked by mutableStateOf(false)
+    /** A menu something asked for (a song's ⋮), shown in glass by the screen. */
+    var menu by mutableStateOf<MenuRequest?>(null)
     /** The Glass tab bar shrunk to its icons while scrolling down. */
     var barCompact by mutableStateOf(false)
     /** Goes up as artists' genres come in from MusicBrainz: the Genres list reloads. */

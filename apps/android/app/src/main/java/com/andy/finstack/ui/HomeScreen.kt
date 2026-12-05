@@ -59,6 +59,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.height
@@ -93,7 +95,9 @@ fun HomeScreen(model: AppModel) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
     var chosen by rememberSaveable { mutableStateOf("") }
-    val tabs = model.tabs
+    // Your order of the tabs, without the ones you removed (hold the bar to change it).
+    TabLayout.load(androidx.compose.ui.platform.LocalContext.current)
+    val tabs = TabLayout.arrange(model.tabs)
     // The first tab with content until the person picks one; a tab that disappears falls back the same way.
     val selected = tabs.firstOrNull { it.id == chosen } ?: tabs.first()
 
@@ -104,31 +108,50 @@ fun HomeScreen(model: AppModel) {
         // The song playing stays at the bottom of every page but the players and the queue.
         val mini = model.playback.musicActive && !model.playback.miniGone && top !is PlayerPage && top !is NowPlayingPage && top !is QueuePage &&
             top !is TastePickerPage
-        Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+        // A page over the tabs. In the Glass theme the page is what the floating mini player's glass shows.
+        val floatMini = mini && theme.floatingBar
+        val pageBackdrop = if (theme.glass && floatMini) rememberBackdrop() else null
+        androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides pageBackdrop) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().backdropSource(pageBackdrop)) {
+                if (theme.glass) GlassBackdrop(model.playback.song?.primaryImage)
+                androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides (pageBackdrop != null),
+                    LocalPageBottom provides (if (floatMini) BarHeight + 16.dp else 0.dp)) {
+                Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (top) {
-                    is LibraryPage -> LibraryScreen(model, top)
-                    is DetailsPage -> DetailsScreen(model, top)
-                    is SearchPage -> SearchScreen(model, top)
-                    is PlayerPage -> PlayerScreen(model, top)
-                    is AlbumPage -> AlbumScreen(model, top)
-                    is ArtistPage -> ArtistScreen(model, top)
-                    is PlaylistPage -> PlaylistScreen(model, top)
-                    is GenrePage -> GenreScreen(model, top)
-                    is FolderPage -> FolderScreen(model, top)
-                    is MixPage -> MixScreen(model, top)
-                    is TastePage -> TasteScreen(model, top)
-                    is TastePickerPage -> TastePickerScreen(model, top)
-                    is SoundPage -> SoundPageScreen(model)
-                    is NowPlayingPage -> NowPlayingScreen(model)
-                    is QueuePage -> QueueScreen(model, top)
+                        is LibraryPage -> LibraryScreen(model, top)
+                        is DetailsPage -> DetailsScreen(model, top)
+                        is SearchPage -> SearchScreen(model, top)
+                        is PlayerPage -> PlayerScreen(model, top)
+                        is AlbumPage -> AlbumScreen(model, top)
+                        is ArtistPage -> ArtistScreen(model, top)
+                        is PlaylistPage -> PlaylistScreen(model, top)
+                        is GenrePage -> GenreScreen(model, top)
+                        is FolderPage -> FolderScreen(model, top)
+                        is MixPage -> MixScreen(model, top)
+                        is TastePage -> TasteScreen(model, top)
+                        is TastePickerPage -> TastePickerScreen(model, top)
+                        is SoundPage -> SoundPageScreen(model)
+                        is NowPlayingPage -> NowPlayingScreen(model)
+                        is QueuePage -> QueueScreen(model, top)
+                    }
+            }
+                    if (mini && !floatMini) {
+                        if (model.playback.miniTucked) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            TuckedHandle(model, atBottom = true)
+                        } else MiniPlayer(model, Modifier.navigationBarsPadding())
+                    }
+                }
                 }
             }
-            if (mini) {
+            if (floatMini) Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 6.dp)) {
                 if (model.playback.miniTucked) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TuckedHandle(model, atBottom = true)
-                } else MiniPlayer(model, Modifier.navigationBarsPadding())
+                    TuckedHandle(model, atBottom = false)
+                } else MiniPlayer(model)
             }
+            GlassMenuHost(model)
+        }
         }
         return
     }
@@ -141,7 +164,7 @@ fun HomeScreen(model: AppModel) {
         // The page, with the Glass theme's backdrop under it: what the floating glass (the bar, the mini player)
         // blurs. Glass inside it is drawn without the blur (it would blur itself).
         Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-        if (theme.glass) GlassBackdrop()
+        if (theme.glass) GlassBackdrop(model.playback.song?.primaryImage)
         androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides true) {
         Column(Modifier.fillMaxSize()) {
             // On the Music tab, Refresh copies the music library again.
@@ -175,6 +198,7 @@ fun HomeScreen(model: AppModel) {
         if (theme.floatingBar) {
             Box(Modifier.align(Alignment.BottomCenter)) { BottomControls(model, tabs, selected.id) { chosen = it } }
         }
+        GlassMenuHost(model)
         // The title's menu of tabs, in glass over the page.
         if (tabMenu) GlassMenu(onDismiss = { tabMenu = false }, alignment = Alignment.TopStart,
             modifier = Modifier.statusBarsPadding().padding(start = 16.dp, top = 64.dp)) {
@@ -242,9 +266,9 @@ private fun HeaderButton(icon: ImageVector, label: String, onClick: () -> Unit) 
  */
 @Composable
 private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, compact: Boolean = false,
-                      onSelect: (String) -> Unit) {
+                      onSelect: (String) -> Unit, allTabs: List<TabUi> = tabs) {
     val theme = LocalTheme.current
-    if (theme.glass) return GlassTabBar(tabs, selected, compact, onTuck, onSelect)
+    if (theme.glass) return GlassTabBar(tabs, allTabs, selected, compact, onTuck, onSelect)
     val shape = RoundedCornerShape(theme.barRadius.dp)
     val surface = theme.surface.toColor().copy(alpha = if (theme.glass) 0.82f else 1f)
     val outer = if (theme.floatingBar) Modifier.navigationBarsPadding().padding(horizontal = BarSideGap, vertical = 8.dp)
@@ -289,7 +313,8 @@ private fun BottomControls(model: AppModel, tabs: List<TabUi>, selected: String,
         if (model.barTucked) TuckedHandle(model, atBottom = true)
         else {
             if (model.playback.miniTucked) TuckedHandle(model, atBottom = false)
-            BottomBar(tabs, selected, onTuck = { model.barTucked = true }, compact = model.barCompact, onSelect = onSelect)
+            BottomBar(tabs, selected, onTuck = { model.barTucked = true }, compact = model.barCompact, onSelect = onSelect,
+                allTabs = model.tabs)
         }
     }
 }
@@ -300,13 +325,35 @@ private fun BottomControls(model: AppModel, tabs: List<TabUi>, selected: String,
  * tuck it away.
  */
 @Composable
-private fun GlassTabBar(tabs: List<TabUi>, selected: String, compact: Boolean, onTuck: () -> Unit, onSelect: (String) -> Unit) {
+private fun GlassTabBar(tabs: List<TabUi>, allTabs: List<TabUi>, selected: String, compact: Boolean, onTuck: () -> Unit,
+                        onSelect: (String) -> Unit) {
     val theme = LocalTheme.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val editing = TabLayout.editing
+    var removing by remember { mutableStateOf<TabUi?>(null) }
     val shape = RoundedCornerShape(50)
     val index = tabs.indexOfFirst { it.id == selected }.coerceAtLeast(0)
     val height by androidx.compose.animation.core.animateDpAsState(if (compact) BarHeightCompact else BarHeight,
         androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f), label = "height")
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        // Editing: the tabs you removed, to add back, and Done.
+        if (editing) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = BarSideGap, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                for (t in allTabs.filter { it.id in TabLayout.hidden }) {
+                    Row(Modifier.height(36.dp).glassCard(RoundedCornerShape(50), theme.surface.toColor())
+                        .clickable { TabLayout.show(context, t.id) }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = theme.text.toColor(), modifier = Modifier.size(16.dp))
+                        Text(t.title, color = theme.text.toColor(), fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text("Done", color = theme.text.toColor(), fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.glassLens(RoundedCornerShape(50)).clickable { TabLayout.editing = false }
+                        .padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+        }
         // The handle: tap it (or swipe the bar down) to tuck the bar away.
         Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onTuck).padding(horizontal = 20.dp, vertical = 4.dp)) {
             Box(Modifier.size(width = 26.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.35f)))
@@ -330,7 +377,8 @@ private fun GlassTabBar(tabs: List<TabUi>, selected: String, compact: Boolean, o
             val latestTabs by androidx.compose.runtime.rememberUpdatedState(tabs)
             val latestPx by androidx.compose.runtime.rememberUpdatedState(itemPx)
             val latestSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
-            Box(Modifier.fillMaxSize().pointerInput(Unit) {
+            Box(Modifier.fillMaxSize().pointerInput(editing) {
+                if (editing) return@pointerInput  // while editing, dragging a tab moves it instead
                 detectHorizontalDragGestures(
                     onDragStart = { dragX = it.x },
                     onDragEnd = {
@@ -351,27 +399,115 @@ private fun GlassTabBar(tabs: List<TabUi>, selected: String, compact: Boolean, o
                     val lensX = with(density) { (x - itemPx / 2).coerceIn(0f, itemPx * (tabs.size - 1)).toDp() }
                     Box(Modifier.offset(x = lensX).width(itemWidth).fillMaxHeight().glassLens(shape))
                 }
+                // While editing, the tabs jiggle, as on an iPhone's home screen.
+                val jiggle = androidx.compose.animation.core.rememberInfiniteTransition(label = "jiggle")
+                val wobble by jiggle.animateFloat(-2.2f, 2.2f, androidx.compose.animation.core.infiniteRepeatable(
+                    androidx.compose.animation.core.tween(130), androidx.compose.animation.core.RepeatMode.Reverse), label = "wobble")
                 Row(Modifier.fillMaxSize()) {
                     for ((i, tab) in tabs.withIndex()) {
                         val chosen = if (under != null) i == under else tab.id == selected
                         val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                         val tint by androidx.compose.animation.animateColorAsState(
                             if (chosen) theme.text.toColor() else theme.text.toColor().copy(alpha = 0.62f), label = "tab tint")
-                        Column(
-                            Modifier.width(itemWidth).fillMaxHeight().glassPress(press)
-                                .clickable(interactionSource = press, indication = null) { onSelect(tab.id) },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(tabIcon(tab.id), contentDescription = tab.title, modifier = Modifier.size(if (compact) 22.dp else 24.dp),
-                                tint = tint)
-                            if (!compact) Text(tab.title, fontSize = 10.5.sp, maxLines = 1,
-                                fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium, color = tint)
+                        var moved by remember(tab.id) { mutableStateOf(0f) }
+                        Box(Modifier.width(itemWidth).fillMaxHeight()
+                            .graphicsLayer {
+                                translationX = moved
+                                rotationZ = if (editing) (if (i % 2 == 0) wobble else -wobble) else 0f
+                            }
+                            .then(if (editing) Modifier.pointerInput(tab.id, tabs.size) {
+                                // Dragging a tab moves it along the bar.
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        val to = (i + kotlin.math.round(moved / itemPx).toInt()).coerceIn(0, tabs.size - 1)
+                                        moved = 0f
+                                        if (to != i) TabLayout.move(context, tabs.map { it.id }, tab.id, to)
+                                    },
+                                    onDragCancel = { moved = 0f },
+                                ) { change, amount -> change.consume(); moved += amount }
+                            } else Modifier)) {
+                            @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+                            Column(
+                                Modifier.fillMaxSize().glassPress(press)
+                                    .combinedClickable(interactionSource = press, indication = null,
+                                        onLongClick = {
+                                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                            TabLayout.editing = true
+                                        }) { if (!editing) onSelect(tab.id) },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(tabIcon(tab.id), contentDescription = tab.title, modifier = Modifier.size(if (compact) 22.dp else 24.dp),
+                                    tint = tint)
+                                if (!compact) Text(tab.title, fontSize = 10.5.sp, maxLines = 1,
+                                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Medium, color = tint)
+                            }
+                            // The − to remove it (Profile stays: settings live there).
+                            if (editing && tab.id != "profile") Box(Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 2.dp)
+                                .size(20.dp).clip(CircleShape).background(Color(0xFF8E8E93)).clickable { removing = tab },
+                                contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(width = 9.dp, height = 2.dp).background(Color.White))
+                            }
                         }
                     }
                 }
             }
         }
+    }
+    removing?.let { t ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${t.title}?") },
+            text = { Text("${t.title} won't show in the tab bar or the title's menu. To bring it back, hold the tab bar and tap + ${t.title}.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { TabLayout.hide(context, t.id); removing = null }) { Text("Remove") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { removing = null }) { Text("Keep") } },
+        )
+    }
+}
+
+/** Your tab bar: its order and the tabs you removed, kept on the phone. Profile can't be removed. */
+object TabLayout {
+    var order by mutableStateOf<List<String>>(emptyList())
+    var hidden by mutableStateOf<Set<String>>(emptySet())
+    var editing by mutableStateOf(false)
+    private var loaded = false
+
+    fun load(context: android.content.Context) {
+        if (loaded) return
+        loaded = true
+        val p = context.getSharedPreferences("finstack.ui", 0)
+        order = p.getString("tabOrder", "")!!.split(',').filter { it.isNotBlank() }
+        hidden = p.getString("tabHidden", "")!!.split(',').filter { it.isNotBlank() }.toSet()
+    }
+
+    private fun save(context: android.content.Context) {
+        context.getSharedPreferences("finstack.ui", 0).edit()
+            .putString("tabOrder", order.joinToString(",")).putString("tabHidden", hidden.joinToString(",")).apply()
+    }
+
+    /** The tabs in your order, without the removed ones (new tabs go where the server put them, at the end). */
+    fun arrange(tabs: List<TabUi>): List<TabUi> {
+        val shown = tabs.filter { it.id !in hidden || it.id == "profile" }
+        return shown.sortedBy { t -> order.indexOf(t.id).let { if (it < 0) 1000 + tabs.indexOf(t) else it } }
+    }
+
+    fun move(context: android.content.Context, current: List<String>, id: String, to: Int) {
+        val list = current.toMutableList()
+        list.remove(id)
+        list.add(to.coerceIn(0, list.size), id)
+        order = list + order.filter { it !in list }
+        save(context)
+    }
+
+    fun hide(context: android.content.Context, id: String) {
+        if (id == "profile") return
+        hidden = hidden + id
+        save(context)
+    }
+
+    fun show(context: android.content.Context, id: String) {
+        hidden = hidden - id
+        save(context)
     }
 }
 
@@ -546,6 +682,15 @@ private fun ProfileTab(model: AppModel) {
         SectionTitle("Theme")
         for (choice in model.themes) {
             ThemeRow(choice, selected = choice.id == theme.id) { scope.launch { model.chooseTheme(choice.id) } }
+        }
+
+        if (theme.glass) {
+            // The Glass theme's backdrop.
+            val context = androidx.compose.ui.platform.LocalContext.current
+            Backdrops.load(context)
+            SettingsCard {
+                SettingChoice("Backdrop", Backdrops.current, Backdrops.all) { Backdrops.set(context, it) }
+            }
         }
 
         SectionTitle("Playback")

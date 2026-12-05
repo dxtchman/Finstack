@@ -48,15 +48,20 @@ fun BackBar(title: String, onBack: () -> Unit, transparent: Boolean = false,
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (transparent) Modifier else Modifier.background(theme.background.toColor()))
+            // Glass: no bar of its own; the page's backdrop shows, with a round of glass to go back.
+            .then(if (transparent || theme.glass) Modifier else Modifier.background(theme.background.toColor()))
             .statusBarsPadding()
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
             Box(
-                Modifier.size(36.dp).clip(CircleShape)
-                    .then(if (transparent) Modifier.background(Color.Black.copy(alpha = 0.35f)) else Modifier),
+                Modifier.size(if (theme.glass) 40.dp else 36.dp)
+                    .then(when {
+                        theme.glass -> Modifier.glassCard(CircleShape, theme.surface.toColor())
+                        transparent -> Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.35f))
+                        else -> Modifier
+                    }),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = theme.text.toColor())
@@ -64,7 +69,8 @@ fun BackBar(title: String, onBack: () -> Unit, transparent: Boolean = false,
         }
         Text(
             if (transparent) "" else title,
-            style = MaterialTheme.typography.titleLarge,
+            style = if (theme.glass) MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    else MaterialTheme.typography.titleLarge,
             color = theme.text.toColor(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

@@ -326,7 +326,7 @@ fun NowPlayingScreen(model: AppModel) {
             Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.82f)))))
     }
 
-    androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop, LocalInsideBlurSource provides false) {
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .swipeVertical(onUp = {}, onDown = { model.back() })

@@ -82,7 +82,7 @@ fun SearchScreen(model: AppModel, page: SearchPage) {
                 modifier = Modifier.weight(1f).focusRequester(focus),
             )
         }
-        LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp),
+        LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp + LocalPageBottom.current),
             modifier = Modifier.fillMaxSize().imePadding()) {
             for (p in page.problems) item { Text(p, color = theme.error.toColor(), modifier = Modifier.padding(16.dp)) }
             item(key = "movies") { ItemRow("Movies", page.movies) { model.openItem(it) } }
