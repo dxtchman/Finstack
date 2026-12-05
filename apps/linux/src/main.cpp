@@ -1,4 +1,4 @@
-// Finstack for Linux and macOS.
+// Finstack for Linux.
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>

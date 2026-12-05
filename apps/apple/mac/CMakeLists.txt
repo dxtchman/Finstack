@@ -1,0 +1,34 @@
+# Finstack for the Mac: a SwiftUI app over the C++ core, through its C interface (core/include/finstack/finstack.h).
+# Server requests go through URLSession and sign-in tokens live in the Keychain; the players read through the core.
+cmake_minimum_required(VERSION 3.21)
+enable_language(Swift)
+
+# The C header as a Swift module ("import CFinstack").
+configure_file(CFinstack/module.modulemap.in ${CMAKE_CURRENT_BINARY_DIR}/CFinstack/module.modulemap @ONLY)
+
+add_executable(finstack-mac MACOSX_BUNDLE
+    Sources/App.swift
+    Sources/Core.swift
+    Sources/Model.swift
+    Sources/Style.swift
+    Sources/Sidebar.swift
+    Sources/ServerSetup.swift
+    Sources/MediaHome.swift
+    Sources/MusicViews.swift
+    Sources/DetailView.swift
+    Sources/PlayerBar.swift
+    Sources/NowPlaying.swift
+    Sources/SettingsView.swift
+    Sources/Video.swift
+)
+target_compile_options(finstack-mac PRIVATE
+    "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>"
+    "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-swift-version 5>"
+    "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-I ${CMAKE_CURRENT_BINARY_DIR}/CFinstack>")
+# Only the core's libraries: its C++ compile settings (definitions with values) mean nothing to Swift.
+target_link_libraries(finstack-mac PRIVATE "$<LINK_ONLY:finstack_core>" c++)
+set_target_properties(finstack-mac PROPERTIES
+    OUTPUT_NAME Finstack
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist
+    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.andy.finstack
+)

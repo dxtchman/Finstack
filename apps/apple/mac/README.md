@@ -1,0 +1,24 @@
+# Finstack for the Mac
+
+A native SwiftUI app (with AppKit for the video window) over the C++ core, through the core's C interface. SwiftUI
+draws everything; the core does the work: servers, the library copy, mixes, the music and video players.
+
+- **Window:** a sidebar (the DJ, Media, For You, Search, your music's sections, Settings), the page, and the player
+  bar along the bottom, as the Sonicwave desktop app has it. Liquid Glass on macOS 26, frosted materials before.
+- **Media:** the spotlight, Quick movie and the home rows; films and shows play in their own window (libmpv draws
+  into its view).
+- **Music:** For You (playlists from a sentence, the ones the DJ made, the mixes), songs, albums, artists, playlists,
+  genres, internet radio, search, Sonic radio, and Now Playing with the radios for when the queue runs out.
+- **On this Mac:** songs from folders you pick in the system's folder picker. Finstack never asks for access to all
+  your files.
+- **Under the hood:** server requests through URLSession, sign-in tokens in the Keychain, the players' reads through
+  the core.
+
+```
+cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release -DFINSTACK_WITH_MEDIA=ON -DFINSTACK_BUILD_MAC_APP=ON \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+cmake --build build-mac --target finstack-mac       # build-mac/apps/apple/mac/Finstack.app
+```
+
+Needs Xcode (Swift 5.9 or newer), and FFmpeg, mpv and OpenSSL from Homebrew. CI builds it on Apple Silicon, puts
+those libraries inside the app with dylibbundler and signs it ad hoc; macOS 14 or newer.
