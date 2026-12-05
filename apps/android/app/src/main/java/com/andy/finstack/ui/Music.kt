@@ -160,7 +160,8 @@ class MusicList(private val method: String, private val sortBy: String, private 
 
 /** The Music tab: which list shows, the search, and the lists. */
 class MusicHome {
-    var section by mutableStateOf("albums")
+    var section by mutableStateOf("foryou")
+    val forYou = ForYouState()
     var query by mutableStateOf("")
     /** Which songs: all of them, or one of the smart lists. */
     var songList by mutableStateOf("all")
@@ -187,7 +188,7 @@ class MusicHome {
         "songs" -> songLists[songList]
         "playlists" -> playlists
         "folders" -> folders
-        "genres" -> null
+        "genres", "foryou" -> null
         else -> albums
     }
 
@@ -285,7 +286,7 @@ fun MusicTab(model: AppModel) {
     LaunchedEffect(account, home.section, home.songList, home.query, model.musicVersion) {
         if (home.query.isNotBlank()) delay(300)
         if (list != null) list.load(model.core, account, home.query.trim(), model.musicVersion)
-        else home.loadGenres(model, account)
+        else if (home.section == "genres") home.loadGenres(model, account)
     }
     val letterKind = home.letterKind()
     LaunchedEffect(account, letterKind, model.musicVersion) {
@@ -371,6 +372,7 @@ fun MusicTab(model: AppModel) {
                 "playlists" -> PlaylistList(model, list!!, account, query, bottomRoom)
                 "folders" -> FolderList(model, list!!, account, bottomRoom)
                 "genres" -> GenreList(model, home, account, bottomRoom)
+                "foryou" -> ForYouList(model, home.forYou, account, bottomRoom)
                 else -> AlbumGrid(model, list!!, account, query, bottomRoom)
             }
             if (letterKind != null && list != null && home.letters.size > 1) {
@@ -387,7 +389,7 @@ fun MusicTab(model: AppModel) {
 }
 
 private val MUSIC_SECTIONS = listOf(
-    "albums" to "Albums", "artists" to "Artists", "songs" to "Songs", "playlists" to "Playlists",
+    "foryou" to "For You", "albums" to "Albums", "artists" to "Artists", "songs" to "Songs", "playlists" to "Playlists",
     "genres" to "Genres", "folders" to "Folders",
 )
 
@@ -590,6 +592,22 @@ internal fun SongRow(model: AppModel, account: String, song: Item, lead: String?
                     menu = false
                     picking = true
                 })
+                DropdownMenuItem(text = { Text("Song radio") }, onClick = {
+                    menu = false
+                    model.openRadio(account, song, instant = false)
+                })
+                DropdownMenuItem(text = { Text("Instant mix") }, onClick = {
+                    menu = false
+                    model.openRadio(account, song, instant = true)
+                })
+                DropdownMenuItem(text = { Text("Don't play this song") }, onClick = {
+                    menu = false
+                    model.blockSong(account, song, artist = false)
+                })
+                DropdownMenuItem(text = { Text("Don't play this artist") }, onClick = {
+                    menu = false
+                    model.blockSong(account, song, artist = true)
+                })
                 if (onRemove != null) {
                     DropdownMenuItem(text = { Text("Remove from this playlist") }, onClick = {
                         menu = false
@@ -771,6 +789,7 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
             Row(
                 Modifier.fillMaxWidth().clickable { model.open(NowPlayingPage()) }
                     .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() })
+                    .swipeVertical(onUp = { model.open(NowPlayingPage()) }, onDown = {})
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

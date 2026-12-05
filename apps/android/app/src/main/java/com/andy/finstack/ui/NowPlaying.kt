@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -178,6 +179,22 @@ fun rememberSongExtras(model: AppModel, accountId: String, song: Item?): SongExt
     return extras
 }
 
+/** An up or down swipe (the player opens with up and closes with down). */
+fun Modifier.swipeVertical(onUp: () -> Unit, onDown: () -> Unit): Modifier = pointerInput(Unit) {
+    var total = 0f
+    detectVerticalDragGestures(
+        onDragStart = { total = 0f },
+        onDragEnd = {
+            if (total < -80f) onUp() else if (total > 120f) onDown()
+            total = 0f
+        },
+        onVerticalDrag = { change, amount ->
+            change.consume()
+            total += amount
+        },
+    )
+}
+
 /** A sideways swipe: left for the next song, right for the previous one. */
 fun Modifier.swipeSongs(onNext: () -> Unit, onPrevious: () -> Unit): Modifier = pointerInput(Unit) {
     var total = 0f
@@ -221,6 +238,7 @@ fun NowPlayingScreen(model: AppModel) {
 
     Column(
         Modifier.fillMaxSize().background(background).statusBarsPadding().navigationBarsPadding()
+            .swipeVertical(onUp = {}, onDown = { model.back() })
             .padding(horizontal = 24.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
