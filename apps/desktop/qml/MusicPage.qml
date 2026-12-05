@@ -162,7 +162,8 @@ Item {
                         Rectangle {
                             width: 190; height: 190; radius: Theme.radius
                             gradient: Gradient { GradientStop { position: 0; color: modelData.c1 ? "#" + modelData.c1.slice(3) : Theme.accent } GradientStop { position: 1; color: modelData.c2 ? "#" + modelData.c2.slice(3) : Theme.accent2 } }
-                            Text { anchors { left: parent.left; bottom: parent.bottom; margins: 14 }; width: parent.width - 28; text: modelData.title; color: "white"; font.pixelSize: 20; font.weight: Font.Bold; wrapMode: Text.WordWrap }
+                            Text { anchors { left: parent.left; bottom: parent.bottom; margins: 14 }
+                                width: parent.width - 28; text: modelData.title; color: "white"; font.pixelSize: 20; font.weight: Font.Bold; wrapMode: Text.WordWrap }
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.album = { kind: "mix", id: modelData.id, title: modelData.title, subtitle: modelData.subtitle || "", c1: parent.gradient.stops[0].color, c2: parent.gradient.stops[1].color } }
                         }
                     }

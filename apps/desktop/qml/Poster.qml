@@ -31,7 +31,9 @@ Item {
             width: visible ? (parent.width - 12) * Math.min(1, p.item.userData.positionMs / p.item.runtimeMs) : 0
         }
     }
-    Text { anchors { top: art.bottom; topMargin: 6 }; width: parent.width; text: p.item.seriesName && p.item.type === "episode" ? p.item.seriesName : (p.item.name || ""); color: Theme.text; font.pixelSize: 13; elide: Text.ElideRight }
-    Text { anchors { top: art.bottom; topMargin: 24 }; width: parent.width; text: p.item.type === "episode" ? (p.item.name || "") : (p.item.year > 0 ? p.item.year : (p.item.albumArtist || "")); color: Theme.dim; font.pixelSize: 12; elide: Text.ElideRight }
+    Text { anchors { top: art.bottom; topMargin: 6 }
+        width: parent.width; text: p.item.seriesName && p.item.type === "episode" ? p.item.seriesName : (p.item.name || ""); color: Theme.text; font.pixelSize: 13; elide: Text.ElideRight }
+    Text { anchors { top: art.bottom; topMargin: 24 }
+        width: parent.width; text: p.item.type === "episode" ? (p.item.name || "") : (p.item.year > 0 ? p.item.year : (p.item.albumArtist || "")); color: Theme.dim; font.pixelSize: 12; elide: Text.ElideRight }
     MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: p.clicked() }
 }

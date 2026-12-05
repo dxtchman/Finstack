@@ -19,7 +19,8 @@ Rectangle {
         smooth: true
     }
     Rectangle { anchors.fill: parent; gradient: Gradient { GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.35) } GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.85) } } }
-    IconButton { anchors { left: parent.left; top: parent.top; margins: 18 }; glyph: "⌄"; size: 44; onClicked: np.close() }
+    IconButton { anchors { left: parent.left; top: parent.top; margins: 18 }
+        glyph: "⌄"; size: 44; onClicked: np.close() }
 
     Row {
         anchors.centerIn: parent

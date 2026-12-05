@@ -31,6 +31,7 @@ Rectangle {
         }
         Text { width: r.width * 0.3; anchors.verticalCenter: parent.verticalCenter; text: r.song.album || ""; color: Theme.dim; font.pixelSize: 13; elide: Text.ElideRight }
     }
-    Text { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }; text: Theme.time(r.song.runtimeMs); color: Theme.dim; font.pixelSize: 12 }
+    Text { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+        text: Theme.time(r.song.runtimeMs); color: Theme.dim; font.pixelSize: 12 }
     MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.play() }
 }

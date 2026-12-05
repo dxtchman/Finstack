@@ -14,7 +14,8 @@ Flickable {
         Glass {
             width: parent.width; height: c1.implicitHeight + 32
             Column {
-                id: c1; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }; spacing: 10
+                id: c1; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
+                    spacing: 10
                 Text { text: "What Finstack calls you"; color: Theme.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                 TextField {
                     width: parent.width; placeholderText: "Your name"
@@ -31,7 +32,8 @@ Flickable {
         Glass {
             width: parent.width; height: c2.implicitHeight + 32
             Column {
-                id: c2; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }; spacing: 10
+                id: c2; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
+                    spacing: 10
                 Text { text: "Music"; color: Theme.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                 CheckBox { text: "Automix: blend every song into the next"; checked: s.automix; onToggled: core.callNow("music.settings.set", { automix: checked }) }
                 CheckBox { text: "Shuffles put songs that mix side by side"; checked: s.automixOrder; onToggled: core.callNow("music.settings.set", { automixOrder: checked }) }
@@ -48,7 +50,8 @@ Flickable {
         Glass {
             width: parent.width; height: c3.implicitHeight + 32
             Column {
-                id: c3; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }; spacing: 10
+                id: c3; anchors { left: parent.left; right: parent.right; top: parent.top; margins: 16 }
+                    spacing: 10
                 Text { text: "Servers"; color: Theme.text; font.pixelSize: 16; font.weight: Font.DemiBold }
                 Repeater {
                     model: win.accounts
