@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
@@ -338,6 +339,12 @@ fun NowPlayingScreen(model: AppModel) {
                 Text(if (hasLyrics) "Lyrics" else "No lyrics", style = MaterialTheme.typography.labelMedium,
                     color = if (showLyrics && hasLyrics) main else theme.textDim.toColor().copy(alpha = if (hasLyrics) 1f else 0.4f),
                     modifier = Modifier.padding(start = 4.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            val singing = music.optDouble("vocals", 1.0) < 0.999
+            val singScope = rememberCoroutineScope()
+            ActionChip(Icons.Filled.Mic, "Sing", on = singing, color = main) {
+                singScope.launch { runCatching { model.core.obj("music.sing", JSONObject().put("on", !singing)) } }
             }
             Spacer(Modifier.weight(1f))
             val sleep = music.optJSONObject("sleep")

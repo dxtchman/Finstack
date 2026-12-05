@@ -120,34 +120,9 @@ fun SoundSettings(model: AppModel) {
         SettingSwitch("Lyrics from LRCLIB", "When your server has none for a song",
             s.optBoolean("onlineLyrics", true)) { model.setMusicSetting("onlineLyrics", it) }
     }
-    SettingsCard {
-        val on = eq.optBoolean("on")
-        SettingSwitch("Equalizer", null, on) { model.setEq("on", it) }
-        if (on) {
-            SettingSlider("Preamp", eq.optDouble("preamp", 0.0).toFloat(), -12f..12f, steps = 47, label = ::decibels) {
-                model.setEq("preamp", it.toDouble())
-            }
-            val bands = eq.optJSONArray("bands")
-            for (i in bandNames.indices) {
-                SettingSlider(bandNames[i], bands?.optDouble(i, 0.0)?.toFloat() ?: 0f, -12f..12f, steps = 47,
-                    label = ::decibels) { v ->
-                    val next = JSONArray()
-                    for (j in bandNames.indices) next.put(if (j == i) v.toDouble() else bands?.optDouble(j, 0.0) ?: 0.0)
-                    model.setEq("bands", next)
-                }
-            }
-            SettingSlider("Bass", eq.optDouble("bass", 0.0).toFloat(), -12f..12f, steps = 47, label = ::decibels) {
-                model.setEq("bass", it.toDouble())
-            }
-            SettingSlider("Treble", eq.optDouble("treble", 0.0).toFloat(), -12f..12f, steps = 47, label = ::decibels) {
-                model.setEq("treble", it.toDouble())
-            }
-            TextButton(onClick = {
-                model.setSound("eq", JSONObject().put("on", true).put("preamp", 0).put("bass", 0).put("treble", 0)
-                    .put("bands", JSONArray(List(bandNames.size) { 0 })))
-            }) { Text("Reset to flat", color = LocalTheme.current.accent.toColor()) }
-        }
-    }
+    EqCard(model)
+    CorrectionCard(model)
+    SingCard(model)
     SettingsCard {
         SettingSlider("Balance", sound.optDouble("balance", 0.0).toFloat(), -1f..1f, steps = 19, label = {
             when {
@@ -200,7 +175,7 @@ fun MusicLibrarySettings(model: AppModel) {
     }
 }
 
-private fun decibels(v: Float): String = when {
+internal fun decibels(v: Float): String = when {
     v > 0.05f -> String.format(Locale.US, "+%.1f dB", v)
     v < -0.05f -> String.format(Locale.US, "%.1f dB", v)
     else -> "0 dB"
@@ -209,7 +184,7 @@ private fun decibels(v: Float): String = when {
 // ---------------------------------------------------------------- the pieces
 
 @Composable
-private fun SettingsCard(content: @Composable () -> Unit) {
+internal fun SettingsCard(content: @Composable () -> Unit) {
     val theme = LocalTheme.current
     Surface(color = theme.surface.toColor(), shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(8f).dp)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -220,7 +195,7 @@ private fun SettingsCard(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun <T> SettingChoice(title: String, value: T, options: List<Pair<T, String>>, detail: String? = null,
+internal fun <T> SettingChoice(title: String, value: T, options: List<Pair<T, String>>, detail: String? = null,
                               onPick: (T) -> Unit) {
     val theme = LocalTheme.current
     var open by remember { mutableStateOf(false) }
@@ -248,7 +223,7 @@ private fun <T> SettingChoice(title: String, value: T, options: List<Pair<T, Str
 }
 
 @Composable
-private fun SettingSwitch(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SettingSwitch(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     val theme = LocalTheme.current
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -267,7 +242,7 @@ private fun SettingSwitch(title: String, detail: String?, checked: Boolean, onCh
 
 /** A slider that moves freely and tells the core only when it's let go. */
 @Composable
-private fun SettingSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int,
+internal fun SettingSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int,
                           label: (Float) -> String, onDone: (Float) -> Unit) {
     val theme = LocalTheme.current
     var moving by remember { mutableStateOf(false) }
