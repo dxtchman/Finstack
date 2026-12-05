@@ -6,6 +6,8 @@
 #include "finstack/error.hpp"
 #include "finstack/theme.hpp"
 #include "finstack/url.hpp"
+#include "../../core/src/lyrics.hpp"
+#include "../../core/src/palette.hpp"
 
 using namespace finstack;
 
@@ -96,7 +98,7 @@ TEST_CASE("tabForCollection") {
 
 TEST_CASE("Database migrations and queries") {
     Database db(":memory:");
-    CHECK(db.schemaVersion() == 3);
+    CHECK(db.schemaVersion() == 4);
     db.run("INSERT INTO settings(key, value) VALUES(?, ?)", {"a", "1"});
     auto rows = db.query("SELECT value FROM settings WHERE key = ?", {"a"});
     REQUIRE(rows.size() == 1);
@@ -181,4 +183,41 @@ TEST_CASE("discoverServer tries the likely addresses") {
         CHECK(e.code() == ErrorCode::Network);
     }
     CHECK_THROWS_AS(discoverServer(server, id, "   "), Error);
+}
+
+TEST_CASE("LRC: timings, word cues, offsets, credits and plain words") {
+    using finstack::lyrics::parse;
+    auto lines = parse("[ti:Song]\n[offset:+500]\n[00:12.34]First <00:13.00>line\n[00:05.1][00:20.00]Twice\n"
+                       "Lyrics by: Someone\n[00:30.000]&quot;Quoted&quot; &amp; done");
+    REQUIRE(lines.size() == 4);
+    CHECK(lines[0].timeMs == 4600);  // 5.1 s, 500 ms sooner
+    CHECK(lines[0].text == "Twice");
+    CHECK(lines[1].timeMs == 11840);
+    CHECK(lines[1].text == "First line");
+    REQUIRE(lines[1].cues.size() == 1);
+    CHECK(lines[1].cues[0].pos == 6);
+    CHECK(lines[1].cues[0].timeMs == 12500);
+    CHECK(lines[2].timeMs == 19500);
+    CHECK(lines[3].text == "\"Quoted\" & done");
+    CHECK(finstack::lyrics::isTimed("[01:02.03]x"));
+    CHECK_FALSE(finstack::lyrics::isTimed("just words"));
+    auto plain = parse("\nJust the words\n\nSecond verse\n\n");
+    REQUIRE(plain.size() == 3);
+    CHECK(plain[0].timeMs == -1);
+    CHECK(plain[2].text == "Second verse");
+}
+
+TEST_CASE("colours from a cover: the vivid one first, lifted when dark, never all alike") {
+    using finstack::palette::pick;
+    std::vector<uint32_t> cover(1000, 0xff202020u);              // mostly dark grey
+    for (int i = 0; i < 300; i++) cover[i] = 0xffe02020u;        // a red patch
+    for (int i = 300; i < 450; i++) cover[i] = 0xff2040e0u;      // and a blue one
+    auto colors = pick(cover);
+    REQUIRE(colors.size() == 2);
+    CHECK(colors[0] == "#ee8484");  // the red, lifted: it is dark by luminance
+    CHECK(colors[1] != colors[0]);
+    auto one = pick(std::vector<uint32_t>(100, 0xff10a010u));    // one green: its neighbours join it
+    CHECK(one.size() == 3);
+    CHECK(pick({}).empty());
+    CHECK(pick(std::vector<uint32_t>(10, 0x00ffffffu)).empty()); // all see-through
 }

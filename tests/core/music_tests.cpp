@@ -416,6 +416,46 @@ TEST_CASE("playlists: copied with the library, made and changed on the server") 
     CHECK(f.fail("music.playlist", f.with({{"id", id}}))["code"] == "not_found");
 }
 
+TEST_CASE("now playing: lyrics from the server or LRCLIB, the analyzer's waveforms") {
+    MusicFixture f;
+    f.server.analyzer = true;
+    REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
+
+    // The server's own lyrics, timed, with a word cue.
+    Json server = f.ok("music.lyrics", f.with({{"id", "song-0101"}}));
+    CHECK(server["source"] == "server");
+    CHECK(server["timed"] == true);
+    REQUIRE(server["lines"].size() == 2);
+    CHECK(server["lines"][0]["timeMs"] == 1000);
+    CHECK(server["lines"][1]["text"] == "General Kenobi");
+    CHECK(server["lines"][1]["cues"][0]["pos"] == 8);
+
+    // None on the server: LRCLIB's, kept so the next time doesn't ask again.
+    Json lrclib = f.ok("music.lyrics", f.with({{"id", "song-0102"}}));
+    CHECK(lrclib["source"] == "lrclib");
+    CHECK(lrclib["lines"][0]["text"] == "From LRCLIB");
+    const int asks = f.server.lrclibAsks;
+    CHECK(f.ok("music.lyrics", f.with({{"id", "song-0102"}}))["lines"].size() == 2);
+    CHECK(f.server.lrclibAsks == asks);
+
+    // Nowhere: none, remembered for a week.
+    Json none = f.ok("music.lyrics", f.with({{"id", "song-0103"}}));
+    CHECK(none["lines"].empty());
+    const int before = f.server.lrclibAsks;
+    f.ok("music.lyrics", f.with({{"id", "song-0103"}}));
+    CHECK(f.server.lrclibAsks == before);
+
+    // The analyzer's waveform: the song's 140 bytes, asked for by range, then kept.
+    Json wave = f.ok("music.waveform", f.with({{"id", "song-0102"}}));
+    REQUIRE(wave["bars"].is_array());
+    CHECK(wave["bars"].size() == 140);
+    CHECK(wave["bars"][0] == 1.0);
+    CHECK(f.ok("music.waveform", f.with({{"id", "song-0201"}}))["bars"].is_null());  // not measured
+    // A second copy of the library sends the ETag; the unchanged file isn't read again.
+    f.ok("music.sync", f.with({}));
+    CHECK(f.ok("music.waveform", f.with({{"id", "song-0102"}}))["bars"].size() == 140);
+}
+
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
 
 namespace {

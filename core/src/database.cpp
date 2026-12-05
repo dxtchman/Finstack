@@ -129,6 +129,32 @@ const char* const kMigrations[] = {
         );
         DELETE FROM music_sync;
     )sql",
+    // 4: lyrics found for songs, the music analyzer's measurements (tempo, energy, beats, where each song's
+    // waveform is) and the waveforms fetched.
+    R"sql(
+        CREATE TABLE music_lyrics (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            song_id    TEXT NOT NULL,
+            text       TEXT NOT NULL,
+            timed      INTEGER NOT NULL,
+            source     TEXT NOT NULL,
+            fetched_at INTEGER NOT NULL,
+            PRIMARY KEY (account_id, song_id)
+        );
+        CREATE TABLE music_analysis (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            song_id    TEXT NOT NULL,
+            json       TEXT NOT NULL,
+            wave       INTEGER NOT NULL,
+            PRIMARY KEY (account_id, song_id)
+        );
+        CREATE TABLE music_waves (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            song_id    TEXT NOT NULL,
+            bars       TEXT NOT NULL,
+            PRIMARY KEY (account_id, song_id)
+        );
+    )sql",
 };
 
 class Stmt {

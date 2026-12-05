@@ -63,6 +63,8 @@ add_library(finstack_core STATIC
     src/jellyfin.cpp
     src/subsonic.cpp
     src/plex.cpp
+    src/lyrics.cpp
+    src/palette.cpp
     src/media.cpp
     src/media_commands.cpp
     src/music_commands.cpp

@@ -87,6 +87,9 @@ private:
         std::unique_ptr<Connector> connector;
     };
     Open open(const std::string& accountId);
+    Json songLyrics(const std::string& accountId, const std::string& songId);
+    Json songWaveform(const std::string& accountId, const std::string& songId);
+    void syncAnalysis(Open& o);
     std::optional<Library> cachedLibrary(const std::string& accountId, const std::string& libraryId);
 
     HttpTransport& http();

@@ -76,6 +76,8 @@ struct FakeJellyfin : finstack::HttpTransport {
         {"pl-road", {"Road trip", {"e1:song-0101", "e2:song-0205", "e3:song-0101"}}},
         {"pl-calm", {"Calm", {"e4:song-0303"}}}};
     int nextEntry = 10;
+    bool analyzer = false;             // the server offers the music analyzer's results at /jellywave/
+    int lrclibAsks = 0;                // requests that reached LRCLIB
     std::vector<finstack::HttpRequest> seen;
     std::mutex mutex;
 
@@ -83,6 +85,16 @@ struct FakeJellyfin : finstack::HttpTransport {
         std::lock_guard<std::mutex> lock(mutex);
         seen.push_back(r);
         finstack::HttpResponse out;
+        // ---- LRCLIB (a different host, no token): timed lyrics for song-0102 only
+        if (startsWith(r.url, "https://lrclib.net/api/")) {
+            lrclibAsks++;
+            if (r.url.find("track_name=Song%2001-02") != std::string::npos && startsWith(r.url, "https://lrclib.net/api/get"))
+                return reply(200, finstack::Json{{"trackName", "Song 01-02"}, {"artistName", "Artist 1"},
+                                                 {"syncedLyrics", "[00:01.00]From LRCLIB\n[00:02.50]Second line"}}.dump());
+            if (startsWith(r.url, "https://lrclib.net/api/search")) return reply(200, "[]");
+            return reply(404, "");
+        }
+
         if (offline || !startsWith(r.url, base)) {
             out.error = "Could not establish connection";
             return out;
@@ -126,6 +138,29 @@ struct FakeJellyfin : finstack::HttpTransport {
 
         // ---- everything else needs the token
         if (tokenRevoked || authToken(r) != kToken) return reply(401, "");
+        if (path == "/jellywave/analysis.json") {
+            if (!analyzer) return reply(404, "");
+            for (const auto& [k, v] : r.headers)
+                if (k == "If-None-Match" && v == "\"v1\"") return reply(304, "");
+            finstack::HttpResponse a = reply(200, finstack::Json{{"version", 1}, {"waves", "waves-0123456789abcdef.bin"}, {"bars", 140},
+                {"songs", {{"song-0101", {120, 0.5, 500, 10, 0}}, {"song-0102", {90, 0.3, 666, 20, 1}}}}}.dump());
+            a.headers.emplace_back("ETag", "\"v1\"");
+            return a;
+        }
+        if (path == "/jellywave/waves-0123456789abcdef.bin") {
+            std::string range;
+            for (const auto& [k, v] : r.headers)
+                if (k == "Range") range = v;
+            if (range != "bytes=140-279") return reply(200, std::string(280, 'x'));
+            finstack::HttpResponse w = reply(206, std::string(140, static_cast<char>(255)));
+            return w;
+        }
+        if (startsWith(path, "/Audio/") && path.size() > 14 && path.substr(path.size() - 7) == "/Lyrics") {
+            if (path != "/Audio/song-0101/Lyrics") return reply(404, "");
+            return reply(200, finstack::Json{{"Lyrics", finstack::Json::array({
+                {{"Text", "Hello there"}, {"Start", 10000000}},
+                {{"Text", "General Kenobi"}, {"Start", 35000000}, {"Cues", finstack::Json::array({{{"Position", 8}, {"Start", 36000000}}})}}})}}.dump());
+        }
         if (path == "/Sessions/Logout") return reply(204, "");
         if (startsWith(path, "/Sessions/Playing")) return reply(204, "");
 

@@ -801,4 +801,73 @@ void MusicLibrary::played(const std::string& accountId, const std::string& songI
     });
 }
 
+// ---------------------------------------------------------------- lyrics, analysis and waveforms
+
+Json MusicLibrary::song(const std::string& accountId, const std::string& id) {
+    const auto rows = db_.query("SELECT json FROM music_songs WHERE account_id = ? AND id = ?", {accountId, id});
+    return rows.empty() ? Json(nullptr) : parsed(text(rows[0], 0));
+}
+
+Json MusicLibrary::savedLyrics(const std::string& accountId, const std::string& songId) {
+    const auto rows = db_.query("SELECT text, timed, source, fetched_at FROM music_lyrics WHERE account_id = ? AND "
+                                "song_id = ?",
+                                {accountId, songId});
+    if (rows.empty()) return nullptr;
+    return Json{{"text", text(rows[0], 0)}, {"timed", integer(rows[0], 1) != 0}, {"source", text(rows[0], 2)},
+                {"fetchedAt", integer(rows[0], 3)}};
+}
+
+void MusicLibrary::saveLyrics(const std::string& accountId, const std::string& songId, const std::string& lyricsText,
+                              bool timed, const std::string& source) {
+    db_.run("INSERT OR REPLACE INTO music_lyrics (account_id, song_id, text, timed, source, fetched_at) VALUES "
+            "(?, ?, ?, ?, ?, ?)",
+            {accountId, songId, lyricsText, static_cast<int64_t>(timed ? 1 : 0), source,
+             static_cast<int64_t>(nowSeconds())});
+}
+
+int MusicLibrary::storeAnalysis(const std::string& accountId, const Json& analysis) {
+    const auto songs = analysis.find("songs");
+    if (songs == analysis.end() || !songs->is_object()) return 0;
+    int count = 0;
+    db_.transaction([&] {
+        db_.run("DELETE FROM music_analysis WHERE account_id = ?", {accountId});
+        for (const auto& [id, values] : songs->items()) {
+            if (!values.is_array() || values.size() < 4) continue;
+            const int64_t wave = values.size() > 4 && values[4].is_number_integer() ? values[4].get<int64_t>() : -1;
+            Json kept = Json::array({values[0], values[1], values[2], values[3]});
+            db_.run("INSERT INTO music_analysis (account_id, song_id, json, wave) VALUES (?, ?, ?, ?)",
+                    {accountId, id, kept.dump(), wave});
+            count++;
+        }
+    });
+    return count;
+}
+
+int MusicLibrary::waveRecord(const std::string& accountId, const std::string& songId) {
+    const auto rows = db_.query("SELECT wave FROM music_analysis WHERE account_id = ? AND song_id = ?", {accountId, songId});
+    return rows.empty() ? -1 : static_cast<int>(integer(rows[0], 0));
+}
+
+std::vector<double> MusicLibrary::savedWave(const std::string& accountId, const std::string& songId) {
+    const auto rows = db_.query("SELECT bars FROM music_waves WHERE account_id = ? AND song_id = ?", {accountId, songId});
+    std::vector<double> out;
+    if (rows.empty()) return out;
+    const std::string hex = text(rows[0], 0);
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+        const int v = std::stoi(hex.substr(i, 2), nullptr, 16);
+        out.push_back(std::max(0.04, v / 255.0));
+    }
+    return out;
+}
+
+void MusicLibrary::saveWave(const std::string& accountId, const std::string& songId, const std::string& bytes) {
+    static const char* digits = "0123456789abcdef";
+    std::string hex;
+    for (unsigned char b : bytes) {
+        hex += digits[b >> 4];
+        hex += digits[b & 0xf];
+    }
+    db_.run("INSERT OR REPLACE INTO music_waves (account_id, song_id, bars) VALUES (?, ?, ?)", {accountId, songId, hex});
+}
+
 } // namespace finstack

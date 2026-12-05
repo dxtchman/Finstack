@@ -13,6 +13,7 @@
 #include "finstack/json.hpp"
 #include "finstack/log.hpp"
 #include "finstack/url.hpp"
+#include "lyrics.hpp"
 
 namespace finstack {
 namespace {
@@ -631,6 +632,29 @@ public:
     void deletePlaylist(const Session& session, const std::string& playlistId) override {
         HttpResponse r = send(session, "DELETE", "/Items/" + urlEncode(playlistId));
         check(r, "the playlist");
+    }
+
+    // ---------------------------------------------------------------- lyrics and the companion
+
+    std::string lyrics(const Session& session, const std::string& songId) override {
+        if (session.server.kind == ServerKind::Emby) return {};  // Emby keeps lyrics as subtitle streams
+        HttpResponse r = send(session, "GET", "/Audio/" + urlEncode(songId) + "/Lyrics");
+        if (r.status == 404) return {};
+        check(r, "the lyrics");
+        try {
+            return lyrics::fromJellyfin(Json::parse(r.body));
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    HttpResponse companion(const Session& session, const std::string& path, const Headers& extra) override {
+        HttpRequest req;
+        req.url = joinUrl(session.server.url, path);
+        req.headers = authHeaders(session.server.kind, session.token);
+        for (const auto& h : extra) req.headers.push_back(h);
+        req.timeoutMs = kLeanTimeoutMs;
+        return http_.send(req);
     }
 
     // ---------------------------------------------------------------- playback

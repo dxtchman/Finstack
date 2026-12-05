@@ -32,7 +32,9 @@ Rules for the port:
    - Smart lists: Favorites, Recently added, Recently played, Most played, Downloaded.
    - Favorites both ways, plays reported to the server.
    - The Music tab usable while the library copies.
-3. **Now playing as Sonica has it.**
+3. **Now playing as Sonica has it** (built: the cover's colours, swipe the cover or mini player, synced lyrics with
+   tap-to-seek, the analyzer's waveform. On the phone, the colours, lyrics and playback work; the waveform didn't
+   show yet, and its log line says why).
    - Tinted by the album art (the colour is picked in the core).
    - Swipe to change songs.
    - Synced lyrics: the server's first, then LRCLIB, with tap-to-seek.

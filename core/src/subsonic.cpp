@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <climits>
+#include <cstdio>
 
 #include "finstack/connector.hpp"
 #include "finstack/error.hpp"
@@ -291,6 +292,34 @@ public:
 
     void deletePlaylist(const Session& session, const std::string& playlistId) override {
         call(session, "deletePlaylist", Params().add("id", playlistId));
+    }
+
+    // ---------------------------------------------------------------- lyrics
+
+    // OpenSubsonic's getLyricsBySongId (timed when the server has timings); older servers have none.
+    std::string lyrics(const Session& session, const std::string& songId) override {
+        Json r;
+        try {
+            r = call(session, "getLyricsBySongId", Params().add("id", songId));
+        } catch (const Error& e) {
+            if (e.code() == ErrorCode::Network || e.code() == ErrorCode::Auth) throw;
+            return {};
+        }
+        for (const Json& l : arr(obj(r, "lyricsList"), "structuredLyrics")) {
+            const bool synced = l.value("synced", false);
+            std::string out;
+            for (const Json& line : arr(l, "line")) {
+                if (synced) {
+                    const long long ms = n(line, "start");
+                    char buf[32];
+                    std::snprintf(buf, sizeof buf, "[%02lld:%02lld.%02lld]", ms / 60000, ms / 1000 % 60, ms % 1000 / 10);
+                    out += buf;
+                }
+                out += s(line, "value") + "\n";
+            }
+            if (!out.empty()) return out;
+        }
+        return {};
     }
 
     // ---------------------------------------------------------------- playback

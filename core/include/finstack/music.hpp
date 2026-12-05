@@ -76,6 +76,22 @@ public:
     void setFavorite(const std::string& accountId, const std::string& id, bool favorite);
     void played(const std::string& accountId, const std::string& songId);
 
+    // A song from the copy, or null.
+    Json song(const std::string& accountId, const std::string& id);
+
+    // Lyrics kept from an earlier lookup: {text, timed, source, fetchedAt}, or null.
+    Json savedLyrics(const std::string& accountId, const std::string& songId);
+    void saveLyrics(const std::string& accountId, const std::string& songId, const std::string& text, bool timed,
+                    const std::string& source);
+
+    // The analyzer's analysis.json for this account's server, replacing what was kept. Returns how many songs.
+    int storeAnalysis(const std::string& accountId, const Json& analysis);
+    // Where this song's waveform is in the analyzer's waves file (a record number), or -1.
+    int waveRecord(const std::string& accountId, const std::string& songId);
+    // A waveform kept from earlier (140 values, 0.04 to 1), or empty.
+    std::vector<double> savedWave(const std::string& accountId, const std::string& songId);
+    void saveWave(const std::string& accountId, const std::string& songId, const std::string& bytes);
+
     // How long the copy waits before asking again for a page that got no answer; each pause after is twice as
     // long, five pauses in all (then it gives up). Tests make it short.
     void setRetryDelay(std::chrono::milliseconds first) { retryDelay_ = first; }

@@ -103,6 +103,14 @@ public:
                                     const std::vector<std::string>& entryIds);
     virtual void deletePlaylist(const Session& session, const std::string& playlistId);
 
+    // ---------------------------------------------------------------- lyrics and the companion
+
+    // A song's lyrics as the server has them, as LRC text (timed when it can be); "" when it has none.
+    virtual std::string lyrics(const Session& session, const std::string& songId);
+    // A GET on the server's address for the PC companion's files (the music analyzer's results at /jellywave/),
+    // signed in as the account. Servers without one answer 404.
+    virtual HttpResponse companion(const Session& session, const std::string& path, const Headers& extra);
+
     // ---------------------------------------------------------------- playback
 
     virtual PlaybackInfo playbackInfo(const Session& session, const PlaybackRequest& request);

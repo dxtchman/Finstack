@@ -1,10 +1,13 @@
 // The music commands: the library copy (sync, lists, details, search), the queue and the player, and the audio
 // settings. See docs/core-commands.md.
+#include <cctype>
 #include <chrono>
 
 #include "finstack/core.hpp"
 #include "finstack/error.hpp"
 #include "finstack/log.hpp"
+#include "lyrics.hpp"
+#include "palette.hpp"
 #include "params.hpp"
 
 namespace finstack {
@@ -130,13 +133,15 @@ void Core::registerMusicCommands() {
                 throw Error(e.code(), "Couldn't copy " + l.name + ": " + e.what(), e.httpStatus());
             }
         }
-        // The playlists come along; a problem there doesn't spoil the library copy.
+        // The playlists come along, and the music analyzer's measurements when the server has them; a problem
+        // with either doesn't spoil the library copy.
         if (only.empty()) {
             try {
                 musicLibrary_->syncPlaylists(*o.connector, o.session, accountId);
             } catch (const Error& e) {
                 log::warn("music", std::string("Couldn't copy the playlists: ") + e.what());
             }
+            syncAnalysis(o);
         }
         return musicLibrary_->status(accountId);
     };
@@ -225,6 +230,18 @@ void Core::registerMusicCommands() {
         o.connector->deletePlaylist(o.session, id);
         musicLibrary_->forgetPlaylist(accountId, id);
         return Json::object();
+    };
+    // ---- now playing: lyrics, the waveform, the cover's colours
+    commands_["music.lyrics"] = [this](const Json& p) { return songLyrics(requireString(p, "accountId"), requireString(p, "id")); };
+    commands_["music.waveform"] = [this](const Json& p) {
+        return songWaveform(requireString(p, "accountId"), requireString(p, "id"));
+    };
+    commands_["music.palette"] = [](const Json& p) {
+        std::vector<uint32_t> pixels;
+        if (auto it = p.find("pixels"); it != p.end() && it->is_array())
+            for (const Json& v : *it)
+                if (v.is_number_integer()) pixels.push_back(static_cast<uint32_t>(v.get<int64_t>()));
+        return Json{{"colors", palette::pick(pixels)}};
     };
     commands_["music.search"] = [this](const Json& p) {
         return musicLibrary_->search(requireString(p, "accountId"), requireString(p, "query"),
@@ -336,6 +353,134 @@ void Core::registerMusicCommands() {
         }
         return s.toJson();
     };
+}
+
+} // namespace finstack
+
+namespace finstack {
+
+namespace {
+
+constexpr long long kLyricsRetrySeconds = 7 * 24 * 3600;  // words-only and "none" are asked about again weekly
+
+long long nowSecs() {
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+Json lyricsReply(const std::string& text, const std::string& source) {
+    const auto lines = lyrics::parse(text);
+    const bool timed = !lines.empty() && lines.front().timeMs >= 0;
+    return Json{{"lines", lyrics::toJson(lines)}, {"timed", timed}, {"source", lines.empty() ? "" : source}};
+}
+
+} // namespace
+
+// The server's lyrics first; then LRCLIB, as the Sonica app does (timed beats words-only). What's found is kept,
+// and words-only or nothing is looked for again after a week.
+Json Core::songLyrics(const std::string& accountId, const std::string& songId) {
+    Json saved = musicLibrary_->savedLyrics(accountId, songId);
+    const bool fresh = saved.is_object() && nowSecs() - saved["fetchedAt"].get<long long>() < kLyricsRetrySeconds;
+    if (saved.is_object() && (saved["timed"].get<bool>() || fresh))
+        return lyricsReply(saved["text"].get<std::string>(), saved["source"].get<std::string>());
+
+    std::string plain, plainSource;
+    try {
+        Open o = open(accountId);
+        const std::string fromServer = o.connector->lyrics(o.session, songId);
+        if (lyrics::isTimed(fromServer)) {
+            musicLibrary_->saveLyrics(accountId, songId, fromServer, true, "server");
+            return lyricsReply(fromServer, "server");
+        }
+        if (!fromServer.empty()) plain = fromServer, plainSource = "server";
+    } catch (const Error& e) {
+        log::debug("music", std::string("No lyrics from the server: ") + e.what());
+    }
+    if (plain.empty() && saved.is_object()) plain = saved["text"].get<std::string>(), plainSource = saved["source"].get<std::string>();
+
+    const Json song = musicLibrary_->song(accountId, songId);
+    if (song.is_object() && getSetting("music.settings", Json::object()).value("onlineLyrics", true)) {
+        std::string artist;
+        for (const auto& a : song.value("artists", Json::array())) {
+            if (!artist.empty()) artist += ", ";
+            artist += a.value("name", std::string());
+        }
+        try {
+            const std::string found = lyrics::fromLrclib(http(), song.value("name", std::string()), artist,
+                                                         song.value("albumArtist", std::string()),
+                                                         song.value("album", std::string()), song.value("runtimeMs", int64_t{0}));
+            if (lyrics::isTimed(found) || (plain.empty() && !found.empty())) {
+                musicLibrary_->saveLyrics(accountId, songId, found, lyrics::isTimed(found), "lrclib");
+                return lyricsReply(found, "lrclib");
+            }
+            if (found.empty() && plain.empty()) musicLibrary_->saveLyrics(accountId, songId, "", false, "");
+        } catch (const Error& e) {
+            // Network trouble: nothing is remembered, so it's tried again next time.
+            log::debug("music", std::string("LRCLIB: ") + e.what());
+        }
+    }
+    if (!plain.empty()) musicLibrary_->saveLyrics(accountId, songId, plain, false, plainSource);
+    return lyricsReply(plain, plainSource);
+}
+
+// The song's waveform: kept from earlier, or its 140 bytes from the analyzer's waves file on the server.
+Json Core::songWaveform(const std::string& accountId, const std::string& songId) {
+    std::vector<double> bars = musicLibrary_->savedWave(accountId, songId);
+    if (bars.empty()) {
+        const int record = musicLibrary_->waveRecord(accountId, songId);
+        const Json kept = getSetting("music.analysis." + accountId, Json::object());
+        const std::string file = kept.value("waves", std::string());
+        const int count = kept.value("bars", 0);
+        if (record >= 0 && !file.empty() && count > 0) {
+            Open o = open(accountId);
+            const long long start = static_cast<long long>(record) * count;
+            HttpResponse r = o.connector->companion(
+                o.session, "/jellywave/" + file,
+                {{"Range", "bytes=" + std::to_string(start) + "-" + std::to_string(start + count - 1)}});
+            // Only the exact piece will do (a server that ignores Range sends the whole file).
+            if (r.status != 206 || static_cast<int>(r.body.size()) != count)
+                log::info("music", "No waveform for " + songId + ": the server answered " + std::to_string(r.status) +
+                                       " with " + std::to_string(r.body.size()) + " bytes" +
+                                       (r.error.empty() ? "" : " (" + r.error + ")"));
+            if (r.status == 206 && static_cast<int>(r.body.size()) == count) {
+                musicLibrary_->saveWave(accountId, songId, r.body);
+                bars = musicLibrary_->savedWave(accountId, songId);
+            }
+        }
+    }
+    if (bars.empty() && musicLibrary_->waveRecord(accountId, songId) < 0)
+        log::debug("music", "No waveform for " + songId + ": the music analyzer hasn't measured it");
+    return Json{{"bars", bars.empty() ? Json(nullptr) : Json(bars)}};
+}
+
+// The music analyzer's analysis.json (tempo, energy, beats and where each waveform is), when the server offers it
+// to signed-in users. Asked for with the last ETag, so an unchanged file costs one small answer.
+void Core::syncAnalysis(Open& o) {
+    const std::string key = "music.analysis." + o.account.id;
+    Json kept = getSetting(key, Json::object());
+    Headers extra;
+    if (const std::string etag = kept.value("etag", std::string()); !etag.empty()) extra.emplace_back("If-None-Match", etag);
+    HttpResponse r;
+    try {
+        r = o.connector->companion(o.session, "/jellywave/analysis.json", extra);
+    } catch (const Error&) {
+        return;
+    }
+    if (r.status == 304 || !r.ok()) return;
+    try {
+        const Json analysis = Json::parse(r.body);
+        if (analysis.value("version", 0) != 1) return;
+        const int songs = musicLibrary_->storeAnalysis(o.account.id, analysis);
+        std::string waves = analysis.value("waves", std::string());
+        // Only a file name that's safe to put in an address.
+        bool safe = waves.rfind("waves-", 0) == 0 && waves.size() < 64;
+        for (char c : waves)
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '.') safe = false;
+        setSetting(key, Json{{"etag", r.header("ETag")}, {"waves", safe ? waves : ""}, {"bars", analysis.value("bars", 0)},
+                             {"songs", songs}});
+        log::info("music", "The music analyzer's results: " + std::to_string(songs) + " songs");
+    } catch (const std::exception& e) {
+        log::warn("music", std::string("Couldn't read the music analyzer's results: ") + e.what());
+    }
 }
 
 } // namespace finstack

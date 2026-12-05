@@ -292,6 +292,12 @@ void Connector::removeFromPlaylist(const Session&, const std::string&, const std
     throw unsupported("change playlists");
 }
 void Connector::deletePlaylist(const Session&, const std::string&) { throw unsupported("delete playlists"); }
+std::string Connector::lyrics(const Session&, const std::string&) { return {}; }
+HttpResponse Connector::companion(const Session&, const std::string&, const Headers&) {
+    HttpResponse r;
+    r.status = 404;
+    return r;
+}
 PlaybackInfo Connector::playbackInfo(const Session&, const PlaybackRequest&) { throw unsupported("play this"); }
 void Connector::report(const Session&, const PlaybackReport&) {}
 
