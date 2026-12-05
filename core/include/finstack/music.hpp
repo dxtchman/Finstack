@@ -27,6 +27,10 @@ Json songJson(const MediaItem& song);
 
 // ---------------------------------------------------------------- the library copy
 
+namespace mixes {
+struct Inputs;
+}
+
 class MusicLibrary {
 public:
     explicit MusicLibrary(Database& db) : db_(db) {}
@@ -75,6 +79,20 @@ public:
     // Keeps the copy in step after the server was told.
     void setFavorite(const std::string& accountId, const std::string& id, bool favorite);
     void played(const std::string& accountId, const std::string& songId);
+
+    // The listening log: a song heard (finished, or how far it got before a skip).
+    void recordListen(const std::string& accountId, const std::string& songId, int64_t playedMs, int64_t durationMs,
+                      bool finished);
+    // What not to play: kind "song" or "artist".
+    void block(const std::string& accountId, const std::string& kind, const std::string& id, const std::string& name);
+    void unblock(const std::string& accountId, const std::string& kind, const std::string& id);
+    Json blocked(const std::string& accountId);
+
+    // For You's inputs: every song (with its album's year and the analyzer's tempo and energy), the listening log
+    // oldest first, the blocked songs and artists, and the songs played lately (newest first).
+    void mixInputs(const std::string& accountId, mixes::Inputs& out);
+    // Songs from the copy in this order (the ones missing are left out).
+    Json songsById(const std::string& accountId, const std::vector<std::string>& ids);
 
     // A song from the copy, or null.
     Json song(const std::string& accountId, const std::string& id);
@@ -207,12 +225,18 @@ struct MusicSettings {
 // What the music player needs from the core.
 struct MusicHost {
     std::function<PlaybackInfo(const std::string& accountId, const std::string& itemId, int64_t startMs)> playbackInfo;
+    // The song's file straight away, without asking the server first; nothing when it has to be asked (a bit-rate
+    // cap, or a server that needs it).
+    std::function<std::optional<PlaybackInfo>(const std::string& accountId, const std::string& itemId)> quickStream;
     std::function<void(const std::string& accountId, const PlaybackReport& report)> report;
     std::function<std::unique_ptr<ByteStream>(const std::string& url, const Headers& headers)> openStream;
     std::function<void(const std::string& type, const Json& data)> emit;
     std::function<void(const Json& saved)> saveQueue;
     // A song played to its end (for the copy's play counts and Recently played).
     std::function<void(const std::string& accountId, const std::string& itemId)> played;
+    // Every song heard, played through or not: how far it got, of how long (for the listening log).
+    std::function<void(const std::string& accountId, const std::string& itemId, int64_t playedMs, int64_t durationMs,
+                       bool finished)> listened;
 };
 
 class MusicPlayer {

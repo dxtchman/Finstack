@@ -13,6 +13,7 @@ namespace {
 
 const char* kTag = "stream";
 constexpr long long kSkipAhead = 512 * 1024;  // hops forward shorter than this read through instead of reopening
+constexpr size_t kHistory = 4 * 1024 * 1024;   // the last bytes read are kept: a hop back is read from memory
 constexpr int kRetries = 2;                   // reopens after a dropped connection
 constexpr int kOpenTimeoutMs = 20000;
 
@@ -118,6 +119,15 @@ bool ByteStream::reopen(long long offset) {
 
 long long ByteStream::read(void* buf, size_t n) {
     if (n == 0) return 0;
+    // A hop back into what was just read (a decoder looking around while it seeks): no new request.
+    const long long histEnd = histStart_ + static_cast<long long>(history_.size());
+    if (position_ >= histStart_ && position_ < histEnd && position_ != sourceAt_) {
+        const size_t from = static_cast<size_t>(position_ - histStart_);
+        const size_t take = std::min(n, history_.size() - from);
+        std::memcpy(buf, history_.data() + from, take);
+        position_ += static_cast<long long>(take);
+        return static_cast<long long>(take);
+    }
     std::vector<char> scratch;
     int retries = kRetries;
     while (true) {
@@ -158,6 +168,17 @@ long long ByteStream::read(void* buf, size_t n) {
 
         const long long got = source_->read(buf, n);
         if (got > 0) {
+            // Kept for hops back: appended when it follows on, started afresh when it doesn't.
+            if (position_ != histStart_ + static_cast<long long>(history_.size())) {
+                history_.clear();
+                histStart_ = position_;
+            }
+            history_.append(static_cast<const char*>(buf), static_cast<size_t>(got));
+            if (history_.size() > kHistory + kHistory / 4) {
+                const size_t drop = history_.size() - kHistory;
+                history_.erase(0, drop);
+                histStart_ += static_cast<long long>(drop);
+            }
             position_ += got;
             sourceAt_ += got;
             return got;

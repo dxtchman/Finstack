@@ -68,6 +68,8 @@ public:
     const std::string& url() const { return url_; }
 
 private:
+    std::string history_;      // the last bytes read (up to 4 MB), from histStart_
+    long long histStart_ = 0;
     bool reopen(long long offset);
     void setError(const std::string& e);
 

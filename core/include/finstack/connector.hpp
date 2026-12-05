@@ -103,6 +103,9 @@ public:
                                     const std::vector<std::string>& entryIds);
     virtual void deletePlaylist(const Session& session, const std::string& playlistId);
 
+    // The server's own mix of songs like this song, album, artist or genre (Instant mix); empty when it has none.
+    virtual std::vector<MediaItem> instantMix(const Session& session, const std::string& id, int limit);
+
     // ---------------------------------------------------------------- lyrics and the companion
 
     // A song's lyrics as the server has them, as LRC text (timed when it can be); "" when it has none.
@@ -114,6 +117,9 @@ public:
     // ---------------------------------------------------------------- playback
 
     virtual PlaybackInfo playbackInfo(const Session& session, const PlaybackRequest& request);
+    // A song's file as it is, without asking the server how to play it first (one round trip less before the
+    // first sound), when the server's address for it is known; nothing when it has to be asked.
+    virtual std::optional<PlaybackInfo> directAudio(const Session& session, const std::string& itemId);
     // Failures are the caller's to ignore: a lost report must never stop playback.
     virtual void report(const Session& session, const PlaybackReport& report);
 };

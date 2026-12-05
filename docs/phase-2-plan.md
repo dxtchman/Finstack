@@ -48,7 +48,9 @@ Rules for the port:
    - Headphone correction (AutoEQ).
    - Karaoke: the on-device vocal cut, then Sidecar's stems.
    - Room Tune: the phone records, the core measures.
-6. **For You.**
+6. **For You** (built: the taste model from the listening log, daylist, On Repeat, Daily Mixes, Rediscover, Fresh
+   Finds, Liked, ten moods, decades, song radio, Instant mix, the taste page, block; Sonica's genre families and the
+   first-run artist picker still to come).
    - The listening log and taste model.
    - The daylist, mood mixes, song radio, Instant mix and the taste page.
    - Block and dislike, honoured by every mix.
@@ -66,6 +68,15 @@ Rules for the port:
    - Silo
    - Then several servers at once: Continue watching, Next up and search merged across them.
 10. **Android.** Downloads and an offline mode, Chromecast, Android Auto, the theme editor and per-tab themes.
+
+From trying it on the phone (December 2026), to fit in between the steps above:
+
+- Songs are slow to start and slower to seek: measure each part (asking the server, opening the stream, the
+  decoder's first sound) and cut it down.
+- Swipe the player up and down to open and close it; the mini player's cover is missing.
+- The spinning disc and the visualizers on now playing, as Sonica has them.
+- Internet radio (part of step 8).
+- In the Glass theme, Movies/TV, Music, Profile and the player should look more like Apple's frosted glass.
 
 Phase 2 is done when one phone plays from Jellyfin, Plex and Navidrome in one session and the Music tab does
 everything the Sonica app does.

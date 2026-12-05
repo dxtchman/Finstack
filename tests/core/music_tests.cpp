@@ -1,6 +1,7 @@
 // Music: the queue (shuffle, moving songs while shuffled, repeat), the library copy (sync, lists, details,
 // search) and, on builds with the players, playing an album through the command bus with the plays reported to
 // the server.
+#include <map>
 #include <doctest.h>
 
 #include <atomic>
@@ -533,6 +534,58 @@ TEST_CASE("sound: presets for 10, 15 and 31 bands, your own presets, the curve, 
     Json withCorrection = f.ok("music.eq.curve", {{"sound", {{"correction", correction}}}});
     CHECK(withCorrection["db"][5].get<float>() > 3.f);  // the low shelf's lift near 30 Hz
     CHECK(f.fail("music.autoeq.get", {{"name", "x"}, {"path", "../../etc"}})["code"] == "invalid_argument");
+}
+
+TEST_CASE("For You: the mixes, song radio, the taste page and blocking") {
+    MusicFixture f;
+    REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
+    Json page = f.ok("music.forYou", f.with({}))["mixes"];
+    std::map<std::string, Json> byId;
+    for (const auto& m : page) byId[m["id"]] = m;
+    REQUIRE(byId.count("daylist"));
+    CHECK(byId["daylist"]["title"].get<std::string>().rfind("daylist • ", 0) == 0);
+    CHECK(byId.count("daily1"));
+    CHECK(byId.count("favorites"));
+    CHECK(byId["favorites"]["count"] == 30);
+    CHECK(byId.count("rediscover"));
+    CHECK(byId.count("fresh"));
+    // Moods by genre words (Jazz is late night). Decades need 20 songs after three per artist: this library's six
+    // artists can't make one.
+    CHECK(byId.count("mood_latenight"));
+    CHECK_FALSE(byId.count("decade_2000"));
+    CHECK(byId["daily1"]["covers"].size() >= 1);
+    // Daily mixes are a genre's songs, three at most by one artist.
+    Json daily = f.ok("music.mix", f.with({{"id", "daily1"}}))["songs"];
+    CHECK(daily.size() >= 8);
+    std::map<std::string, int> perArtist;
+    for (const auto& s : daily) perArtist[s["albumArtist"]]++;
+    for (const auto& [a, n] : perArtist) CHECK(n <= 3);
+    // The same four hours: the same mix.
+    CHECK(f.ok("music.forYou", f.with({}))["mixes"][0]["title"] == page[0]["title"]);
+    CHECK(f.fail("music.mix", f.with({{"id", "nope"}}))["code"] == "not_found");
+
+    // Song radio: the seed first, then songs like it, six at most by its artist.
+    Json radio = f.ok("music.radio", f.with({{"id", "song-0101"}}))["songs"];
+    REQUIRE(radio.size() > 10);
+    CHECK(radio[0]["id"] == "song-0101");
+    int same = 0;
+    for (size_t i = 1; i < radio.size(); i++)
+        if (radio[i]["albumArtist"] == radio[0]["albumArtist"]) same++;
+    CHECK(same <= 6);
+
+    // Blocked songs and artists are left out of the mixes and radio.
+    f.ok("music.block", f.with({{"kind", "artist"}, {"id", "Artist 1"}, {"name", "Artist 1"}}));
+    f.ok("music.block", f.with({{"kind", "song"}, {"id", "song-0202"}, {"name", "Song 02-02"}}));
+    CHECK(f.ok("music.blocked", f.with({}))["blocked"].size() == 2);
+    f.ok("music.forYou", f.with({}));
+    for (const auto& s : f.ok("music.mix", f.with({{"id", "favorites"}}))["songs"]) CHECK(s["albumArtist"] != "Artist 1");
+    for (const auto& s : f.ok("music.radio", f.with({{"id", "song-0201"}}))["songs"]) CHECK(s["id"] != "song-0202");
+    Json taste = f.ok("music.taste", f.with({}));
+    CHECK(taste["leftOut"].size() == 1);
+    CHECK(taste["artists"].size() >= 1);
+    CHECK(taste["genres"].size() >= 1);
+    f.ok("music.unblock", f.with({{"kind", "song"}, {"id", "song-0202"}}));
+    CHECK(f.ok("music.blocked", f.with({}))["blocked"].size() == 1);
 }
 
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)

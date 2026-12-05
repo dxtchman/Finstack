@@ -215,7 +215,10 @@ struct MusicPlayer::Impl {
         it.open = [this, entryId, accountId, itemId, runtime](int64_t startMs, std::string* error)
             -> std::unique_ptr<sonica::Decoder> {
             try {
-                PlaybackInfo info = host.playbackInfo(accountId, itemId, 0);
+                const auto t0 = Clock::now();
+                std::optional<PlaybackInfo> quick = host.quickStream ? host.quickStream(accountId, itemId) : std::nullopt;
+                PlaybackInfo info = quick ? *quick : host.playbackInfo(accountId, itemId, 0);
+                const auto t1 = Clock::now();
                 {
                     std::lock_guard<std::mutex> g(m);
                     sessions[entryId] = Played{accountId, itemId, info.mediaSourceId, info.playSessionId,
@@ -226,9 +229,17 @@ struct MusicPlayer::Impl {
                     if (error) *error = stream->error();
                     return nullptr;
                 }
+                const auto t2 = Clock::now();
                 sonica::Decoder::Options o;
                 o.startMs = startMs;
-                return sonica::Decoder::open(std::make_unique<StreamReader>(std::move(stream)), o, error);
+                auto decoder = sonica::Decoder::open(std::make_unique<StreamReader>(std::move(stream)), o, error);
+                const auto ms = [](Clock::time_point a, Clock::time_point b) {
+                    return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count());
+                };
+                // Where the time to the first sound goes, for "songs are slow to start".
+                log::info("music", "Opened " + itemId + ": " + (quick ? "address " : "server's answer ") + ms(t0, t1) +
+                                       " ms, stream " + ms(t1, t2) + " ms, decoder " + ms(t2, Clock::now()) + " ms");
+                return decoder;
             } catch (const std::exception& ex) {
                 if (error) *error = ex.what();
                 return nullptr;
@@ -426,6 +437,18 @@ struct MusicPlayer::Impl {
                     jobs.push_back(reportJob(it->second, PlaybackReport::Event::Stop,
                                              done && it->second.runtimeMs > 0 ? it->second.runtimeMs : reportedPos,
                                              false));
+                    if (host.listened) {
+                        const std::string account = it->second.accountId, item = it->second.itemId;
+                        const int64_t heard = done && it->second.runtimeMs > 0 ? it->second.runtimeMs : reportedPos;
+                        const int64_t length = it->second.runtimeMs;
+                        jobs.push_back([this, account, item, heard, length, done] {
+                            try {
+                                host.listened(account, item, heard, length, done);
+                            } catch (const std::exception& ex) {
+                                log::warn("music", std::string("Couldn't log the listen: ") + ex.what());
+                            }
+                        });
+                    }
                     if (done && host.played) {
                         const std::string account = it->second.accountId, item = it->second.itemId;
                         jobs.push_back([this, account, item] {

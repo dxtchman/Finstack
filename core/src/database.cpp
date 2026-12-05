@@ -155,6 +155,27 @@ const char* const kMigrations[] = {
             PRIMARY KEY (account_id, song_id)
         );
     )sql",
+    // 5: the listening log (every song heard: played through or skipped, and when) and what not to play.
+    R"sql(
+        CREATE TABLE music_listens (
+            account_id  TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            song_id     TEXT NOT NULL,
+            at          INTEGER NOT NULL,
+            played_ms   INTEGER NOT NULL,
+            duration_ms INTEGER NOT NULL,
+            skipped     INTEGER NOT NULL
+        );
+        CREATE INDEX music_listens_song ON music_listens (account_id, song_id);
+        CREATE INDEX music_listens_at ON music_listens (account_id, at);
+        CREATE TABLE music_blocked (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            kind       TEXT NOT NULL,
+            id         TEXT NOT NULL,
+            name       TEXT NOT NULL,
+            at         INTEGER NOT NULL,
+            PRIMARY KEY (account_id, kind, id)
+        );
+    )sql",
 };
 
 class Stmt {

@@ -169,10 +169,16 @@ TEST_CASE("a server that keeps dropping, or won't answer, is an error") {
     // The next read retries.
     CHECK(readN(s, 10) == t->data.substr(0, 10));
 
-    // Going back needs a new connection, and none comes.
+    // Going back into what was just read comes from memory: no new connection needed.
     t->failOpens = 100;
     REQUIRE(s.seek(5));
     char buf[10];
+    CHECK(s.read(buf, 10) == 5);
+    CHECK(std::string(buf, 5) == t->data.substr(5, 5));
+
+    // Anywhere else needs a new connection, and none comes.
+    s.reset();
+    REQUIRE(s.seek(50000));
     CHECK(s.read(buf, 10) == -1);
     CHECK(s.error() == "Connection refused");
 }

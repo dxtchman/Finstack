@@ -2,6 +2,8 @@
 // settings. See docs/core-commands.md.
 #include <cctype>
 #include <chrono>
+#include <unordered_map>
+#include <random>
 #include <cmath>
 
 #include "finstack/core.hpp"
@@ -9,6 +11,7 @@
 #include "finstack/log.hpp"
 #include "autoeq.hpp"
 #include "lyrics.hpp"
+#include "mixes.hpp"
 #include "sonica/dsp/eq_math.hpp"
 #include "sound.hpp"
 #include "palette.hpp"
@@ -46,12 +49,22 @@ MusicPlayer& Core::musicPlayer() {
             if (kbps > 0) req.maxBitrate = static_cast<int64_t>(kbps) * 1000;
             return o.connector->playbackInfo(o.session, req);
         };
+        host.quickStream = [this](const std::string& accountId, const std::string& itemId) -> std::optional<PlaybackInfo> {
+            const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+            if ((metered_.load() ? s.mobileKbps : s.streamKbps) > 0) return std::nullopt;  // the server converts it
+            Open o = open(accountId);
+            return o.connector->directAudio(o.session, itemId);
+        };
         host.report = [this](const std::string& accountId, const PlaybackReport& r) {
             Open o = open(accountId);
             o.connector->report(o.session, r);
         };
         host.played = [this](const std::string& accountId, const std::string& itemId) {
             musicLibrary_->played(accountId, itemId);
+        };
+        host.listened = [this](const std::string& accountId, const std::string& itemId, int64_t playedMs,
+                               int64_t durationMs, bool finished) {
+            musicLibrary_->recordListen(accountId, itemId, playedMs, durationMs, finished);
         };
         host.openStream = [this](const std::string& url, const Headers& headers) { return openStream(url, headers); };
         host.emit = [this](const std::string& type, const Json& data) { emit(type, data); };
@@ -167,6 +180,78 @@ void Core::registerMusicCommands() {
     commands_["music.artist"] = [this](const Json& p) {
         return musicLibrary_->artist(requireString(p, "accountId"), requireString(p, "id"));
     };
+    // ---- For You: the mixes, song radio, Instant mix and the taste page
+    commands_["music.forYou"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        const auto clock = mixes::Clock::now();
+        const auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        Json cards = Json::array();
+        Json all = Json::object();
+        for (const auto& m : mixes::forYou(in.songs, taste, in.listens, in.recent, clock)) {
+            // Up to four covers for the card.
+            std::vector<std::string> first(m.songIds.begin(), m.songIds.begin() + std::min<size_t>(4, m.songIds.size()));
+            Json covers = Json::array();
+            for (const auto& s : musicLibrary_->songsById(accountId, first))
+                if (auto im = s.value("images", Json::object()).value("primary", std::string()); !im.empty()) covers.push_back(im);
+            cards.push_back(Json{{"id", m.id}, {"kind", m.kind}, {"title", m.title}, {"subtitle", m.subtitle},
+                                 {"count", static_cast<int64_t>(m.songIds.size())}, {"covers", covers}});
+            all[m.id] = m.songIds;
+        }
+        // Kept so music.mix plays exactly what the card showed.
+        setSetting("music.forYou." + accountId, all);
+        return Json{{"mixes", cards}};
+    };
+    commands_["music.mix"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string id = requireString(p, "id");
+        Json kept = getSetting("music.forYou." + accountId, Json::object());
+        if (!kept.contains(id)) throw Error(ErrorCode::NotFound, "That mix isn't there any more");
+        return Json{{"songs", musicLibrary_->songsById(accountId, kept[id].get<std::vector<std::string>>())}};
+    };
+    commands_["music.radio"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        const auto clock = mixes::Clock::now();
+        const auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        const auto ids = mixes::radio(in.songs, taste, requireString(p, "id"), std::random_device{}());
+        return Json{{"songs", musicLibrary_->songsById(accountId, ids)}};
+    };
+    commands_["music.instantMix"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        Open o = open(accountId);
+        std::vector<std::string> ids;
+        for (const auto& m : o.connector->instantMix(o.session, requireString(p, "id"), 100)) ids.push_back(m.id);
+        // Songs the copy has (so they play like any other), else what the server sent.
+        Json songs = musicLibrary_->songsById(accountId, ids);
+        if (songs.empty()) throw Error(ErrorCode::NotFound, "The server has no instant mix for that");
+        return Json{{"songs", songs}};
+    };
+    commands_["music.taste"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        const auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        std::unordered_map<std::string, std::string> artistNames, songNames;
+        for (const auto& s : in.songs) {
+            artistNames.emplace(s.artistKey, s.artist);
+            if (taste.avoid.count(s.id)) songNames[s.id] = s.name + " · " + s.artist;
+        }
+        return taste.summary(artistNames, songNames);
+    };
+    commands_["music.block"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        musicLibrary_->block(accountId, requireString(p, "kind"), requireString(p, "id"), optString(p, "name"));
+        return musicLibrary_->blocked(accountId);
+    };
+    commands_["music.unblock"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        musicLibrary_->unblock(accountId, requireString(p, "kind"), requireString(p, "id"));
+        return musicLibrary_->blocked(accountId);
+    };
+    commands_["music.blocked"] = [this](const Json& p) { return musicLibrary_->blocked(requireString(p, "accountId")); };
     commands_["music.genres"] = [this](const Json& p) { return musicLibrary_->genres(requireString(p, "accountId"), p); };
     commands_["music.letters"] = [this](const Json& p) {
         return musicLibrary_->letters(requireString(p, "accountId"), requireString(p, "kind"), p);

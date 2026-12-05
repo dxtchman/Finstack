@@ -66,6 +66,7 @@ add_library(finstack_core STATIC
     src/lyrics.cpp
     src/palette.cpp
     src/autoeq.cpp
+    src/mixes.cpp
     src/media.cpp
     src/media_commands.cpp
     src/music_commands.cpp

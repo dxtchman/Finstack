@@ -293,12 +293,14 @@ void Connector::removeFromPlaylist(const Session&, const std::string&, const std
 }
 void Connector::deletePlaylist(const Session&, const std::string&) { throw unsupported("delete playlists"); }
 std::string Connector::lyrics(const Session&, const std::string&) { return {}; }
+std::vector<MediaItem> Connector::instantMix(const Session&, const std::string&, int) { return {}; }
 HttpResponse Connector::companion(const Session&, const std::string&, const Headers&) {
     HttpResponse r;
     r.status = 404;
     return r;
 }
 PlaybackInfo Connector::playbackInfo(const Session&, const PlaybackRequest&) { throw unsupported("play this"); }
+std::optional<PlaybackInfo> Connector::directAudio(const Session&, const std::string&) { return std::nullopt; }
 void Connector::report(const Session&, const PlaybackReport&) {}
 
 } // namespace finstack

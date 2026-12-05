@@ -13,6 +13,7 @@
 #include "finstack/log.hpp"
 #include "finstack/media.hpp"
 #include "finstack/music.hpp"
+#include "mixes.hpp"
 #include "params.hpp"
 
 namespace finstack {
@@ -868,6 +869,89 @@ void MusicLibrary::saveWave(const std::string& accountId, const std::string& son
         hex += digits[b & 0xf];
     }
     db_.run("INSERT OR REPLACE INTO music_waves (account_id, song_id, bars) VALUES (?, ?, ?)", {accountId, songId, hex});
+}
+
+// ---------------------------------------------------------------- the listening log and the block list
+
+void MusicLibrary::recordListen(const std::string& accountId, const std::string& songId, int64_t playedMs,
+                                int64_t durationMs, bool finished) {
+    // Under a second isn't a listen either way (a tap through the queue).
+    if (!finished && playedMs < 1000) return;
+    // As the Sonica app counts them: left within 30 seconds and before 40% of the song is a skip.
+    const bool skipped = !finished && playedMs < 30000 && (durationMs <= 0 || playedMs < durationMs * 4 / 10);
+    db_.run("INSERT INTO music_listens (account_id, song_id, at, played_ms, duration_ms, skipped) VALUES (?, ?, ?, ?, ?, ?)",
+            {accountId, songId, static_cast<int64_t>(nowSeconds()), playedMs, durationMs, static_cast<int64_t>(skipped ? 1 : 0)});
+}
+
+void MusicLibrary::block(const std::string& accountId, const std::string& kind, const std::string& id,
+                         const std::string& name) {
+    if (kind != "song" && kind != "artist") throw Error(ErrorCode::InvalidArgument, "Block a song or an artist");
+    db_.run("INSERT OR REPLACE INTO music_blocked (account_id, kind, id, name, at) VALUES (?, ?, ?, ?, ?)",
+            {accountId, kind, id, name, static_cast<int64_t>(nowSeconds())});
+}
+
+void MusicLibrary::unblock(const std::string& accountId, const std::string& kind, const std::string& id) {
+    db_.run("DELETE FROM music_blocked WHERE account_id = ? AND kind = ? AND id = ?", {accountId, kind, id});
+}
+
+Json MusicLibrary::blocked(const std::string& accountId) {
+    Json out = Json::array();
+    for (const auto& r : db_.query("SELECT kind, id, name, at FROM music_blocked WHERE account_id = ? ORDER BY at DESC",
+                                   {accountId}))
+        out.push_back(Json{{"kind", text(r, 0)}, {"id", text(r, 1)}, {"name", text(r, 2)}, {"at", integer(r, 3)}});
+    return Json{{"blocked", out}};
+}
+
+// ---------------------------------------------------------------- For You
+
+void MusicLibrary::mixInputs(const std::string& accountId, mixes::Inputs& out) {
+    for (const auto& r : db_.query(
+             "SELECT s.id, s.name, s.artist, s.album_id, s.genres, s.date_created, s.favorite, s.play_count, "
+             "COALESCE(a.year, 0), an.json FROM music_songs s LEFT JOIN music_albums a ON a.account_id = s.account_id "
+             "AND a.id = s.album_id LEFT JOIN music_analysis an ON an.account_id = s.account_id AND an.song_id = s.id "
+             "WHERE s.account_id = ?",
+             {accountId})) {
+        mixes::Song m;
+        m.id = text(r, 0);
+        m.name = text(r, 1);
+        const std::string artists = text(r, 2);
+        m.artist = artists.substr(0, artists.find(", "));
+        m.artistKey = mixes::artistKeyOf(m.artist);
+        m.albumId = text(r, 3);
+        m.genres = mixes::genresOf(text(r, 4));
+        if (!m.genres.empty()) m.genre = m.genres.front();
+        m.added = text(r, 5);
+        m.favorite = integer(r, 6) != 0;
+        m.plays = static_cast<int>(integer(r, 7));
+        m.year = static_cast<int>(integer(r, 8));
+        if (const std::string a = text(r, 9); !a.empty()) {
+            const Json j = parsed(a);
+            if (j.is_array() && j.size() >= 2 && j[0].is_number() && j[1].is_number()) {
+                m.bpm = j[0].get<double>();
+                m.energy = j[1].get<double>();
+            }
+        }
+        out.songs.push_back(std::move(m));
+    }
+    for (const auto& r : db_.query("SELECT song_id, at, played_ms, duration_ms, skipped FROM music_listens WHERE "
+                                   "account_id = ? ORDER BY at",
+                                   {accountId}))
+        out.listens.push_back(mixes::Listen{text(r, 0), integer(r, 1), integer(r, 2), integer(r, 3), integer(r, 4) != 0});
+    for (const auto& r : db_.query("SELECT kind, id FROM music_blocked WHERE account_id = ?", {accountId}))
+        (text(r, 0) == "artist" ? out.blockedArtists : out.disliked).insert(text(r, 0) == "artist" ? mixes::artistKeyOf(text(r, 1)) : text(r, 1));
+    for (const auto& r : db_.query("SELECT id FROM music_songs WHERE account_id = ? AND date_played != '' ORDER BY "
+                                   "date_played DESC LIMIT 200",
+                                   {accountId}))
+        out.recent.push_back(text(r, 0));
+}
+
+Json MusicLibrary::songsById(const std::string& accountId, const std::vector<std::string>& ids) {
+    Json out = Json::array();
+    for (const auto& id : ids) {
+        const auto rows = db_.query("SELECT json FROM music_songs WHERE account_id = ? AND id = ?", {accountId, id});
+        if (!rows.empty()) out.push_back(parsed(text(rows[0], 0)));
+    }
+    return out;
 }
 
 } // namespace finstack

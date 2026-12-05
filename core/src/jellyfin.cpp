@@ -634,6 +634,14 @@ public:
         check(r, "the playlist");
     }
 
+    std::vector<MediaItem> instantMix(const Session& session, const std::string& id, int limit) override {
+        Query q;
+        q.add("userId", session.userId).add("limit", limit).add("fields", kLeanFields).add("enableImageTypes", "Primary")
+            .add("imageTypeLimit", 1);
+        Json j = getJson(session, "/Items/" + urlEncode(id) + "/InstantMix" + q.str(), "", "the instant mix", kLeanTimeoutMs);
+        return parseList(session, arrayAt(j, "Items"));
+    }
+
     // ---------------------------------------------------------------- lyrics and the companion
 
     std::string lyrics(const Session& session, const std::string& songId) override {
@@ -725,6 +733,18 @@ public:
             info.streamStartMs = req.startMs;
         }
         if (req.video) info.segments = segments(session, req.itemId);
+        return info;
+    }
+
+    std::optional<PlaybackInfo> directAudio(const Session& session, const std::string& itemId) override {
+        PlaybackInfo info;
+        info.itemId = itemId;
+        info.mediaSourceId = itemId;
+        info.method = PlayMethod::DirectPlay;
+        info.headers = authHeaders(session.server.kind, session.token);
+        Query q;
+        q.flag("static", true).add("mediaSourceId", itemId).add("deviceId", id_.deviceId);
+        info.url = joinUrl(session.server.url, "/Audio/" + urlEncode(itemId) + "/stream" + q.str());
         return info;
     }
 

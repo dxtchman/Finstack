@@ -170,6 +170,13 @@ queue survives a restart (setting `music.queue`); the player picks it up paused 
 | `music.autoeq.search` | `query` | `headphones` (`name`, `source`, `path`), up to 200: every word found first, the plain model and the most trusted measurements first. AutoEQ's index is kept for two weeks |
 | `music.autoeq.get` | `name`, `source`, `path` (from a search) | A correction (`name`, `source`, `preamp`, `filters`: `type` PK, LSC or HSC, `fc`, `gain`, `q`; `on`), to put in the sound settings as `correction` |
 | `music.sing` | `on` (default true), optional `vocals` (0–1, how much of the vocals stays; remembered, default 0) | The state, with `vocals` (1 = off) and `singVocals`. The middle of the mix is turned down from 120 Hz to 9 kHz, where lead vocals sit. Not saved: each listen starts without it |
+| `music.forYou` | `accountId` | `mixes` (`id`, `kind`: daylist, onrepeat, daily, rediscover, fresh, favorites, mood, decade; `title`, `subtitle`, `count`, `covers`: up to four), as the Sonica app makes them from the listening log, play counts, favourites, genres and the analyzer's tempo and energy. Reshuffled every four hours; blocked songs and artists are left out |
+| `music.mix` | `accountId`, `id` (from `music.forYou`) | `songs`, exactly as the card showed |
+| `music.radio` | `accountId`, `id` (a song) | `songs`: the song, then up to 49 like it (same artist, genre, era, tempo and energy), at most 6 by its artist and 3 by any other |
+| `music.instantMix` | `accountId`, `id` (a song, album, artist or genre) | `songs`: the server's own Instant mix (Jellyfin, Emby, Subsonic), as far as the library copy has them |
+| `music.taste` | `accountId` | `listens`, `liked`, `leftOut` (`id`, `name`), `artists` and `genres` (`name`, `share` of the top one): what the taste model has learned. Plays add, skips (left within 30 seconds and 40% of the song) take away, halved every 90 days; favourites count; songs skipped twice in 30 days are left out |
+| `music.block` / `music.unblock` | `accountId`, `kind` (`song` or `artist`), `id` (a song's id, an artist's name), `name` | `blocked` (`kind`, `id`, `name`, `at`): left out of every mix and song radio |
+| `music.blocked` | `accountId` | `blocked` |
 | `music.settings.get` | none | The audio settings (below) |
 | `music.settings.set` | any of the audio settings | The audio settings. Only what's given changes; applied straight away |
 

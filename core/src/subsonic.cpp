@@ -294,6 +294,13 @@ public:
         call(session, "deletePlaylist", Params().add("id", playlistId));
     }
 
+    std::vector<MediaItem> instantMix(const Session& session, const std::string& id, int limit) override {
+        Json r = call(session, "getSimilarSongs2", Params().add("id", id).add("count", std::clamp(limit, 1, 200)));
+        std::vector<MediaItem> out;
+        for (const Json& j : arr(obj(r, "similarSongs2"), "song")) out.push_back(song(session, j));
+        return out;
+    }
+
     // ---------------------------------------------------------------- lyrics
 
     // OpenSubsonic's getLyricsBySongId (timed when the server has timings); older servers have none.
@@ -339,6 +346,15 @@ public:
         info.source.container = m.container;
         info.source.runtimeMs = m.runtimeMs;
         if (!m.mediaSources.empty()) info.source = m.mediaSources.front();
+        return info;
+    }
+
+    std::optional<PlaybackInfo> directAudio(const Session& session, const std::string& itemId) override {
+        PlaybackInfo info;
+        info.itemId = itemId;
+        info.mediaSourceId = itemId;
+        info.method = PlayMethod::DirectPlay;
+        info.url = restUrl(session, "stream", Params().add("id", itemId));
         return info;
     }
 
