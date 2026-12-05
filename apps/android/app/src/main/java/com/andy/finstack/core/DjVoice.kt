@@ -26,6 +26,8 @@ object DjVoice {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope.launch {
             core.events.collect { e ->
+                // The music paused or stopped: the DJ stops mid-sentence too.
+                if (e.type == "music.state" && !e.data.optBoolean("playing")) quiet()
                 if (e.type == "music.dj.say") {
                     val wav = e.data.optString("wav")
                     if (wav.isNotBlank() && java.io.File(wav).exists()) playFile(context, core, wav, duck = true)
@@ -36,6 +38,13 @@ object DjVoice {
     }
 
     @Volatile private var player: android.media.MediaPlayer? = null
+
+    /** Stops whatever the DJ is saying (the music paused or stopped). */
+    fun quiet() {
+        runCatching { tts?.stop() }
+        player?.let { p -> runCatching { p.stop(); p.release() } }
+        player = null
+    }
 
     /** Plays a line made by the PC voice, with the music turned down while it talks when duck is set. */
     fun playFile(context: Context, core: FinstackCore, path: String, duck: Boolean) {
@@ -96,7 +105,8 @@ object DjVoice {
             val (rate, pitch) = moodVoice(mood)
             tts?.setSpeechRate(rate)
             tts?.setPitch(pitch)
-            tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "dj-${System.nanoTime()}")
+            // A new line replaces one still waiting, so lines never pile up.
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "dj-${System.nanoTime()}")
         }
         if (tts == null) {
             tts = TextToSpeech(context.applicationContext) { status ->

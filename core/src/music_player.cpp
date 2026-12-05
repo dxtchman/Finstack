@@ -232,6 +232,10 @@ struct MusicPlayer::Impl {
         std::string wav;
     };
     std::shared_ptr<DjLine> djNext;
+    // Songs that failed to start in a row (the server down): after three the player pauses instead of racing
+    // through the queue, and the DJ keeps quiet meanwhile. One line every 15 s at most.
+    int failedInARow = 0;
+    std::optional<Clock::time_point> lastDjLine;
     // Radio: asked once per song that's last in the queue.
     std::string radioFor;
     bool radioBusy = false;
@@ -522,8 +526,11 @@ struct MusicPlayer::Impl {
         if (stopping) return;
         switch (e.type) {
         case sonica::PlayerEvent::Type::Advanced: {
-            // The DJ introduces the song that's starting (and names the one that just played).
-            if (dj && host.emit) {
+            // The DJ introduces the song that's starting (and names the one that just played); not while songs are
+            // failing, and not again within 15 s.
+            const bool djQuiet = failedInARow > 0 || (lastDjLine && Clock::now() - *lastDjLine < std::chrono::seconds(15));
+            if (dj && host.emit && djQuiet) djNext.reset();
+            if (dj && host.emit && !djQuiet) {
                 const MusicQueue::Entry* before = queue.current();
                 const MusicQueue::Entry* now = queue.find(e.key);
                 if (now) {
@@ -538,6 +545,7 @@ struct MusicPlayer::Impl {
                         say["text"] = djLine(before, *now);
                     }
                     djNext.reset();
+                    lastDjLine = Clock::now();
                     host.emit("music.dj.say", say);
                 }
             }
@@ -565,7 +573,19 @@ struct MusicPlayer::Impl {
             break;
         case sonica::PlayerEvent::Type::Error:
             log::warn("music", "Couldn't play " + e.key + ": " + e.message);
-            if (host.emit) host.emit("music.error", Json{{"entryId", e.key}, {"message", e.message}});
+            if (++failedInARow >= 3) {
+                // Every song failing (the server down or unreachable): stop here rather than skip through them all.
+                log::warn("music", "Three songs in a row couldn't play: paused");
+                failedInARow = 0;
+                player->pause();
+                saveLocked(player->positionMs());
+                if (host.emit)
+                    host.emit("music.error", Json{{"entryId", e.key},
+                                                  {"message", "Songs aren't playing (" + e.message + "). Paused; press play to try again."}});
+                emitState();
+            } else if (host.emit) {
+                host.emit("music.error", Json{{"entryId", e.key}, {"message", e.message}});
+            }
             break;
         }
         tickCv.notify_all();
@@ -735,6 +755,7 @@ struct MusicPlayer::Impl {
         }
         std::vector<Job> jobs;
         const sonica::PlayerStatus s = player->status();
+        if (failedInARow && loaded && s.playing && !s.buffering && s.positionMs > 1500) failedInARow = 0;
         const std::string audible = loaded ? s.key : std::string();
         const auto now = Clock::now();
         if (audible != reportedEntry) {
