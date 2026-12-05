@@ -8,6 +8,7 @@
 #include "finstack/url.hpp"
 #include "../../core/src/lyrics.hpp"
 #include "../../core/src/palette.hpp"
+#include "../../core/src/autoeq.hpp"
 
 using namespace finstack;
 
@@ -220,4 +221,29 @@ TEST_CASE("colours from a cover: the vivid one first, lifted when dark, never al
     CHECK(one.size() == 3);
     CHECK(pick({}).empty());
     CHECK(pick(std::vector<uint32_t>(10, 0x00ffffffu)).empty()); // all see-through
+}
+
+TEST_CASE("AutoEQ: the index, a correction file, and a search") {
+    using namespace finstack::autoeq;
+    auto all = parseIndex("# x\n- [Sennheiser HD 600](./oratory1990/over-ear/Sennheiser%20HD%20600) by oratory1990 on over-ear\n"
+                          "- [Sennheiser HD 600 (sample 2)](./rtings/over-ear/Sennheiser%20HD%20600%20(sample%202)) by rtings on over-ear\n"
+                          "- [Samsung Galaxy Buds3 Pro](./crinacle/in-ear/Samsung%20Galaxy%20Buds3%20Pro) by crinacle on in-ear\n");
+    REQUIRE(all.size() == 3);
+    CHECK(all[0].source == "oratory1990 on over-ear");
+    CHECK(parametricPath(all[0]) == "oratory1990/over-ear/Sennheiser%20HD%20600/Sennheiser%20HD%20600%20ParametricEQ.txt");
+    auto found = matches(all, "galaxy buds3 pro");
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].name == "Samsung Galaxy Buds3 Pro");
+    CHECK(matches(all, "hd 600").front().name == "Sennheiser HD 600");  // the plain model before its samples
+    auto p = parseParametric("HD 600", "oratory1990", "Preamp: -6.2 dB\nFilter 1: ON LS Fc 105 Hz Gain 5.6 dB Q 0.70\n"
+                                                      "Filter 2: ON PK Fc 2100 Hz Gain -3.1 dB Q 1.40\nFilter 3: OFF PK Fc 1 Hz Gain 0 dB\n");
+    REQUIRE(p);
+    CHECK(p->preamp == doctest::Approx(-6.2));
+    REQUIRE(p->filters.size() == 2);
+    CHECK(p->filters[0].type == "LSC");
+    CHECK(p->filters[1].fc == doctest::Approx(2100));
+    CHECK_FALSE(parseParametric("x", "y", "nothing useful"));
+    auto back = profileFrom(toJson(*p));
+    REQUIRE(back);
+    CHECK(back->filters.size() == 2);
 }

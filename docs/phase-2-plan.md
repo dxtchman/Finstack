@@ -41,7 +41,7 @@ Rules for the port:
    - The waveform seek bar, read from the analyzer's `analysis.json` and waves file, else measured on the phone.
 4. **Playback** (built: speed and pitch, skip silence, the sleep timer, mobile data quality; not tried on the phone yet). Speed and pitch, skip silence, the sleep timer (fade out, or stop at the end of the song), a
    separate stream quality on mobile data.
-5. **Sound.**
+5. **Sound** (built: EQ with 10, 15 and 31 bands, presets and your own, the curve, Prevent clipping, AutoEQ headphone correction, sing mode's on-device vocal cut; Sidecar's stems and Room Tune still to come; not tried on the phone yet).
    - EQ with 10, 15 and 31 bands, presets and your own (the DSP is already in `core/audio`; this is settings and
      screens).
    - Prevent clipping and the limiter.

@@ -121,6 +121,8 @@ public:
     /** Speed (0.5..3, the song's time per real time) and pitch (0.5..2, 1 = as recorded) set apart, and skipping
      *  long silences; for every song from the next block on. Speed 1 and pitch 1 leave the sound untouched. */
     void setPlayback(float speed, float pitch, bool skipSilence);
+    /** Sing mode: how loud the vocals in the middle of the mix stay, 0 (gone) to 1 (untouched). */
+    void setVocals(float level);
     /** Cuts a blend short: the new song plays on its own. */
     void endBlend();
 

@@ -11,6 +11,9 @@
 #include "finstack/error.hpp"
 #include "finstack/log.hpp"
 #include "finstack/music.hpp"
+#include "autoeq.hpp"
+#include "sonica/dsp/eq_math.hpp"
+#include "sound.hpp"
 
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
 #define FINSTACK_MUSIC_PLAYER 1
@@ -74,6 +77,37 @@ Json MusicSettings::toJson() const {
                 {"onlineLyrics", onlineLyrics}};
 }
 
+sonica::SoundSettings soundFrom(const Json& j) {
+    sonica::SoundSettings s;
+    if (!j.is_object()) return s;
+    if (auto eq = j.find("eq"); eq != j.end() && eq->is_object()) {
+        s.eqOn = flagOf(*eq, "on", false);
+        if (auto b = eq->find("bands"); b != eq->end() && b->is_array()) {
+            // 10, 15 or 31 bands at the standard frequencies and widths; anything else counts as 10 flat ones.
+            const int n = static_cast<int>(b->size());
+            const auto& counts = sonica::EqMath::bandCounts();
+            if (std::find(counts.begin(), counts.end(), n) != counts.end()) {
+                s.bands.assign(static_cast<size_t>(n), 0.f);
+                for (int i = 0; i < n; i++)
+                    s.bands[i] = (*b)[i].is_number() ? std::clamp((*b)[i].get<float>(), -12.f, 12.f) : 0.f;
+                s.freqs = sonica::EqMath::defaultFreqsFor(n);
+                s.qs.assign(static_cast<size_t>(n), sonica::EqMath::defaultQ(n));
+            }
+        }
+        s.preamp = std::clamp(num(*eq, "preamp", 0.f), -12.f, 12.f);
+        s.bass = std::clamp(num(*eq, "bass", 0.f), -12.f, 12.f);
+        s.treble = std::clamp(num(*eq, "treble", 0.f), -12.f, 12.f);
+    }
+    s.autoHeadroom = flagOf(j, "preventClipping", true);
+    if (auto c = j.find("correction"); c != j.end() && c->is_object() && flagOf(*c, "on", true))
+        s.correction = autoeq::profileFrom(*c);
+    s.mono = flagOf(j, "mono", false);
+    s.balance = std::clamp(num(j, "balance", 0.f), -1.f, 1.f);
+    s.width = std::clamp(num(j, "width", 1.f), 0.f, 2.f);
+    s.crossfeed = flagOf(j, "crossfeed", false);
+    return s;
+}
+
 #ifdef FINSTACK_MUSIC_PLAYER
 
 namespace {
@@ -95,26 +129,6 @@ public:
 private:
     std::unique_ptr<ByteStream> s_;
 };
-
-/** The sound chain's settings from the Profile's JSON. */
-sonica::SoundSettings soundFrom(const Json& j) {
-    sonica::SoundSettings s;
-    if (!j.is_object()) return s;
-    if (auto eq = j.find("eq"); eq != j.end() && eq->is_object()) {
-        s.eqOn = flagOf(*eq, "on", false);
-        if (auto b = eq->find("bands"); b != eq->end() && b->is_array() && b->size() == s.bands.size())
-            for (size_t i = 0; i < s.bands.size(); i++)
-                s.bands[i] = (*b)[i].is_number() ? std::clamp((*b)[i].get<float>(), -12.f, 12.f) : 0.f;
-        s.preamp = std::clamp(num(*eq, "preamp", 0.f), -12.f, 12.f);
-        s.bass = std::clamp(num(*eq, "bass", 0.f), -12.f, 12.f);
-        s.treble = std::clamp(num(*eq, "treble", 0.f), -12.f, 12.f);
-    }
-    s.mono = flagOf(j, "mono", false);
-    s.balance = std::clamp(num(j, "balance", 0.f), -1.f, 1.f);
-    s.width = std::clamp(num(j, "width", 1.f), 0.f, 2.f);
-    s.crossfeed = flagOf(j, "crossfeed", false);
-    return s;
-}
 
 /** The server's side of one song being played. */
 struct Played {
@@ -178,6 +192,7 @@ struct MusicPlayer::Impl {
     bool sleepAtEnd = false;
     bool sleepFade = true;
     int sleepMinutes = 0;
+    float vocals = 1.f;  // sing mode
     static constexpr int kFadeMs = 30000;
 
     bool stopping = false;
@@ -295,6 +310,7 @@ struct MusicPlayer::Impl {
         } else {
             j["sleep"] = nullptr;
         }
+        j["vocals"] = vocals;
         j["speed"] = settings.speed;
         j["pitch"] = settings.pitch;
         j["entryId"] = cur ? cur->id : std::string();
@@ -698,6 +714,14 @@ void MusicPlayer::setSettings(const MusicSettings& settings) {
     i.emitState();
 }
 
+void MusicPlayer::setVocals(float level) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    i.vocals = std::clamp(level, 0.f, 1.f);
+    i.player->setVocals(i.vocals);
+    i.emitState();
+}
+
 void MusicPlayer::setSleep(int minutes, bool fade) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
@@ -758,6 +782,7 @@ void MusicPlayer::setShuffle(bool) {}
 void MusicPlayer::setRepeat(MusicQueue::Repeat) {}
 void MusicPlayer::setSettings(const MusicSettings&) {}
 void MusicPlayer::setSleep(int, bool) {}
+void MusicPlayer::setVocals(float) {}
 MusicSettings MusicPlayer::settings() const { return {}; }
 Json MusicPlayer::state() const { return Json::object(); }
 Json MusicPlayer::queue() const { return Json::object(); }

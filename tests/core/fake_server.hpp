@@ -85,6 +85,17 @@ struct FakeJellyfin : finstack::HttpTransport {
         std::lock_guard<std::mutex> lock(mutex);
         seen.push_back(r);
         finstack::HttpResponse out;
+        // ---- AutoEQ's files on GitHub: two headphones in the index, one correction
+        if (startsWith(r.url, "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/")) {
+            const std::string file = r.url.substr(std::string("https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/").size());
+            if (file == "INDEX.md")
+                return reply(200, "# Index\n- [Sennheiser HD 600](./oratory1990/over-ear/Sennheiser%20HD%20600) by oratory1990 on over-ear\n"
+                                  "- [Samsung Galaxy Buds3 Pro](./crinacle/in-ear/Samsung%20Galaxy%20Buds3%20Pro) by crinacle on in-ear\n");
+            if (file == "oratory1990/over-ear/Sennheiser%20HD%20600/Sennheiser%20HD%20600%20ParametricEQ.txt")
+                return reply(200, "Preamp: -6.2 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.6 dB Q 0.70\n"
+                                  "Filter 2: ON PK Fc 2100 Hz Gain -3.1 dB Q 1.40\nFilter 3: ON HSC Fc 10000 Hz Gain 2.0 dB Q 0.70\n");
+            return reply(404, "");
+        }
         // ---- LRCLIB (a different host, no token): timed lyrics for song-0102 only
         if (startsWith(r.url, "https://lrclib.net/api/")) {
             lrclibAsks++;

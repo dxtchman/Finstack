@@ -486,6 +486,55 @@ TEST_CASE("lyrics stay on the server when online lyrics are off") {
     CHECK(f.ok("music.lyrics", f.with({{"id", "song-0101"}}))["source"] == "server");
 }
 
+TEST_CASE("sound: presets for 10, 15 and 31 bands, your own presets, the curve, AutoEQ") {
+    MusicFixture f;
+    Json presets = f.ok("music.eq.presets")["presets"];
+    REQUIRE(presets.size() > 5);
+    const std::string first = presets[0]["name"];
+    for (int n : {10, 15, 31}) CHECK(f.ok("music.eq.preset", {{"name", first}, {"bands", n}})["bands"].size() == n);
+    CHECK(f.fail("music.eq.preset", {{"name", first}, {"bands", 12}})["code"] == "invalid_argument");
+    CHECK(f.fail("music.eq.preset", {{"name", "No such"}})["code"] == "not_found");
+
+    Json layout = f.ok("music.eq.layout", {{"bands", 31}, {"from", std::vector<float>(10, 3.f)}});
+    CHECK(layout["labels"].size() == 31);
+    CHECK(layout["bands"][15].get<float>() == doctest::Approx(3.f));
+    CHECK(f.ok("music.eq.layout", {{"bands", 15}})["bands"].size() == 15);
+
+    // Your own, saved for 10 bands and read back for 31.
+    std::vector<float> mine(10, 0.f);
+    mine[0] = 6.f;
+    f.ok("music.eq.savePreset", {{"name", "Mine"}, {"bands", mine}});
+    Json listed = f.ok("music.eq.presets")["presets"];
+    CHECK(listed.back()["name"] == "Mine");
+    CHECK(listed.back()["own"] == true);
+    Json wide = f.ok("music.eq.preset", {{"name", "Mine"}, {"bands", 31}})["bands"];
+    REQUIRE(wide.size() == 31);
+    CHECK(wide[0].get<float>() == doctest::Approx(6.f));
+    f.ok("music.eq.deletePreset", {{"name", "Mine"}});
+    CHECK(f.ok("music.eq.presets")["presets"].size() == presets.size());
+
+    // The curve: a 6 dB boost at 1 kHz shows there, and Prevent clipping turns things down to make room.
+    std::vector<float> bands(10, 0.f);
+    bands[5] = 6.f;
+    Json curve = f.ok("music.eq.curve", {{"sound", {{"eq", {{"on", true}, {"bands", bands}}}}}});
+    REQUIRE(curve["hz"].size() == 96);
+    float peak = -100;
+    for (const auto& v : curve["db"]) peak = std::max(peak, v.get<float>());
+    CHECK(peak == doctest::Approx(6.f).epsilon(0.1));
+    CHECK(curve["guardDb"].get<float>() < -1.f);
+
+    // AutoEQ: find the headphones, get their correction, and it joins the curve.
+    Json found = f.ok("music.autoeq.search", {{"query", "hd600"}})["headphones"];
+    REQUIRE(found.size() >= 1);
+    CHECK(found[0]["name"] == "Sennheiser HD 600");
+    Json correction = f.ok("music.autoeq.get", found[0]);
+    CHECK(correction["filters"].size() == 3);
+    CHECK(correction["on"] == true);
+    Json withCorrection = f.ok("music.eq.curve", {{"sound", {{"correction", correction}}}});
+    CHECK(withCorrection["db"][5].get<float>() > 3.f);  // the low shelf's lift near 30 Hz
+    CHECK(f.fail("music.autoeq.get", {{"name", "x"}, {"path", "../../etc"}})["code"] == "invalid_argument");
+}
+
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
 
 namespace {

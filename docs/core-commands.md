@@ -161,6 +161,15 @@ queue survives a restart (setting `music.queue`); the player picks it up paused 
 | `music.setRepeat` | `mode`: `off`, `all`, `one` | The state |
 | `music.sleep` | `minutes` (0 = off, up to a day) or `endOfSong: true`; `fade` (default true: the last 30 seconds fade out) | The state. When the time is up the music pauses; at the end of the song it stops there, and Play carries on with the next |
 | `music.network` | `metered` (the phone is on mobile data) | `metered`. From the next song, streams at `mobileKbps` instead of `streamKbps` |
+| `music.eq.presets` | none | `presets` (`name`, `group`, `own`): the built-in ones, then yours |
+| `music.eq.preset` | `name`, `bands` (10, 15 or 31; default 10) | `name`, `bands`: the preset's gains for that layout (built-in presets are written for 10 and stretched) |
+| `music.eq.layout` | `bands` (10, 15 or 31), optional `from` (gains in another layout) | `freqs`, `labels` ("31", "1k", "16k"), `bands`: `from` carried over, else flat |
+| `music.eq.savePreset` | `name`, `bands` (10, 15 or 31 gains) | The preset; one of the same name is replaced |
+| `music.eq.deletePreset` | `name` | `{}` |
+| `music.eq.curve` | optional `sound` (default: the saved settings') | `hz` (96 points, 20 Hz to 20 kHz), `db` (the whole curve: correction, bands, bass, treble), `guardDb` (how far Prevent clipping turns things down) |
+| `music.autoeq.search` | `query` | `headphones` (`name`, `source`, `path`), up to 200: every word found first, the plain model and the most trusted measurements first. AutoEQ's index is kept for two weeks |
+| `music.autoeq.get` | `name`, `source`, `path` (from a search) | A correction (`name`, `source`, `preamp`, `filters`: `type` PK, LSC or HSC, `fc`, `gain`, `q`; `on`), to put in the sound settings as `correction` |
+| `music.sing` | `on` (default true), optional `vocals` (0–1, how much of the vocals stays; remembered, default 0) | The state, with `vocals` (1 = off) and `singVocals`. The middle of the mix is turned down from 120 Hz to 9 kHz, where lead vocals sit. Not saved: each listen starts without it |
 | `music.settings.get` | none | The audio settings (below) |
 | `music.settings.set` | any of the audio settings | The audio settings. Only what's given changes; applied straight away |
 
@@ -174,8 +183,8 @@ The queue: `entries` (`entryId`, `song`) in play order (the shuffled order while
 
 The audio settings (setting `music.settings`): `crossfadeSec` (0–12, 0 = gapless), `crossfadeSameAlbum` (default
 false: songs from one album always play gapless), `automix` (beat-matched blends), `leveling` (`track` or `off`),
-`volume` (0–1), `sound`: `eq` (`on`, `bands`: 10 gains in dB, −12 to 12, at 31 Hz to 16 kHz, `preamp`, `bass`,
-`treble`), `mono`, `balance` (−1 to 1), `width` (0–2, 1 = as recorded), `crossfeed`; `speed` (0.5–3) and `pitch`
+`volume` (0–1), `sound`: `eq` (`on`, `bands`: 10, 15 or 31 gains in dB, −12 to 12, at the standard frequencies, `preamp`, `bass`,
+`treble`), `preventClipping` (default true), `correction` (from `music.autoeq.get`, or `null`), `mono`, `balance` (−1 to 1), `width` (0–2, 1 = as recorded), `crossfeed`; `speed` (0.5–3) and `pitch`
 (0.5–2, 1 = as recorded), set apart: a time stretch in the engine, then the resampler (both 1: the sound is
 untouched); `skipSilence` (after 300 ms below −55 dB the rest of a quiet stretch is left out); `streamKbps` and
 `mobileKbps` (the most a song streams at on Wi-Fi and on mobile data, kbit/s, 0 = the file as it is; default 0 and

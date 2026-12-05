@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "sonica/dsp/stretch.hpp"
+#include "sonica/dsp/vocal_cut.hpp"
 
 using namespace sonica;
 
@@ -81,6 +82,29 @@ int main() {
         std::snprintf(what, sizeof what, "tempo %.2f: no clipping or NaN (peak %.2f)", tempo, peak);
         check(finite && peak < 0.6f, what);
     }
+    // Sing mode: a tone in the middle at a voice's pitch is turned down; bass and a tone on one side aren't.
+    const auto level = [](double hz, bool centred, float vocals) {
+        VocalCut cut;
+        cut.configure(kRate);
+        std::vector<float> buf(kRate * 2);
+        for (int i = 0; i < kRate; i++) {
+            const float v = static_cast<float>(0.5 * std::sin(2 * M_PI * hz * i / kRate));
+            buf[i * 2] = v;
+            buf[i * 2 + 1] = centred ? v : 0.f;
+        }
+        cut.process(buf.data(), kRate, vocals);
+        double sum = 0;
+        for (int i = kRate / 2; i < kRate; i++) sum += buf[i * 2] * buf[i * 2];
+        return std::sqrt(sum / (kRate / 2)) / (0.5 / std::sqrt(2.0));
+    };
+    char what[96];
+    std::snprintf(what, sizeof what, "sing mode: a centred 1 kHz tone drops (%.2f of its level)", level(1000, true, 0));
+    check(level(1000, true, 0) < 0.15, what);
+    std::snprintf(what, sizeof what, "sing mode: centred 40 Hz bass stays (%.2f)", level(40, true, 0));
+    check(level(40, true, 0) > 0.75, what);
+    std::snprintf(what, sizeof what, "sing mode: a tone on one side mostly stays (%.2f)", level(1000, false, 0));
+    check(level(1000, false, 0) > 0.45, what);
+    check(std::fabs(level(1000, true, 1) - 1.0) < 0.01, "sing mode at 1: untouched");
     std::printf("%s\n", gFailures ? "FAILED" : "all passed");
     return gFailures ? 1 : 0;
 }

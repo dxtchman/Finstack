@@ -250,6 +250,8 @@ public:
     // The sleep timer: pause after minutes (fading out over the last 30 seconds when fade), or at the end of the
     // song playing (minutes < 0). minutes 0 turns it off. state() says what's set ("sleep").
     void setSleep(int minutes, bool fade);
+    // Sing mode: how loud the vocals stay, 0 (gone) to 1 (off). Not saved: each listen starts without it.
+    void setVocals(float level);
     MusicSettings settings() const;
 
     Json state() const;

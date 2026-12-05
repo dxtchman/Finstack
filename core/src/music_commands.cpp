@@ -2,11 +2,15 @@
 // settings. See docs/core-commands.md.
 #include <cctype>
 #include <chrono>
+#include <cmath>
 
 #include "finstack/core.hpp"
 #include "finstack/error.hpp"
 #include "finstack/log.hpp"
+#include "autoeq.hpp"
 #include "lyrics.hpp"
+#include "sonica/dsp/eq_math.hpp"
+#include "sound.hpp"
 #include "palette.hpp"
 #include "params.hpp"
 
@@ -17,6 +21,10 @@ using namespace params;
 namespace {
 
 constexpr const char* kSettingsKey = "music.settings";
+
+long long nowSecs() {
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
 constexpr const char* kQueueKey = "music.queue";
 
 } // namespace
@@ -344,6 +352,134 @@ void Core::registerMusicCommands() {
     commands_["music.settings.get"] = [this](const Json&) {
         return MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())).toJson();
     };
+    // ---- sound: EQ presets, the curve, headphone correction (AutoEQ), sing mode
+    commands_["music.eq.presets"] = [this](const Json&) {
+        Json out = Json::array();
+        for (const auto& p : sonica::EqMath::builtIn()) out.push_back(Json{{"name", p.name}, {"group", p.group}, {"own", false}});
+        for (const auto& p : getSetting("music.eq.ownPresets", Json::array()))
+            if (p.is_object()) out.push_back(Json{{"name", p.value("name", std::string())}, {"group", "Yours"}, {"own", true}});
+        return Json{{"presets", out}};
+    };
+    // A preset's gains for 10, 15 or 31 bands (built-in ones are written for 10 and stretched).
+    commands_["music.eq.preset"] = [this](const Json& p) {
+        const std::string name = requireString(p, "name");
+        const int n = static_cast<int>(optInt(p, "bands", 10));
+        const auto& counts = sonica::EqMath::bandCounts();
+        if (std::find(counts.begin(), counts.end(), n) == counts.end())
+            throw Error(ErrorCode::InvalidArgument, "An EQ has 10, 15 or 31 bands");
+        std::vector<float> values;
+        for (const auto& own : getSetting("music.eq.ownPresets", Json::array()))
+            if (own.is_object() && own.value("name", std::string()) == name)
+                for (const auto& v : own.value("bands", Json::array())) values.push_back(v.is_number() ? v.get<float>() : 0.f);
+        if (!values.empty()) {
+            const auto from = sonica::EqMath::defaultFreqsFor(static_cast<int>(values.size()));
+            values = sonica::EqMath::resample(values, from, sonica::EqMath::defaultFreqsFor(n));
+        } else if (const auto* preset = sonica::EqMath::findPreset(name)) {
+            values = sonica::EqMath::presetFor(preset->values, n);
+        } else {
+            throw Error(ErrorCode::NotFound, "No preset called " + name);
+        }
+        return Json{{"name", name}, {"bands", values}};
+    };
+    // A layout's frequencies and labels ("31", "1k", "16k"), and gains carried over to it from another layout.
+    commands_["music.eq.layout"] = [](const Json& p) {
+        const int n = static_cast<int>(optInt(p, "bands", 10));
+        const auto& counts = sonica::EqMath::bandCounts();
+        if (std::find(counts.begin(), counts.end(), n) == counts.end())
+            throw Error(ErrorCode::InvalidArgument, "An EQ has 10, 15 or 31 bands");
+        const auto freqs = sonica::EqMath::defaultFreqsFor(n);
+        Json labels = Json::array();
+        for (float f : freqs) labels.push_back(sonica::EqMath::freqLabel(f));
+        Json out{{"freqs", freqs}, {"labels", labels}};
+        std::vector<float> from;
+        for (const auto& v : p.value("from", Json::array())) from.push_back(v.is_number() ? v.get<float>() : 0.f);
+        if (std::find(counts.begin(), counts.end(), static_cast<int>(from.size())) != counts.end())
+            out["bands"] = sonica::EqMath::resample(from, sonica::EqMath::defaultFreqsFor(static_cast<int>(from.size())), freqs);
+        else
+            out["bands"] = std::vector<float>(static_cast<size_t>(n), 0.f);
+        return out;
+    };
+    commands_["music.eq.savePreset"] = [this](const Json& p) {
+        const std::string name = requireString(p, "name");
+        Json bands = Json::array();
+        for (const auto& v : p.value("bands", Json::array())) bands.push_back(std::clamp(v.is_number() ? v.get<float>() : 0.f, -12.f, 12.f));
+        const auto& counts = sonica::EqMath::bandCounts();
+        if (std::find(counts.begin(), counts.end(), static_cast<int>(bands.size())) == counts.end())
+            throw Error(ErrorCode::InvalidArgument, "An EQ has 10, 15 or 31 bands");
+        Json own = Json::array();
+        for (const auto& o : getSetting("music.eq.ownPresets", Json::array()))
+            if (o.is_object() && o.value("name", std::string()) != name) own.push_back(o);
+        own.push_back(Json{{"name", name}, {"bands", bands}});
+        setSetting("music.eq.ownPresets", own);
+        return Json{{"name", name}, {"bands", bands}};
+    };
+    commands_["music.eq.deletePreset"] = [this](const Json& p) {
+        const std::string name = requireString(p, "name");
+        Json own = Json::array();
+        for (const auto& o : getSetting("music.eq.ownPresets", Json::array()))
+            if (o.is_object() && o.value("name", std::string()) != name) own.push_back(o);
+        setSetting("music.eq.ownPresets", own);
+        return Json::object();
+    };
+    // The whole curve (headphone correction, the bands, bass and treble) for drawing, and how far Prevent clipping
+    // turns things down. Of the settings saved, or of "sound" when given (to draw a change before it's saved).
+    commands_["music.eq.curve"] = [this](const Json& p) {
+        Json sound = p.contains("sound") ? p["sound"] : MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())).sound;
+        const sonica::SoundSettings s = soundFrom(sound);
+        std::vector<float> hz;
+        for (int i = 0; i < 96; i++) hz.push_back(static_cast<float>(20.0 * std::pow(1000.0, i / 95.0)));
+        return Json{{"hz", hz}, {"db", sonica::EqMath::responseDb(s, hz)}, {"guardDb", sonica::EqMath::guardDb(s)}};
+    };
+    // Headphones AutoEQ has measured (its index is kept for two weeks), for a search.
+    commands_["music.autoeq.search"] = [this](const Json& p) {
+        Json kept = getSetting("autoeq.index", Json::object());
+        const long long age = nowSecs() - kept.value("fetchedAt", 0LL);
+        std::string text = kept.value("text", std::string());
+        if (text.empty() || age > 14 * 24 * 3600) {
+            HttpRequest req;
+            req.url = std::string(autoeq::kRaw) + "INDEX.md";
+            req.headers = {{"User-Agent", "Finstack"}};
+            req.timeoutMs = 30000;
+            HttpResponse r = http().send(req);
+            if (r.ok() && !r.body.empty()) {
+                text = r.body;
+                setSetting("autoeq.index", Json{{"fetchedAt", nowSecs()}, {"text", text}});
+            } else if (text.empty()) {
+                throw Error(r.answered() ? ErrorCode::Http : ErrorCode::Network, "Couldn't get AutoEQ's list of headphones");
+            }
+        }
+        Json out = Json::array();
+        for (const auto& e : autoeq::matches(autoeq::parseIndex(text), optString(p, "query")))
+            out.push_back(Json{{"name", e.name}, {"source", e.source}, {"path", e.path}});
+        return Json{{"headphones", out}};
+    };
+    // One headphone's correction, to put in the sound settings as "correction".
+    commands_["music.autoeq.get"] = [this](const Json& p) {
+        autoeq::Entry e{requireString(p, "name"), optString(p, "source"), requireString(p, "path")};
+        if (e.path.find("..") != std::string::npos) throw Error(ErrorCode::InvalidArgument, "That isn't an AutoEQ headphone");
+        HttpRequest req;
+        req.url = std::string(autoeq::kRaw) + autoeq::parametricPath(e);
+        req.headers = {{"User-Agent", "Finstack"}};
+        HttpResponse r = http().send(req);
+        if (!r.ok()) throw Error(r.answered() ? ErrorCode::NotFound : ErrorCode::Network, "Couldn't get that headphone's correction");
+        auto profile = autoeq::parseParametric(e.name, e.source, r.body);
+        if (!profile) throw Error(ErrorCode::Parse, "That headphone's correction has no filters");
+        Json j = autoeq::toJson(*profile);
+        j["on"] = true;
+        return j;
+    };
+    // Sing mode: the vocals turned down (to vocals, default 0, which is remembered) or back.
+    commands_["music.sing"] = [this](const Json& p) {
+        float vocals = getSetting("music.singVocals", 0.0).get<float>();
+        if (p.contains("vocals")) {
+            vocals = std::clamp(static_cast<float>(p["vocals"].get<double>()), 0.f, 1.f);
+            setSetting("music.singVocals", vocals);
+        }
+        musicPlayer().setVocals(optBool(p, "on", true) ? vocals : 1.f);
+        Json state = musicPlayer().state();
+        state["singVocals"] = vocals;
+        return state;
+    };
     // The sleep timer: minutes (0 = off), or endOfSong; fade out over the last 30 seconds (default on).
     commands_["music.sleep"] = [this](const Json& p) {
         const int minutes = optBool(p, "endOfSong", false) ? -1 : static_cast<int>(std::clamp<long long>(optInt(p, "minutes", 0), 0, 24 * 60));
@@ -377,10 +513,6 @@ namespace finstack {
 namespace {
 
 constexpr long long kLyricsRetrySeconds = 7 * 24 * 3600;  // words-only and "none" are asked about again weekly
-
-long long nowSecs() {
-    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-}
 
 Json lyricsReply(const std::string& text, const std::string& source) {
     const auto lines = lyrics::parse(text);

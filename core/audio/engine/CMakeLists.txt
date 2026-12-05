@@ -30,6 +30,7 @@ add_library(sonica_dsp STATIC
     src/dsp/sound_chain.cpp
     src/dsp/resampler.cpp
     src/dsp/stretch.cpp
+    src/dsp/vocal_cut.cpp
     src/c_api.cpp
 )
 add_library(sonica::dsp ALIAS sonica_dsp)

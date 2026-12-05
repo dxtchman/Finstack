@@ -18,6 +18,7 @@
 #include "sonica/dsp/resampler.hpp"
 #include "sonica/dsp/sound_chain.hpp"
 #include "sonica/dsp/stretch.hpp"
+#include "sonica/dsp/vocal_cut.hpp"
 #include "sonica/ring_buffer.hpp"
 
 namespace sonica {
@@ -248,6 +249,7 @@ struct Playback {
     float speed = 1.f;
     float pitch = 1.f;
     bool skipSilence = false;
+    float vocals = 1.f;  // sing mode: how loud the vocals stay (1 = untouched)
 };
 
 /**
@@ -329,6 +331,14 @@ public:
                 proc_.resize(static_cast<size_t>(n) * std::max(ch, 2));
             chain.process(inBuf_.data(), ch, n, proc_.data());
             if (chain.altered()) altered = true;
+            if (pb.vocals < 0.999f || vocalsOn_) {
+                // Sing mode, glided in and out; switched off once fully back at 1.
+                vocalCut_.configure(static_cast<double>(rate_));
+                vocalCut_.process(proc_.data(), n, pb.vocals);
+                vocalsOn_ = pb.vocals < 0.999f || vocalsFade_-- > 0;
+                if (pb.vocals < 0.999f) vocalsFade_ = 64;
+                altered = true;
+            }
             const int kept = pb.skipSilence ? skipQuiet(proc_.data(), n) : n;
             if (kept < n) altered = true;
             feed(proc_.data(), kept);
@@ -465,6 +475,9 @@ private:
     Fifo fifo_;
     std::unique_ptr<Resampler> resampler_;
     Stretch stretch_;
+    VocalCut vocalCut_;
+    bool vocalsOn_ = false;
+    int vocalsFade_ = 0;  // blocks to keep going after sing mode ends, for the glide back
     bool stretchReady_ = false;
     bool stretching_ = false;
     double speed_ = 1.0;
@@ -1137,7 +1150,14 @@ void Player::setSound(const SoundSettings& sound) {
 
 void Player::setPlayback(float speed, float pitch, bool skipSilence) {
     std::lock_guard<std::mutex> g(impl_->lock);
-    impl_->playback = Playback{speed, pitch, skipSilence};
+    impl_->playback.speed = speed;
+    impl_->playback.pitch = pitch;
+    impl_->playback.skipSilence = skipSilence;
+}
+
+void Player::setVocals(float level) {
+    std::lock_guard<std::mutex> g(impl_->lock);
+    impl_->playback.vocals = std::clamp(level, 0.f, 1.f);
 }
 
 void Player::endBlend() {
