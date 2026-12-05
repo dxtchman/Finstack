@@ -24,6 +24,11 @@
 #endif
 
 namespace finstack {
+namespace {
+// Songs up to this size come down whole in the background (in memory), so seeking is instant.
+constexpr long long kWholeSongBytes = 160LL * 1024 * 1024;
+} // namespace
+
 
 namespace {
 
@@ -278,6 +283,7 @@ struct MusicPlayer::Impl {
                     auto stream = host.openStream(stems->url, stems->headers);
                     std::unique_ptr<sonica::Decoder> d;
                     if (stream->open()) {
+                        stream->fetchWhole(kWholeSongBytes);
                         sonica::Decoder::Options o;
                         o.startMs = startMs;
                         o.fastSeek = true;
@@ -317,6 +323,8 @@ struct MusicPlayer::Impl {
                     if (error) *error = stream->error();
                     return nullptr;
                 }
+                // The whole song comes down in the background at full speed: seeks into it are then instant.
+                stream->fetchWhole(kWholeSongBytes);
                 const auto t2 = Clock::now();
                 sonica::Decoder::Options o;
                 o.startMs = startMs;

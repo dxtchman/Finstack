@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include <chrono>
 
 #include "finstack/log.hpp"
 
@@ -55,10 +56,105 @@ ByteStream::ByteStream(std::shared_ptr<StreamTransport> transport, std::string u
     : transport_(std::move(transport)), url_(std::move(url)), headers_(std::move(headers)) {}
 
 ByteStream::~ByteStream() {
+    {
+        std::lock_guard<std::mutex> lock(fillMutex_);
+        fillStop_ = true;
+        if (fillSource_) fillSource_->cancel();
+    }
+    fillCv_.notify_all();
+    if (filler_.joinable()) filler_.join();
     std::unique_ptr<ByteSource> old;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         old = std::move(source_);
+    }
+}
+
+void ByteStream::fetchWhole(long long maxBytes) {
+    std::unique_ptr<ByteSource> source;
+    long long at = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (wholeMode_ || size_ <= 0 || size_ > maxBytes || rangeIgnored_ || !source_ || sourceAt_ < 0) return;
+        // Only from the very start, before anything was read past what the history holds.
+        if (sourceAt_ != static_cast<long long>(history_.size()) || histStart_ != 0) return;
+        whole_.resize(static_cast<size_t>(size_));
+        std::memcpy(whole_.data(), history_.data(), history_.size());
+        at = sourceAt_;
+        filled_ = at;
+        source = std::move(source_);
+        sourceAt_ = -1;
+        wholeMode_ = true;
+    }
+    filler_ = std::thread([this, s = std::move(source), at]() mutable { fillLoop(std::move(s), at); });
+}
+
+void ByteStream::fillLoop(std::unique_ptr<ByteSource> source, long long at) {
+    int retries = 4;
+    std::vector<char> buf(256 * 1024);
+    while (!fillStop_ && at < size_) {
+        if (!source) {
+            // The connection dropped: carry on from where it stopped.
+            if (retries-- <= 0) break;
+            Headers headers = headers_;
+            headers.emplace_back("Range", "bytes=" + std::to_string(at) + "-");
+            StreamOpen o = transport_->open(url_, headers, at, kOpenTimeoutMs);
+            if (o.status != 206 || !o.source) break;
+            source = std::move(o.source);
+        }
+        {
+            std::lock_guard<std::mutex> lock(fillMutex_);
+            if (fillStop_) break;
+            fillSource_ = source.get();
+        }
+        const size_t want = static_cast<size_t>(std::min<long long>(static_cast<long long>(buf.size()), size_ - at));
+        const long long got = source->read(buf.data(), want);
+        {
+            std::lock_guard<std::mutex> lock(fillMutex_);
+            fillSource_ = nullptr;
+        }
+        if (got <= 0) {
+            source.reset();
+            continue;
+        }
+        std::memcpy(whole_.data() + at, buf.data(), static_cast<size_t>(got));
+        at += got;
+        {
+            std::lock_guard<std::mutex> lock(fillMutex_);
+            filled_.store(at);
+        }
+        fillCv_.notify_all();
+    }
+    {
+        std::lock_guard<std::mutex> lock(fillMutex_);
+        fillDone_ = true;
+        fillFailed_ = at < size_;
+    }
+    fillCv_.notify_all();
+    if (at >= size_) log::debug(kTag, "Whole file here: " + std::to_string(size_) + " bytes");
+}
+
+// From the whole file when position_ is there (or about to be): true with got set; false to read over the network.
+bool ByteStream::readWhole(void* buf, size_t n, long long& got) {
+    if (!wholeMode_) return false;
+    constexpr long long kWaitAhead = 2 * 1024 * 1024;  // closer than this to what's arrived: wait for it
+    std::unique_lock<std::mutex> lock(fillMutex_);
+    while (true) {
+        const long long have = filled_.load();
+        if (position_ < have) {
+            const size_t take = static_cast<size_t>(std::min<long long>(static_cast<long long>(n), have - position_));
+            lock.unlock();
+            std::memcpy(buf, whole_.data() + position_, take);
+            position_ += static_cast<long long>(take);
+            got = static_cast<long long>(take);
+            return true;
+        }
+        if (position_ >= size_) {
+            got = 0;
+            return true;
+        }
+        if (fillDone_ || cancelled_ || position_ - have > kWaitAhead) return false;
+        fillCv_.wait_for(lock, std::chrono::milliseconds(200));
     }
 }
 
@@ -119,6 +215,12 @@ bool ByteStream::reopen(long long offset) {
 
 long long ByteStream::read(void* buf, size_t n) {
     if (n == 0) return 0;
+    if (cancelled_) {
+        setError("Stopped");
+        return -1;
+    }
+    // The whole file coming down in the background: what's here is read from memory.
+    if (long long got = 0; readWhole(buf, n, got)) return got;
     // A hop back into what was just read (a decoder looking around while it seeks): no new request.
     const long long histEnd = histStart_ + static_cast<long long>(history_.size());
     if (position_ >= histStart_ && position_ < histEnd && position_ != sourceAt_) {
@@ -210,6 +312,7 @@ bool ByteStream::seek(long long offset) {
 
 void ByteStream::cancel() {
     cancelled_ = true;
+    fillCv_.notify_all();
     std::lock_guard<std::mutex> lock(mutex_);
     if (source_) source_->cancel();
 }

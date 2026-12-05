@@ -4,9 +4,11 @@
 // instead of opening URLs themselves, so on phones every byte comes through the platform's own HTTP (its
 // certificates, proxies and network rules), and FFmpeg needs no network or TLS code of its own.
 #include <atomic>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 
 #include "finstack/http.hpp"
 
@@ -55,6 +57,12 @@ public:
 
     // Opens it at the start. False, with error() saying why, when the server wouldn't give it.
     bool open();
+    // After open(): the whole file comes down in the background over that first connection, at full speed, into
+    // memory (when its size is known and at most maxBytes). Reads and seeks into what has arrived are then served
+    // from memory at once; a seek far past it reads from there over a second connection meanwhile.
+    void fetchWhole(long long maxBytes);
+    // How much of the file has come down in the background (0 without fetchWhole).
+    long long fetched() const { return filled_.load(); }
     long long size() const { return size_; }
     long long position() const { return position_; }
     // Up to n bytes: the count, 0 at the end, -1 on failure (error() says why).
@@ -68,6 +76,20 @@ public:
     const std::string& url() const { return url_; }
 
 private:
+    void fillLoop(std::unique_ptr<ByteSource> source, long long at);
+    bool readWhole(void* buf, size_t n, long long& got);
+
+    // The whole file, filling in the background (fetchWhole): bytes [0, filled_) are there.
+    std::string whole_;
+    std::atomic<long long> filled_{0};
+    bool wholeMode_ = false;
+    bool fillDone_ = false, fillFailed_ = false;
+    std::atomic<bool> fillStop_{false};
+    ByteSource* fillSource_ = nullptr;  // the filler's current read, to cancel it (under fillMutex_)
+    std::mutex fillMutex_;
+    std::condition_variable fillCv_;
+    std::thread filler_;
+
     std::string history_;      // the last bytes read (up to 4 MB), from histStart_
     long long histStart_ = 0;
     bool reopen(long long offset);

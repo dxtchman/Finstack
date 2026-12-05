@@ -758,3 +758,324 @@ internal fun SongMenu(model: AppModel, account: String, song: Item, showAlbum: B
         }
 }
 
+@Composable
+internal fun PlayShuffle(onPlay: () -> Unit, onShuffle: () -> Unit, onQueue: (() -> Unit)? = null) {
+    val theme = LocalTheme.current
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(
+            onClick = onPlay,
+            shape = RoundedCornerShape(theme.buttonRadius.coerceAtMost(28f).dp),
+            colors = ButtonDefaults.buttonColors(containerColor = theme.playButton.toColor(),
+                contentColor = theme.onPlayButton.toColor()),
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Play")
+        }
+        OutlinedButton(onClick = onShuffle, shape = RoundedCornerShape(theme.buttonRadius.coerceAtMost(28f).dp)) {
+            Icon(Icons.Filled.Shuffle, contentDescription = null, tint = theme.text.toColor(), modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Shuffle", color = theme.text.toColor())
+        }
+        if (onQueue != null) {
+            IconButton(onClick = onQueue) {
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Add to queue", tint = theme.textDim.toColor())
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- album and artist
+
+@Composable
+fun AlbumScreen(model: AppModel, page: AlbumPage) {
+    val theme = LocalTheme.current
+    LaunchedEffect(page) { page.start(model.core) }
+    val album = page.album
+    Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+        BackBar(album?.name ?: "", onBack = { model.back() })
+        when {
+            page.error != null -> Text(page.error ?: "", color = theme.error.toColor(), modifier = Modifier.padding(20.dp))
+            album == null -> ListSpinner()
+            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(key = "header") {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        MusicCover(album.primaryImage, 220.dp)
+                        Text(album.name, style = MaterialTheme.typography.titleLarge, color = theme.text.toColor(),
+                            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
+                        Text(album.albumArtist, style = MaterialTheme.typography.titleSmall, color = theme.accent.toColor(),
+                            modifier = Modifier.clickable(enabled = album.albumArtistId.isNotBlank()) {
+                                model.open(ArtistPage(page.accountId, album.albumArtistId))
+                            }.padding(4.dp))
+                        val length = page.songs.sumOf { it.runtimeMs }
+                        Text(
+                            listOfNotNull(
+                                album.year.takeIf { it > 0 }?.toString(),
+                                if (page.songs.size == 1) "1 song" else "${page.songs.size} songs",
+                                formatRuntime(length).ifBlank { null },
+                            ).joinToString("  ·  "),
+                            style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        PlayShuffle(
+                            onPlay = { model.playback.playMusic(page.accountId, JSONObject().put("albumId", page.albumId)) },
+                            onShuffle = {
+                                model.playback.playMusic(page.accountId, JSONObject().put("albumId", page.albumId), shuffle = true)
+                            },
+                            onQueue = {
+                                model.playback.addToQueue(page.accountId, JSONObject().put("albumId", page.albumId), next = false)
+                            },
+                        )
+                    }
+                }
+                val discs = page.songs.map { it.parentIndex }.distinct()
+                page.songs.forEachIndexed { i, song ->
+                    if (discs.size > 1 && (i == 0 || page.songs[i - 1].parentIndex != song.parentIndex)) {
+                        item(key = "disc$i") {
+                            Text("Disc ${song.parentIndex}", style = MaterialTheme.typography.labelLarge,
+                                color = theme.textDim.toColor(), modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
+                        }
+                    }
+                    item(key = "song$i") {
+                        SongRow(model, page.accountId, song, lead = if (song.index > 0) song.index.toString() else "") {
+                            model.playback.playMusic(page.accountId, JSONObject().put("albumId", page.albumId), startId = song.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ArtistScreen(model: AppModel, page: ArtistPage) {
+    val theme = LocalTheme.current
+    LaunchedEffect(page) { page.start(model.core) }
+    val artist = page.artist
+    Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+        BackBar(artist?.name ?: "", onBack = { model.back() })
+        when {
+            page.error != null -> Text(page.error ?: "", color = theme.error.toColor(), modifier = Modifier.padding(20.dp))
+            artist == null -> ListSpinner()
+            else -> LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                item(key = "header") {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        MusicCover(artist.primaryImage, 160.dp, round = true, person = true)
+                        Text(artist.name, style = MaterialTheme.typography.titleLarge, color = theme.text.toColor(),
+                            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp, bottom = 14.dp))
+                        PlayShuffle(
+                            onPlay = { model.playback.playMusic(page.accountId, JSONObject().put("artistId", page.artistId)) },
+                            onShuffle = {
+                                model.playback.playMusic(page.accountId, JSONObject().put("artistId", page.artistId), shuffle = true)
+                            },
+                        )
+                    }
+                }
+                if (page.topSongs.isNotEmpty()) {
+                    item(key = "topTitle") { SectionHeader("Most played") }
+                    val top = page.topSongs.take(10)
+                    top.forEachIndexed { i, song ->
+                        item(key = "top$i") {
+                            SongRow(model, page.accountId, song, lead = null) { model.playSongs(page.accountId, top, start = song) }
+                        }
+                    }
+                }
+                if (page.albums.isNotEmpty()) {
+                    item(key = "albums") { AlbumRow(model, page.accountId, "Albums", page.albums) }
+                }
+                if (page.appearsOn.isNotEmpty()) {
+                    item(key = "appearsOn") { AlbumRow(model, page.accountId, "Appears on", page.appearsOn) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AlbumRow(model: AppModel, account: String, title: String, albums: List<Item>) {
+    Column {
+        SectionHeader(title)
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(albums, key = { it.id }) { album ->
+                AlbumCard(album, width = 140.dp) { model.open(AlbumPage(account, album.id)) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- playing
+
+/** The song playing, over the bottom of the screen; tap for the full player. */
+@Composable
+fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
+    val playback = model.playback
+    val song = playback.song ?: return
+    val theme = LocalTheme.current
+    var position by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            position = playback.musicPositionMs()
+            delay(500)
+        }
+    }
+    val duration = playback.music.optLong("durationMs")
+    val glass = theme.glass
+    // Floating, it lines up with the tab bar under it: the same width and height (and shrinks with it in Glass).
+    val floating = theme.floatingBar
+    val miniShape = if (glass) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
+    val height by androidx.compose.animation.core.animateDpAsState(
+        if (glass && model.barCompact) BarHeightCompact else BarHeight, label = "mini height")
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(
+        modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp, vertical = 4.dp)
+            .then(if (floating) Modifier.height(height) else Modifier)
+            .glassPress(press)
+            .then(if (glass) Modifier.shadow(16.dp, miniShape, ambientColor = Color.Black.copy(alpha = 0.45f),
+                spotColor = Color.Black.copy(alpha = 0.45f)) else Modifier)
+            .panel(miniShape, theme.surfaceHigh.toColor()),
+    ) {
+        Row(
+            Modifier.fillMaxSize().clickable(interactionSource = press, indication = null) { model.open(NowPlayingPage()) }
+                // Sideways swipes it away completely (and pauses); down tucks it into the pill; up opens the player.
+                .swipeSongs(onNext = { playback.dismissMini() }, onPrevious = { playback.dismissMini() })
+                .swipeVertical(onUp = { model.open(NowPlayingPage()) }, onDown = { playback.miniTucked = true })
+                .padding(start = if (glass) 7.dp else 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.fillMaxHeight().aspectRatio(1f).clip(if (glass) CircleShape else RoundedCornerShape(8.dp))) {
+                MusicCover(song.primaryImage, size = null, round = glass, modifier = Modifier.fillMaxSize())
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(song.name, style = MaterialTheme.typography.bodyMedium, color = theme.text.toColor(), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, fontWeight = if (glass) FontWeight.SemiBold else null)
+                Text(song.artistLine, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = { playback.toggleMusic() }) {
+                Icon(if (playback.musicPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (playback.musicPlaying) "Pause" else "Play", tint = theme.text.toColor())
+            }
+            IconButton(onClick = { playback.nextSong() }, enabled = playback.music.optBoolean("hasNext")) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = theme.text.toColor())
+            }
+        }
+        // How far into the song: a thin line along the bottom (inset from the round ends in Glass).
+        val fraction = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = if (glass) 28.dp else 0.dp)
+            .padding(bottom = if (glass) 3.dp else 0.dp).height(2.dp).clip(RoundedCornerShape(1.dp))
+            .background(theme.text.toColor().copy(alpha = if (glass) 0.12f else 0f))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(theme.accent.toColor()))
+        }
+    }
+}
+
+/** The queue in play order (the shuffled order while shuffled). Drag the handle to move a song; X removes it. */
+@Composable
+fun QueueScreen(model: AppModel, page: QueuePage) {
+    val playback = model.playback
+    val theme = LocalTheme.current
+    val queue = playback.queue
+    // Shown at once in the new order while the core makes the move; replaced by the core's answer.
+    var order by remember(queue) { mutableStateOf(playback.queueEntries) }
+    var dragFrom by remember { mutableIntStateOf(-1) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val rowHeight = 64.dp
+    val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
+    val current = queue.optString("current")
+
+    LaunchedEffect(Unit) { playback.loadMusic() }
+    LaunchedEffect(order.isNotEmpty()) {
+        if (page.scrolled || order.isEmpty()) return@LaunchedEffect
+        page.scrolled = true
+        val at = order.indexOfFirst { it.optString("entryId") == current }
+        if (at > 0) page.list.scrollToItem(at)
+    }
+
+    fun targetOf(from: Int): Int = (from + (dragOffset / rowPx).roundToInt()).coerceIn(0, (order.size - 1).coerceAtLeast(0))
+
+    fun drop() {
+        val from = dragFrom
+        if (from in order.indices) {
+            val to = targetOf(from)
+            if (to != from) {
+                order = order.toMutableList().apply { add(to, removeAt(from)) }
+                playback.moveInQueue(from, to)
+            }
+        }
+        dragFrom = -1
+        dragOffset = 0f
+    }
+
+    Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+        BackBar("Queue", onBack = { model.back() }) {
+            if (order.size > 1) {
+                TextButton(onClick = { playback.clearQueue() }) { Text("Clear", color = theme.accent.toColor()) }
+            }
+        }
+        if (order.isEmpty()) {
+            Text("Nothing is queued.", color = theme.textDim.toColor(), modifier = Modifier.padding(20.dp))
+        }
+        LazyColumn(state = page.list, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.navigationBarsPadding()) {
+            itemsIndexed(order, key = { _, e -> e.optString("entryId") }) { i, entry ->
+                val index by rememberUpdatedState(i)
+                val entryId = entry.optString("entryId")
+                val dragging = dragFrom == i
+                val shift = if (dragFrom < 0 || dragging) 0f else {
+                    val target = targetOf(dragFrom)
+                    when {
+                        i in (dragFrom + 1)..target -> -rowPx
+                        i in target until dragFrom -> rowPx
+                        else -> 0f
+                    }
+                }
+                val song = Item(entry.optJSONObject("song") ?: JSONObject())
+                Row(
+                    Modifier
+                        .height(rowHeight)
+                        .fillMaxWidth()
+                        .zIndex(if (dragging) 1f else 0f)
+                        .graphicsLayer { translationY = if (dragging) dragOffset else shift }
+                        .background(if (dragging) theme.surfaceHigh.toColor() else Color.Transparent)
+                        .clickable { playback.jump(entryId) }
+                        .padding(start = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MusicCover(song.primaryImage, 44.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        val playing = entryId == current
+                        Text(song.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (playing) theme.accent.toColor() else theme.text.toColor(),
+                            fontWeight = if (playing) FontWeight.SemiBold else null)
+                        Text(song.artistLine, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { playback.removeFromQueue(entryId) }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Remove", tint = theme.textDim.toColor())
+                    }
+                    Box(
+                        Modifier.size(48.dp).pointerInput(entryId, order) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    dragFrom = index
+                                    dragOffset = 0f
+                                },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragOffset += amount.y
+                                },
+                                onDragEnd = { drop() },
+                                onDragCancel = {
+                                    dragFrom = -1
+                                    dragOffset = 0f
+                                },
+                            )
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.DragHandle, contentDescription = "Move", tint = theme.textDim.toColor())
+                    }
+                }
+            }
+        }
+    }
+}

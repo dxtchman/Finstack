@@ -1,5 +1,7 @@
 // Seekable reads for the players: sizes, seeking, dropped connections, servers that ignore Range, stopping.
 #include <doctest.h>
+#include <chrono>
+#include <thread>
 
 #include <atomic>
 #include <cstdio>
@@ -238,4 +240,43 @@ TEST_CASE("files on this computer") {
     CHECK(missing.error().find("/no/such/file.mkv") != std::string::npos);
     std::error_code ignored;
     std::filesystem::remove(path, ignored);
+}
+
+TEST_CASE("the whole file in the background: seeks are read from memory") {
+    auto t = std::make_shared<MemoryTransport>();
+    t->data = pattern(3 * 1024 * 1024 + 17);
+    ByteStream s(t, "http://server/song.flac", {});
+    REQUIRE(s.open());
+    s.fetchWhole(64LL * 1024 * 1024);
+    // Reading straight away works while it comes down.
+    CHECK(readN(s, 5000) == t->data.substr(0, 5000));
+    for (int i = 0; i < 200 && s.fetched() < s.size(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    REQUIRE(s.fetched() == s.size());
+    // Anywhere, back and forth, without asking the server again.
+    for (long long at : {3LL * 1024 * 1024, 5LL, 1234567LL, static_cast<long long>(t->data.size()) - 3}) {
+        REQUIRE(s.seek(at));
+        CHECK(readN(s, 3) == t->data.substr(static_cast<size_t>(at), 3));
+    }
+    CHECK(t->opens == 1);
+    REQUIRE(s.seek(0));
+    CHECK(readAll(s) == t->data);
+
+    // Too big for memory: it reads over the network as before.
+    ByteStream big(t, "http://server/song.flac", {});
+    REQUIRE(big.open());
+    big.fetchWhole(1024);
+    CHECK(big.fetched() == 0);
+    CHECK(readN(big, 10) == t->data.substr(0, 10));
+}
+
+TEST_CASE("the whole file keeps coming after dropped connections") {
+    auto t = std::make_shared<MemoryTransport>();
+    t->data = pattern(2 * 1024 * 1024 + 5);
+    t->dropAfter = 700 * 1024;
+    ByteStream s(t, "http://server/song.flac", {});
+    REQUIRE(s.open());
+    s.fetchWhole(64LL * 1024 * 1024);
+    CHECK(readAll(s) == t->data);
+    for (int i = 0; i < 200 && s.fetched() < s.size(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(s.fetched() == s.size());
 }
