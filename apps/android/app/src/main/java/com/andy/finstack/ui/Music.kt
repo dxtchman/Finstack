@@ -107,6 +107,8 @@ import kotlin.math.roundToInt
 /** One of the Music tab's lists (albums, artists or songs) from the core's copy of the library, a page at a time. */
 class MusicList(private val method: String, private val sortBy: String, private val extra: Map<String, Any> = emptyMap()) {
     val items = mutableStateListOf<Item>()
+    /** The row number of items[0] in the whole list: the letter scrubber jumps into the middle of thousands. */
+    var base by mutableIntStateOf(0)
     var total by mutableIntStateOf(-1)
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
@@ -115,7 +117,8 @@ class MusicList(private val method: String, private val sortBy: String, private 
     private var shownFor: String? = null
     private var generation = 0
 
-    val canLoadMore: Boolean get() = !loading && error == null && (total < 0 || items.size < total)
+    val canLoadMore: Boolean get() = !loading && error == null && (total < 0 || base + items.size < total)
+    val canLoadBefore: Boolean get() = !loading && error == null && base > 0
 
     /**
      * The first page for this account, search and copy of the library (nothing happens when that's what's
@@ -128,6 +131,7 @@ class MusicList(private val method: String, private val sortBy: String, private 
             shownFor = key
             generation++
             items.clear()
+            base = 0
             total = -1
             error = null
             loading = false
@@ -138,14 +142,10 @@ class MusicList(private val method: String, private val sortBy: String, private 
         val asked = generation
         loading = true
         try {
-            val p = JSONObject().put("accountId", accountId).put("start", items.size).put("limit", 200)
-            if (sortBy.isNotBlank()) p.put("sortBy", sortBy)
-            if (query.isNotBlank()) p.put("search", query)
-            for ((k, v) in extra) p.put(k, v)
-            val page = core.obj(method, p)
+            val page = core.obj(method, params(accountId, query, base + items.size, 200))
             if (asked != generation) return
             items.addAll(items(page.optJSONArray("items")))
-            total = page.optInt("total", items.size)
+            total = page.optInt("total", base + items.size)
         } catch (e: CoreException) {
             if (asked == generation) error = e.message
         } finally {
@@ -153,12 +153,57 @@ class MusicList(private val method: String, private val sortBy: String, private 
         }
     }
 
-    /** Loads pages until row [index] is there (the letter scrubber jumps anywhere in a list of thousands). */
-    suspend fun loadThrough(core: FinstackCore, accountId: String, query: String, version: Int, index: Int) {
-        while (items.size <= index && canLoadMore) {
-            load(core, accountId, query, version, more = true)
-            if (error != null) break
+    private fun params(accountId: String, query: String, start: Int, limit: Int): JSONObject {
+        val p = JSONObject().put("accountId", accountId).put("start", start).put("limit", limit)
+        if (sortBy.isNotBlank()) p.put("sortBy", sortBy)
+        if (query.isNotBlank()) p.put("search", query)
+        for ((k, v) in extra) p.put(k, v)
+        return p
+    }
+
+    /** The page before the first row shown (after a jump into the middle). */
+    suspend fun loadBefore(core: FinstackCore, accountId: String, query: String, version: Int) {
+        if ("$accountId|$query|$version" != shownFor || !canLoadBefore) return
+        val asked = generation
+        loading = true
+        try {
+            val start = (base - 200).coerceAtLeast(0)
+            val page = core.obj(method, params(accountId, query, start, base - start))
+            if (asked != generation) return
+            items.addAll(0, items(page.optJSONArray("items")))
+            base = start
+        } catch (e: CoreException) {
+            if (asked == generation) error = e.message
+        } finally {
+            if (asked == generation) loading = false
         }
+    }
+
+    /**
+     * Makes row [index] of the whole list be there and returns where it is in [items]: the rows around it are loaded
+     * straight away (no paging through everything before it), and the rest come as you scroll either way.
+     */
+    suspend fun jumpTo(core: FinstackCore, accountId: String, query: String, version: Int, index: Int): Int {
+        if (index >= base && index < base + items.size - 30) return index - base
+        if (index >= base && base + items.size >= total && total >= 0) return index - base
+        generation++
+        val asked = generation
+        val start = (index - 40).coerceAtLeast(0)
+        loading = true
+        try {
+            val page = core.obj(method, params(accountId, query, start, 200))
+            if (asked != generation) return 0
+            items.clear()
+            base = start
+            items.addAll(items(page.optJSONArray("items")))
+            total = page.optInt("total", start + items.size)
+            error = null
+        } catch (e: CoreException) {
+            if (asked == generation) error = e.message
+        } finally {
+            if (asked == generation) loading = false
+        }
+        return (index - base).coerceIn(0, (items.size - 1).coerceAtLeast(0))
     }
 }
 
@@ -383,7 +428,7 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
     val scope = rememberCoroutineScope()
     val list = home.listFor(section)
     val query = home.query.trim()
-    LaunchedEffect(account, home.songList, home.query, model.musicVersion) {
+    LaunchedEffect(account, home.songList, home.query, model.musicVersion, if (section == "genres") model.genreVersion else 0) {
         if (home.query.isNotBlank()) delay(300)
         if (list != null) list.load(model.core, account, query, model.musicVersion)
         else if (section == "genres") home.loadGenres(model, account)
@@ -425,10 +470,9 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
             }
             val letters = letterKind?.let { home.letters[it] }.orEmpty()
             if (list != null && letters.size > 1) {
-                LetterScrubber(letters, Modifier.align(Alignment.CenterEnd).padding(bottom = bottomRoom / 2)) { start ->
+                LetterScrubber(letters, Modifier.fillMaxSize().padding(top = 4.dp, bottom = bottomRoom)) { start ->
                     scope.launch {
-                        list.loadThrough(model.core, account, query, model.musicVersion, start)
-                        val at = start.coerceAtMost((list.items.size - 1).coerceAtLeast(0))
+                        val at = list.jumpTo(model.core, account, query, model.musicVersion, start)
                         if (section == "albums") list.grid.scrollToItem(at) else list.list.scrollToItem(at)
                     }
                 }
@@ -472,17 +516,23 @@ internal fun MusicChip(text: String, selected: Boolean, small: Boolean = false, 
 
 /** Loads the next page as the end of a list comes into view. */
 @Composable
-internal fun LoadMore(model: AppModel, list: MusicList, account: String, query: String, lastVisible: () -> Int) {
+internal fun LoadMore(model: AppModel, list: MusicList, account: String, query: String, firstVisible: () -> Int = { 100 },
+                      lastVisible: () -> Int) {
     val nearEnd by remember(list) { derivedStateOf { lastVisible() >= list.items.size - 40 } }
     LaunchedEffect(nearEnd, list.items.size, list.loading) {
         if (nearEnd && list.canLoadMore && list.items.isNotEmpty())
             list.load(model.core, account, query, model.musicVersion, more = true)
     }
+    // After a jump into the middle: the rows before come in as you scroll up.
+    val nearStart by remember(list) { derivedStateOf { firstVisible() < 15 } }
+    LaunchedEffect(nearStart, list.base, list.loading) {
+        if (nearStart && list.canLoadBefore) list.loadBefore(model.core, account, query, model.musicVersion)
+    }
 }
 
 @Composable
 private fun AlbumGrid(model: AppModel, list: MusicList, account: String, query: String, bottomRoom: Dp) {
-    LoadMore(model, list, account, query) { list.grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    LoadMore(model, list, account, query, { list.grid.firstVisibleItemIndex }) { list.grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
     LazyVerticalGrid(
         state = list.grid,
         columns = GridCells.Adaptive(minSize = 150.dp),
@@ -491,7 +541,7 @@ private fun AlbumGrid(model: AppModel, list: MusicList, account: String, query: 
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        itemsIndexed(list.items, key = { i, a -> "$i/${a.id}" }) { _, album ->
+        itemsIndexed(list.items, key = { i, a -> "${list.base + i}/${a.id}" }) { _, album ->
             AlbumCard(album, width = null) { model.open(AlbumPage(account, album.id)) }
         }
         if (list.loading) {
@@ -503,9 +553,9 @@ private fun AlbumGrid(model: AppModel, list: MusicList, account: String, query: 
 @Composable
 private fun ArtistList(model: AppModel, list: MusicList, account: String, query: String, bottomRoom: Dp) {
     val theme = LocalTheme.current
-    LoadMore(model, list, account, query) { list.list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    LoadMore(model, list, account, query, { list.list.firstVisibleItemIndex }) { list.list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
     LazyColumn(state = list.list, contentPadding = PaddingValues(bottom = bottomRoom), modifier = Modifier.fillMaxSize()) {
-        itemsIndexed(list.items, key = { i, a -> "$i/${a.id}" }) { _, artist ->
+        itemsIndexed(list.items, key = { i, a -> "${list.base + i}/${a.id}" }) { _, artist ->
             Row(
                 Modifier.fillMaxWidth().clickable { model.open(ArtistPage(account, artist.id)) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -522,9 +572,9 @@ private fun ArtistList(model: AppModel, list: MusicList, account: String, query:
 
 @Composable
 private fun SongList(model: AppModel, list: MusicList, account: String, query: String, bottomRoom: Dp) {
-    LoadMore(model, list, account, query) { list.list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    LoadMore(model, list, account, query, { list.list.firstVisibleItemIndex }) { list.list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
     LazyColumn(state = list.list, contentPadding = PaddingValues(bottom = bottomRoom), modifier = Modifier.fillMaxSize()) {
-        itemsIndexed(list.items, key = { i, s -> "$i/${s.id}" }) { _, song ->
+        itemsIndexed(list.items, key = { i, s -> "${list.base + i}/${s.id}" }) { _, song ->
             SongRow(model, account, song, lead = null) { model.playSongs(account, list.items.toList(), start = song) }
         }
         if (list.loading) item { ListSpinner() }

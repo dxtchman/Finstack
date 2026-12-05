@@ -46,6 +46,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
@@ -68,7 +75,7 @@ import org.json.JSONObject
 // ---------------------------------------------------------------- what the tab loads
 
 suspend fun MusicHome.loadGenres(model: AppModel, accountId: String) {
-    val key = "$accountId|${model.musicVersion}"
+    val key = "$accountId|${model.musicVersion}|${model.genreVersion}"
     if (key == genresFor && genres != null) return
     genresFor = key
     genres = try {
@@ -109,9 +116,9 @@ fun AppModel.setFavorite(accountId: String, song: Item) {
 @Composable
 internal fun PlaylistList(model: AppModel, list: MusicList, account: String, query: String, bottomRoom: Dp) {
     val theme = LocalTheme.current
-    LoadMore(model, list, account, query) { list.list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    LoadMore(model, list, account, query, { list.list.firstVisibleItemIndex }) { list.list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
     LazyColumn(state = list.list, contentPadding = PaddingValues(bottom = bottomRoom), modifier = Modifier.fillMaxSize()) {
-        itemsIndexed(list.items, key = { i, p -> "$i/${p.id}" }) { _, playlist ->
+        itemsIndexed(list.items, key = { i, p -> "${list.base + i}/${p.id}" }) { _, playlist ->
             Row(
                 Modifier.fillMaxWidth().clickable { model.open(PlaylistPage(account, playlist.id, playlist.name)) }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -212,41 +219,69 @@ private fun FolderRow(item: Item, album: Boolean, onClick: () -> Unit) {
  * The letters down the right side: tap or slide to jump. [letters] are (letter, row where it starts), from the
  * core (music.letters).
  */
+/**
+ * The letter scrubber: # and A to Z down the whole height of the list in a thin frosted capsule. Touch or drag it to
+ * jump; a letter the list doesn't have goes to the next one it does. A glass bubble shows the letter by your finger.
+ */
 @Composable
 internal fun LetterScrubber(letters: List<Pair<String, Int>>, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
     val theme = LocalTheme.current
+    val all = remember { listOf("#") + ('A'..'Z').map { it.toString() } }
+    val starts = remember(letters) { letters.toMap() }
+    // Each letter's start, or the next letter's that the list has.
+    val target = remember(letters) {
+        val last = letters.lastOrNull()?.second ?: 0
+        all.indices.map { i -> all.drop(i).firstNotNullOfOrNull { starts[it] } ?: last }
+    }
     var height by remember { mutableIntStateOf(1) }
-    var active by remember { mutableStateOf<String?>(null) }
+    var active by remember { mutableStateOf<Int?>(null) }
+    var touchY by remember { mutableFloatStateOf(0f) }
     fun pickAt(y: Float) {
-        val i = ((y / height) * letters.size).toInt().coerceIn(0, letters.size - 1)
-        val (letter, start) = letters[i]
-        if (letter != active) {
-            active = letter
-            onPick(start)
+        touchY = y.coerceIn(0f, height.toFloat())
+        val i = ((y / height) * all.size).toInt().coerceIn(0, all.size - 1)
+        if (i != active) {
+            active = i
+            onPick(target[i])
         }
     }
+    val density = LocalDensity.current
     Box(modifier) {
-        Column(
-            Modifier.width(26.dp).onSizeChanged { height = it.height.coerceAtLeast(1) }
-                .pointerInput(letters) { detectTapGestures { pickAt(it.y); active = null } }
-                .pointerInput(letters) {
-                    detectVerticalDragGestures(onDragEnd = { active = null }, onDragCancel = { active = null }) { change, _ ->
-                        pickAt(change.position.y)
-                    }
-                },
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            for ((letter, _) in letters) {
-                Text(letter, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
-                    color = if (letter == active) theme.accent.toColor() else theme.textDim.toColor(),
-                    fontWeight = if (letter == active) FontWeight.Bold else null,
-                    modifier = Modifier.padding(vertical = 1.dp))
+        // The bubble, beside the finger.
+        active?.let { i ->
+            val bubble = 64.dp
+            val y = with(density) { (touchY.toDp() - bubble / 2).coerceAtLeast(0.dp) }
+            Box(Modifier.align(Alignment.TopEnd).padding(end = 44.dp).offset(y = y).size(bubble)
+                .shadow(10.dp, CircleShape).panel(CircleShape, theme.surfaceHigh.toColor()),
+                contentAlignment = Alignment.Center) {
+                Text(all[i], style = MaterialTheme.typography.headlineMedium, color = theme.text.toColor(), fontWeight = FontWeight.SemiBold)
             }
         }
-        active?.let {
-            Box(Modifier.align(Alignment.CenterStart).padding(end = 40.dp).size(56.dp)
-                .clip(RoundedCornerShape(14.dp)).background(theme.accent.toColor()), contentAlignment = Alignment.Center) {
-                Text(it, style = MaterialTheme.typography.headlineSmall, color = theme.onAccent.toColor())
+        Column(
+            Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(end = 4.dp).width(22.dp)
+                .glassCard(RoundedCornerShape(11.dp), theme.surface.toColor().copy(alpha = 0.55f))
+                .onSizeChanged { height = it.height.coerceAtLeast(1) }
+                .pointerInput(letters) {
+                    detectTapGestures(onPress = { pickAt(it.y); tryAwaitRelease(); active = null })
+                }
+                .pointerInput(letters) {
+                    detectVerticalDragGestures(onDragEnd = { active = null }, onDragCancel = { active = null }) { change, _ ->
+                        change.consume()
+                        pickAt(change.position.y)
+                    }
+                }
+                .padding(vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            for ((i, letter) in all.withIndex()) {
+                val has = letter in starts
+                Text(letter, fontSize = 10.sp, lineHeight = 10.sp, textAlign = TextAlign.Center,
+                    color = when {
+                        i == active -> theme.accent.toColor()
+                        has -> theme.text.toColor().copy(alpha = 0.85f)
+                        else -> theme.textDim.toColor().copy(alpha = 0.35f)
+                    },
+                    fontWeight = if (i == active) FontWeight.Bold else FontWeight.Medium)
             }
         }
     }

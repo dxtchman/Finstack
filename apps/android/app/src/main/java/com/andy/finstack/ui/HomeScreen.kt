@@ -58,6 +58,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import dev.chrisbanes.haze.haze
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -66,6 +68,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.andy.finstack.core.FinstackCore
 import kotlinx.coroutines.launch
 
@@ -110,6 +113,7 @@ fun HomeScreen(model: AppModel) {
                     is MixPage -> MixScreen(model, top)
                     is TastePage -> TasteScreen(model, top)
                     is TastePickerPage -> TastePickerScreen(model, top)
+                    is SoundPage -> SoundPageScreen(model)
                     is NowPlayingPage -> NowPlayingScreen(model)
                     is QueuePage -> QueueScreen(model, top)
                 }
@@ -129,7 +133,7 @@ fun HomeScreen(model: AppModel) {
     Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
         Column(Modifier.fillMaxSize()) {
             // On the Music tab, Refresh copies the music library again.
-            Header(selected.title, refreshing = if (music) model.musicSync != null else model.refreshing,
+            Header(selected.title, tabs, onTab = { chosen = it }, refreshing = if (music) model.musicSync != null else model.refreshing,
                 showRefresh = selected.id != "profile",
                 onSearch = if (selected.id == "movies_tv") ({ model.open(SearchPage()) }) else null) {
                 scope.launch { if (music) model.syncMusic() else model.refresh() }
@@ -154,15 +158,32 @@ fun HomeScreen(model: AppModel) {
 
 
 @Composable
-private fun Header(title: String, refreshing: Boolean, showRefresh: Boolean, onSearch: (() -> Unit)?,
-                   onRefresh: () -> Unit) {
+private fun Header(title: String, tabs: List<TabUi>, onTab: (String) -> Unit, refreshing: Boolean, showRefresh: Boolean,
+                   onSearch: (() -> Unit)?, onRefresh: () -> Unit) {
     val theme = LocalTheme.current
+    var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, color = theme.text.toColor(),
-            modifier = Modifier.weight(1f))
+        // The title is also a way to the other tabs (handy with the tab bar tucked away).
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.headlineSmall, color = theme.text.toColor())
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Other tabs", tint = theme.textDim.toColor(),
+                    modifier = Modifier.padding(start = 2.dp).size(22.dp))
+            }
+            androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                for (tab in tabs) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(tab.title, fontWeight = if (tab.title == title) FontWeight.SemiBold else null) },
+                        leadingIcon = { Icon(tabIcon(tab.id), contentDescription = null) },
+                        onClick = { menu = false; onTab(tab.id) },
+                    )
+                }
+            }
+        }
         if (onSearch != null) {
             IconButton(onClick = onSearch) {
                 Icon(Icons.Filled.Search, contentDescription = "Search", tint = theme.textDim.toColor())
@@ -190,7 +211,7 @@ private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, o
     val theme = LocalTheme.current
     val shape = RoundedCornerShape(theme.barRadius.dp)
     val surface = theme.surface.toColor().copy(alpha = if (theme.glass) 0.82f else 1f)
-    val outer = if (theme.floatingBar) Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)
+    val outer = if (theme.floatingBar) Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 8.dp)
     else Modifier
 
     Box(outer) {
@@ -205,14 +226,14 @@ private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, o
             Column(Modifier.fillMaxWidth().then(if (theme.floatingBar) Modifier else Modifier.navigationBarsPadding())) {
                 // The handle: tap it (or swipe the bar down) to tuck the bar away.
                 Box(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(8.dp)).clickable(onClick = onTuck)
-                    .padding(horizontal = 24.dp, vertical = 5.dp)) {
-                    Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp))
-                        .background(theme.textDim.toColor().copy(alpha = 0.5f)))
+                    .padding(horizontal = 24.dp, vertical = 4.dp)) {
+                    Box(Modifier.size(width = 28.dp, height = 3.dp).clip(RoundedCornerShape(2.dp))
+                        .background(theme.textDim.toColor().copy(alpha = 0.45f)))
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val minItem = 76.dp
                     val itemWidth: Dp = if (maxWidth / tabs.size >= minItem) maxWidth / tabs.size else minItem
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 5.dp)) {
                         for (tab in tabs) {
                             BarItem(tab, tab.id == selected, itemWidth) { onSelect(tab.id) }
                         }
@@ -258,15 +279,15 @@ private fun TuckedHandle(model: AppModel, atBottom: Boolean) {
             .panel(shape, theme.surfaceHigh.toColor())
             .clickable(onClick = bring)
             .swipeVertical(onUp = bring, onDown = {})
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (miniTucked) {
-            MusicCover(song.primaryImage, 28.dp)
-            Spacer(Modifier.width(8.dp))
+            MusicCover(song.primaryImage, 20.dp)
+            Spacer(Modifier.width(6.dp))
         }
         Icon(Icons.Filled.KeyboardArrowUp, contentDescription = if (model.barTucked) "Show the tabs" else "Show the player",
-            tint = theme.text.toColor())
+            tint = theme.text.toColor(), modifier = Modifier.size(20.dp))
     }
 }
 
@@ -274,16 +295,16 @@ private fun TuckedHandle(model: AppModel, atBottom: Boolean) {
 private fun BarItem(tab: TabUi, selected: Boolean, width: Dp, onClick: () -> Unit) {
     val theme = LocalTheme.current
     Column(
-        Modifier.width(width).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
+        Modifier.width(width).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier
                 .clip(RoundedCornerShape(16.dp))
                 .then(if (selected) Modifier.background(theme.accentBrush(alpha = 0.24f)) else Modifier)
-                .padding(horizontal = 18.dp, vertical = 5.dp),
+                .padding(horizontal = 16.dp, vertical = 3.dp),
         ) {
-            Icon(tabIcon(tab.id), contentDescription = null,
+            Icon(tabIcon(tab.id), contentDescription = null, modifier = Modifier.size(21.dp),
                 tint = if (selected) theme.text.toColor() else theme.textDim.toColor())
         }
         Text(
@@ -291,7 +312,8 @@ private fun BarItem(tab: TabUi, selected: Boolean, width: Dp, onClick: () -> Uni
             style = MaterialTheme.typography.labelSmall,
             color = if (selected) theme.text.toColor() else theme.textDim.toColor(),
             maxLines = 1,
-            modifier = Modifier.padding(top = 4.dp),
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 1.dp),
         )
     }
 }

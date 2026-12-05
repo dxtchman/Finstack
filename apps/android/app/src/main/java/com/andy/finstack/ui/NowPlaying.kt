@@ -68,8 +68,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.andy.finstack.core.FinstackCore
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -214,6 +235,31 @@ fun Modifier.swipeSongs(onNext: () -> Unit, onPrevious: () -> Unit): Modifier = 
     )
 }
 
+/** The sound settings (EQ, correction, Sing mode) opened from now playing. */
+class SoundPage : Page() {
+    override suspend fun start(core: FinstackCore) {}
+}
+
+@Composable
+fun SoundPageScreen(model: AppModel) {
+    val theme = LocalTheme.current
+    Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+        BackBar("Sound", onBack = { model.back() })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            EqCard(model)
+            CorrectionCard(model)
+            SingCard(model)
+        }
+    }
+}
+
+/**
+ * Now playing, as the Sonica app lays it out: where it's playing from, the record with the visualizer's thin ring
+ * (Sing and the DJ either side), the line being sung, the song in its colours, like / dislike / block / share / add to
+ * a playlist, the waveform, the transport, and the tools along the bottom.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NowPlayingScreen(model: AppModel) {
     val playback = model.playback
@@ -221,10 +267,15 @@ fun NowPlayingScreen(model: AppModel) {
     val music = playback.music
     val song = playback.song
     val account = model.musicAccount ?: song?.accountId ?: ""
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     var position by remember { mutableLongStateOf(0L) }
     var showLyrics by remember { mutableStateOf(false) }
     var speedOpen by remember { mutableStateOf(false) }
     var sleepOpen by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    var blockAsk by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         playback.loadMusic()
         while (true) {
@@ -237,66 +288,133 @@ fun NowPlayingScreen(model: AppModel) {
     val second by animateColorAsState(extras.colors.getOrNull(1) ?: main, tween(600), label = "second")
     val third by animateColorAsState(extras.colors.getOrNull(2) ?: second, tween(600), label = "third")
     val base = theme.background.toColor()
-    val background = Brush.verticalGradient(listOf(lerp(base, main, 0.45f), lerp(base, second, 0.18f), base))
+    val text = Color.White
+    val dim = Color.White.copy(alpha = 0.62f)
 
-    // The Glass theme: the cover itself, large and blurred, behind everything (as Apple Music does), dimmed so
-    // the text stays clear.
-    if (theme.glass && song != null) {
-        Box(Modifier.fillMaxSize()) {
+    // The cover, large and blurred, behind everything, dimmed so the words stay clear.
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(lerp(base, main, 0.35f), base)))) {
+        if (song != null) {
             RemoteImage(song.primaryImage, contentDescription = null,
-                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.6f; scaleY = 1.6f }
-                    .then(Modifier.blurIfSupported(90.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop) {}
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.35f),
-                Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.75f)))))
+                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.8f; scaleY = 1.8f; alpha = 0.9f }
+                    .then(Modifier.blurIfSupported(100.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop) {}
         }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.30f),
+            Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.82f)))))
     }
 
     Column(
-        Modifier.fillMaxSize().then(if (theme.glass && song != null) Modifier else Modifier.background(background))
-            .statusBarsPadding().navigationBarsPadding()
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .swipeVertical(onUp = {}, onDown = { model.back() })
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 20.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // Where it's playing from, and as what.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { model.back() }) {
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close", tint = theme.text.toColor())
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close", tint = text, modifier = Modifier.size(30.dp))
             }
-            Text("Now playing", style = MaterialTheme.typography.titleSmall, color = theme.textDim.toColor(),
-                textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-            IconButton(onClick = { model.open(QueuePage()) }) {
-                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue", tint = theme.text.toColor())
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                val live = song?.json?.optBoolean("radio") == true
+                val from = if (live) "INTERNET RADIO  •  LIVE" else
+                    (model.accounts.firstOrNull { it.id == account }?.serverKind?.uppercase() ?: "SERVER") + "  •  STREAMING"
+                Text(from, style = MaterialTheme.typography.labelMedium, color = dim, letterSpacing = 2.sp, maxLines = 1)
+                if (music.optString("format").isNotBlank()) Text(music.optString("format").uppercase(), style = MaterialTheme.typography.labelSmall,
+                    color = dim.copy(alpha = 0.45f), letterSpacing = 1.5.sp, maxLines = 1)
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = text) }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (song != null) {
+                        if (song.albumId.isNotBlank()) DropdownMenuItem(text = { Text("Go to album") }, onClick = {
+                            menu = false; model.open(AlbumPage(account, song.albumId)) })
+                        if (song.albumArtistId.isNotBlank()) DropdownMenuItem(text = { Text("Go to artist") }, onClick = {
+                            menu = false; model.open(ArtistPage(account, song.albumArtistId)) })
+                        DropdownMenuItem(text = { Text("Song radio") }, onClick = { menu = false; model.openRadio(account, song, instant = false) })
+                        DropdownMenuItem(text = { Text("Instant mix") }, onClick = { menu = false; model.openRadio(account, song, instant = true) })
+                    }
+                    DropdownMenuItem(text = { Text("Sound settings") }, onClick = { menu = false; model.open(SoundPage()) })
+                }
             }
         }
         if (song == null) {
             Spacer(Modifier.weight(1f))
-            Text("Nothing is playing.", color = theme.textDim.toColor())
+            Text("Nothing is playing.", color = dim)
             Spacer(Modifier.weight(1f))
             return@Column
         }
-        Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+        val singing = music.optDouble("vocals", 1.0) < 0.999
+        val djOn = music.optBoolean("dj")
+        // The record, or the lyrics.
+        Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
             AnimatedContent(showLyrics && extras.lyrics.isNotEmpty(), transitionSpec = { fadeIn() togetherWith fadeOut() },
                 label = "cover or lyrics") { lyrics ->
-                if (lyrics) {
-                    LyricsView(extras, position, main) { playback.seekMusic(it) }
-                } else {
-                    CoverView(model, song.primaryImage, playback.musicPlaying, listOf(main, second, third))
+                if (lyrics) LyricsView(extras, position, main) { playback.seekMusic(it) }
+                else CoverView(model, song.primaryImage, playback.musicPlaying, listOf(main, second, third))
+            }
+            if (!showLyrics) {
+                SideButton(Icons.Filled.Mic, "Sing", on = singing, color = main, modifier = Modifier.align(Alignment.BottomStart)) {
+                    scope.launch { runCatching { model.core.obj("music.sing", JSONObject().put("on", !singing)) } }
+                }
+                SideButton(Icons.Filled.GraphicEq, if (djOn) "DJ on" else "Start DJ", on = djOn, color = main,
+                    modifier = Modifier.align(Alignment.BottomEnd)) {
+                    scope.launch {
+                        try {
+                            model.core.obj("music.dj", JSONObject().put("accountId", account).put("on", !djOn))
+                            playback.loadMusic()
+                        } catch (e: CoreException) {
+                            playback.problem = e.message
+                        }
+                    }
                 }
             }
         }
-        Text(song.name, style = MaterialTheme.typography.titleLarge, color = theme.text.toColor(), maxLines = 2,
-            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        Text(song.artistLine, style = MaterialTheme.typography.titleSmall, color = main, maxLines = 1,
+        // The line being sung (tap for all of them).
+        val current = if (extras.timed) extras.lyrics.indexOfLast { it.timeMs in 0..position } else -1
+        val line = extras.lyrics.getOrNull(current)?.text?.ifBlank { "♪" }
+        Column(Modifier.fillMaxWidth().height(52.dp).clickable(enabled = extras.lyrics.isNotEmpty()) { showLyrics = !showLyrics },
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            if (!showLyrics && extras.lyrics.isNotEmpty()) {
+                Text("♪", color = dim, style = MaterialTheme.typography.titleMedium)
+                Text(line ?: extras.lyrics.firstOrNull { it.text.isNotBlank() }?.text ?: "", color = dim,
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center)
+            }
+        }
+        // The song, in its colours.
+        Text(song.name, style = MaterialTheme.typography.headlineSmall.copy(brush = Brush.linearGradient(listOf(main, second))),
+            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp))
+        Text(song.artistLine, style = MaterialTheme.typography.titleMedium, color = text, maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clickable(enabled = song.albumArtistId.isNotBlank()) {
-                model.open(ArtistPage(account, song.albumArtistId))
-            }.padding(2.dp))
-        if (song.album.isNotBlank()) {
-            Text(song.album, style = MaterialTheme.typography.bodyMedium, color = theme.textDim.toColor(), maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(enabled = song.albumId.isNotBlank()) {
-                    model.open(AlbumPage(account, song.albumId))
-                }.padding(2.dp))
+            modifier = Modifier.clickable(enabled = song.albumArtistId.isNotBlank()) { model.open(ArtistPage(account, song.albumArtistId)) })
+        if (song.album.isNotBlank()) Text(song.album, style = MaterialTheme.typography.titleMedium, color = dim, maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable(enabled = song.albumId.isNotBlank()) { model.open(AlbumPage(account, song.albumId)) })
+
+        // Dislike, block · share, add to a playlist, like.
+        var liked by remember(song.id) { mutableStateOf(song.favorite) }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = {
+                // Less of this: left out of the mixes and radio, and on to the next song.
+                model.blockSong(account, song, artist = false)
+                playback.nextSong()
+            }) { Icon(Icons.Outlined.ThumbDown, contentDescription = "Dislike", tint = text, modifier = Modifier.size(28.dp)) }
+            IconButton(onClick = { blockAsk = true }) {
+                Icon(Icons.Filled.Block, contentDescription = "Block the artist", tint = text, modifier = Modifier.size(28.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_TEXT, "${song.name} — ${song.artistLine}")
+                context.startActivity(android.content.Intent.createChooser(send, "Share"))
+            }) { Icon(Icons.Filled.Share, contentDescription = "Share", tint = text, modifier = Modifier.size(26.dp)) }
+            IconButton(onClick = { picking = true }) {
+                Icon(Icons.Outlined.AddCircleOutline, contentDescription = "Add to a playlist", tint = text, modifier = Modifier.size(28.dp))
+            }
+            IconButton(onClick = { liked = !liked; model.setFavorite(account, song) }) {
+                Icon(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = if (liked) "Liked" else "Like",
+                    tint = if (liked) main else text, modifier = Modifier.size(28.dp))
+            }
         }
 
         val duration = music.optLong("durationMs").coerceAtLeast(1)
@@ -305,9 +423,8 @@ fun NowPlayingScreen(model: AppModel) {
         val bars = extras.bars
         val live = song.json.optBoolean("radio")
         if (live) {
-            // A radio station: nothing to seek, just how long it has been on.
             Text("LIVE  ·  ${formatClock(position)}", style = MaterialTheme.typography.labelLarge, color = main,
-                modifier = Modifier.padding(top = 20.dp, bottom = 12.dp))
+                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
         } else if (bars != null && bars.isNotEmpty()) {
             WaveformSeek(bars, shown, duration, listOf(main, second, third),
                 onDrag = { dragging = it }, onSeek = { playback.seekMusic(it); dragging = null })
@@ -320,96 +437,126 @@ fun NowPlayingScreen(model: AppModel) {
                     dragging = null
                 },
                 valueRange = 0f..duration.toFloat(),
-                colors = SliderDefaults.colors(thumbColor = main, activeTrackColor = main,
-                    inactiveTrackColor = theme.textDim.toColor().copy(alpha = 0.3f)),
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                colors = SliderDefaults.colors(thumbColor = main, activeTrackColor = main, inactiveTrackColor = dim.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
         }
         if (!live) Row(Modifier.fillMaxWidth()) {
-            Text(formatClock(shown), style = MaterialTheme.typography.labelMedium, color = theme.textDim.toColor())
+            Text(formatClock(shown), style = MaterialTheme.typography.labelLarge, color = dim)
             Spacer(Modifier.weight(1f))
-            Text("-" + formatClock(duration - shown), style = MaterialTheme.typography.labelMedium,
-                color = theme.textDim.toColor())
+            Text("-" + formatClock(duration - shown), style = MaterialTheme.typography.labelLarge, color = dim)
         }
 
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+        // The transport.
+        val repeat = music.optString("repeat", "off")
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             val shuffle = music.optBoolean("shuffle")
             IconButton(onClick = { playback.setShuffle(!shuffle) }) {
                 Icon(Icons.Filled.Shuffle, contentDescription = if (shuffle) "Shuffle on" else "Shuffle off",
-                    tint = if (shuffle) main else theme.textDim.toColor())
+                    tint = if (shuffle) main else dim, modifier = Modifier.size(28.dp))
             }
-            IconButton(onClick = { playback.previousSong() }) {
-                Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = theme.text.toColor(),
-                    modifier = Modifier.size(36.dp))
+            IconButton(onClick = { playback.previousSong() }, modifier = Modifier.size(56.dp)) {
+                Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = text, modifier = Modifier.size(44.dp))
             }
-            Box(Modifier.size(68.dp).clip(CircleShape).background(Brush.linearGradient(listOf(main, second)))
+            Box(Modifier.size(78.dp).clip(CircleShape).background(lerp(Color.White, main, 0.12f))
                 .clickable { playback.toggleMusic() }, contentAlignment = Alignment.Center) {
-                val onMain = if (main.luminance() > 0.5f) Color.Black else Color.White
                 if (music.optBoolean("buffering")) {
-                    CircularProgressIndicator(Modifier.size(28.dp), color = onMain, strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(30.dp), color = Color(0xFF111111), strokeWidth = 2.dp)
                 } else {
                     Icon(if (playback.musicPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playback.musicPlaying) "Pause" else "Play", tint = onMain,
-                        modifier = Modifier.size(36.dp))
+                        contentDescription = if (playback.musicPlaying) "Pause" else "Play", tint = Color(0xFF111111),
+                        modifier = Modifier.size(42.dp))
                 }
             }
-            IconButton(onClick = { playback.nextSong() }, enabled = music.optBoolean("hasNext")) {
-                Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = theme.text.toColor(),
-                    modifier = Modifier.size(36.dp))
+            IconButton(onClick = { playback.nextSong() }, enabled = music.optBoolean("hasNext"), modifier = Modifier.size(56.dp)) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = text, modifier = Modifier.size(44.dp))
             }
-            val repeat = music.optString("repeat", "off")
-            IconButton(onClick = { playback.cycleRepeat() }) {
-                Icon(if (repeat == "one") Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                    contentDescription = when (repeat) { "all" -> "Repeat all"; "one" -> "Repeat this song"; else -> "Repeat off" },
-                    tint = if (repeat == "off") theme.textDim.toColor() else main)
+            // Song radio from this song; hold to repeat.
+            Column(Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(
+                onClick = {
+                    scope.launch {
+                        try {
+                            val songs = items(model.core.obj("music.radio", JSONObject().put("accountId", account).put("id", song.id))
+                                .optJSONArray("songs"))
+                            if (songs.isNotEmpty()) model.playSongs(account, songs)
+                        } catch (e: CoreException) {
+                            playback.problem = e.message
+                        }
+                    }
+                },
+                onLongClick = { playback.cycleRepeat() },
+            ).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(if (repeat == "one") Icons.Filled.RepeatOne else if (repeat == "all") Icons.Filled.Repeat else Icons.Filled.Radio,
+                    contentDescription = "Song radio (hold to repeat)", tint = main, modifier = Modifier.size(28.dp))
+                Text(when (repeat) { "one" -> "repeat 1"; "all" -> "repeat"; else -> "hold" }, style = MaterialTheme.typography.labelSmall, color = dim)
             }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val hasLyrics = extras.lyrics.isNotEmpty()
-            Row(Modifier.clip(RoundedCornerShape(16.dp)).clickable(enabled = hasLyrics) { showLyrics = !showLyrics }
-                .padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.FormatQuote, contentDescription = null,
-                    tint = if (showLyrics && hasLyrics) main else theme.textDim.toColor().copy(alpha = if (hasLyrics) 1f else 0.4f))
-                Text(if (hasLyrics) "Lyrics" else "No lyrics", style = MaterialTheme.typography.labelMedium,
-                    color = if (showLyrics && hasLyrics) main else theme.textDim.toColor().copy(alpha = if (hasLyrics) 1f else 0.4f),
-                    modifier = Modifier.padding(start = 4.dp))
+
+        // The tools.
+        val sleep = music.optJSONObject("sleep")
+        val speed = music.optDouble("speed", 1.0)
+        val automix = model.musicSettings.optBoolean("automix")
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            ToolButton(Icons.Filled.FormatQuote, "Lyrics", on = showLyrics, color = main, enabled = extras.lyrics.isNotEmpty()) {
+                showLyrics = !showLyrics
             }
-            Spacer(Modifier.weight(1f))
-            val singing = music.optDouble("vocals", 1.0) < 0.999
-            val singScope = rememberCoroutineScope()
-            ActionChip(Icons.Filled.Mic, "Sing", on = singing, color = main) {
-                singScope.launch { runCatching { model.core.obj("music.sing", JSONObject().put("on", !singing)) } }
-            }
-            Spacer(Modifier.weight(1f))
-            val sleep = music.optJSONObject("sleep")
-            val sleepLabel = when {
-                sleep == null -> "Sleep"
-                sleep.optBoolean("endOfSong") -> "End of song"
-                else -> formatClock(sleep.optLong("leftMs"))
-            }
-            ActionChip(Icons.Filled.Bedtime, sleepLabel, on = sleep != null, color = main) { sleepOpen = true }
-            Spacer(Modifier.weight(1f))
-            val speed = music.optDouble("speed", 1.0)
-            val pitch = music.optDouble("pitch", 1.0)
-            val changed = abs(speed - 1) > 0.001 || abs(pitch - 1) > 0.001
-            ActionChip(Icons.Filled.Speed, if (abs(speed - 1) > 0.001) String.format(Locale.US, "%.2g×", speed) else "Speed",
-                on = changed, color = main) { speedOpen = true }
+            ToolButton(Icons.Filled.Equalizer, "EQ", on = false, color = main) { model.open(SoundPage()) }
+            ToolButton(Icons.Filled.Timer, if (sleep == null) "Sleep" else if (sleep.optBoolean("endOfSong")) "End" else formatClock(sleep.optLong("leftMs")),
+                on = sleep != null, color = main) { sleepOpen = true }
+            ToolButton(Icons.Filled.Speed, if (abs(speed - 1) > 0.001) String.format(Locale.US, "%.2g×", speed) else "Speed",
+                on = abs(speed - 1) > 0.001 || abs(music.optDouble("pitch", 1.0) - 1) > 0.001, color = main) { speedOpen = true }
+            ToolButton(Icons.Filled.AllInclusive, "Automix", on = automix, color = main) { model.setMusicSetting("automix", !automix) }
+            ToolButton(Icons.AutoMirrored.Filled.QueueMusic, "Queue", on = false, color = main) { model.open(QueuePage()) }
         }
-        // Sing mode's PC vocals from the PC: getting ready, ready, or why the on-phone filter is used.
-        music.optString("singStatus").takeIf { it.isNotBlank() && music.optDouble("vocals", 1.0) < 0.999 }?.let {
-            Text(it, style = MaterialTheme.typography.labelSmall, color = main, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp))
-        }
-        val format = listOf(music.optString("format"), music.optString("output")).filter { it.isNotBlank() }
-            .joinToString("  ·  ")
-        if (format.isNotBlank()) {
-            Text(format, style = MaterialTheme.typography.labelSmall, color = theme.textDim.toColor(), maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        music.optString("singStatus").takeIf { it.isNotBlank() && singing }?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = main, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     if (speedOpen) SpeedDialog(model, main) { speedOpen = false }
     if (sleepOpen) SleepDialog(model, main) { sleepOpen = false }
+    if (picking && song != null) PlaylistPicker(model, account, listOf(song.id)) { picking = false }
+    if (blockAsk && song != null) {
+        val artist = song.artistLine.substringBefore(", ")
+        AlertDialog(
+            onDismissRequest = { blockAsk = false },
+            title = { Text("Block $artist?") },
+            text = { Text("Their songs won't play in your mixes, song radio or the DJ's sets. You can undo it on the taste page.") },
+            confirmButton = { TextButton(onClick = {
+                blockAsk = false
+                model.blockSong(account, song, artist = true)
+                playback.nextSong()
+            }) { Text("Block") } },
+            dismissButton = { TextButton(onClick = { blockAsk = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Sing and the DJ, either side of the record: an icon over its name. */
+@Composable
+private fun SideButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, color: Color,
+                       modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, contentDescription = null, tint = if (on) color else Color.White, modifier = Modifier.size(28.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) color else Color.White.copy(alpha = 0.75f))
+    }
+}
+
+/** One of the tools along the bottom: an icon over its name, in the song's colour when on. */
+@Composable
+private fun ToolButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, color: Color,
+                       enabled: Boolean = true, onClick: () -> Unit) {
+    val tint = when {
+        !enabled -> Color.White.copy(alpha = 0.3f)
+        on -> color
+        else -> Color.White.copy(alpha = 0.82f)
+    }
+    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+    }
 }
 
 @Composable
@@ -651,36 +798,51 @@ private fun CoverView(model: AppModel, url: String, playing: Boolean, colors: Li
             .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() })
             .clickable { CoverStyle.disc = !CoverStyle.disc }, contentAlignment = Alignment.Center) {
             if (CoverStyle.disc) {
-                // The bars around the record.
+                // The visualizer: a thin ring just outside the record, its ticks reaching out with the music.
                 Canvas(Modifier.fillMaxSize()) {
                     val n = bands.size
                     if (n == 0) return@Canvas
                     val c = center
-                    val inner = size.minDimension * 0.40f
-                    val reach = size.minDimension * 0.10f
-                    val total = n * 2
+                    val disc = size.minDimension * 0.80f / 2
+                    val ring = disc + size.minDimension * 0.022f
+                    val reach = size.minDimension * 0.075f
+                    val ringColor = colors.first()
+                    drawCircle(ringColor.copy(alpha = 0.55f), radius = ring, center = c, style = Stroke(width = 1.2.dp.toPx()))
+                    val total = n * 3
                     for (i in 0 until total) {
-                        // Mirrored: low notes at the top on both sides.
-                        val b = bands[if (i < n) i else total - 1 - i]
+                        // Mirrored, so the low notes sit at the top on both sides.
+                        val k = (i.toFloat() / total * 2 * n).toInt().let { if (it < n) it else 2 * n - 1 - it }.coerceIn(0, n - 1)
+                        val b = bands[k]
                         val a = (i.toFloat() / total) * 2 * Math.PI.toFloat() - Math.PI.toFloat() / 2
-                        val len = 4f + b * reach
+                        val start = ring + 3.dp.toPx()
+                        val len = 2.dp.toPx() + b * reach
                         val dx = kotlin.math.cos(a)
                         val dy = kotlin.math.sin(a)
-                        drawLine(along(colors, i.toFloat() / total).copy(alpha = 0.85f),
-                            Offset(c.x + dx * inner, c.y + dy * inner), Offset(c.x + dx * (inner + len), c.y + dy * (inner + len)),
-                            strokeWidth = size.minDimension / total * 1.6f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        drawLine(ringColor.copy(alpha = 0.45f + 0.5f * b), Offset(c.x + dx * start, c.y + dy * start),
+                            Offset(c.x + dx * (start + len), c.y + dy * (start + len)), strokeWidth = 1.6.dp.toPx(),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round)
                     }
                 }
-                Box(Modifier.fillMaxSize(0.78f).graphicsLayer { rotationZ = angle }.clip(CircleShape)
-                    .background(Color(0xFF111111)), contentAlignment = Alignment.Center) {
-                    MusicCover(url, size = null, round = true, modifier = Modifier.fillMaxSize(0.94f))
-                    // The record's grooves and its middle.
+                // The record: the cover all the way round, turning, with fine grooves and a small spindle hole.
+                Box(Modifier.fillMaxSize(0.80f).shadow(18.dp, CircleShape).graphicsLayer { rotationZ = angle }.clip(CircleShape)
+                    .background(Color(0xFF0E0E0E)), contentAlignment = Alignment.Center) {
+                    MusicCover(url, size = null, round = true, modifier = Modifier.fillMaxSize())
                     Canvas(Modifier.fillMaxSize()) {
-                        for (r in listOf(0.40f, 0.44f, 0.47f)) drawCircle(Color.Black.copy(alpha = 0.18f), radius = size.minDimension * r,
-                            style = Stroke(width = 2f))
-                        drawCircle(Color(0xFF111111), radius = size.minDimension * 0.06f)
-                        drawCircle(colors.first(), radius = size.minDimension * 0.02f)
+                        val r = size.minDimension / 2
+                        var g = 0.16f
+                        while (g < 0.99f) {
+                            drawCircle(Color.Black.copy(alpha = 0.07f), radius = r * g, style = Stroke(width = 1f))
+                            g += 0.035f
+                        }
+                        drawCircle(Color.Black.copy(alpha = 0.55f), radius = r, style = Stroke(width = 3.dp.toPx()))
+                        drawCircle(Color.Black.copy(alpha = 0.25f), radius = r * 0.11f, style = Stroke(width = 1.dp.toPx()))
+                        drawCircle(Color(0xFF0B0B0B), radius = r * 0.045f)
                     }
+                }
+                // Light on the vinyl: it stays put while the record turns.
+                Canvas(Modifier.fillMaxSize(0.80f)) {
+                    drawCircle(Brush.sweepGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent,
+                        Color.Transparent, Color.White.copy(alpha = 0.07f), Color.Transparent)), radius = size.minDimension / 2)
                 }
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {

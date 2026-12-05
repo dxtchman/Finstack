@@ -49,6 +49,8 @@ data class ThemeChoice(val id: String, val name: String, val tagline: String, va
 class AppModel(val core: FinstackCore) {
     /** The tab bar tucked away; a small handle at the bottom brings it back. */
     var barTucked by mutableStateOf(false)
+    /** Goes up as artists' genres come in from MusicBrainz: the Genres list reloads. */
+    var genreVersion by mutableIntStateOf(0)
     /** Accounts already checked for the first-run genre and artist picks this run. */
     val tasteChecked = HashSet<String>()
     /** For work that outlives a screen (playback commands, reloading after the player closes). */
@@ -346,11 +348,40 @@ class AppModel(val core: FinstackCore) {
             musicSyncError = null
             musicStatus = core.obj("music.sync", JSONObject().put("accountId", account).put("full", full))
             musicVersion++
+            lookUpArtistGenres(account)
         } catch (e: CoreException) {
             musicSyncError = e.message ?: "The music library couldn't be copied"
         } finally {
             progress.cancel()
             musicSync = null
+        }
+    }
+
+    private var lookingUpGenres = false
+
+    /**
+     * What the well-known artists really play, from MusicBrainz (files' genre tags are often wrong), a batch at a
+     * time in the background (one artist a second); the Genres list and mixes follow when it's done.
+     */
+    private fun lookUpArtistGenres(account: String) {
+        if (lookingUpGenres) return
+        lookingUpGenres = true
+        scope.launch {
+            try {
+                var batches = 0
+                while (true) {
+                    val r = core.obj("music.artistGenres.fetch", JSONObject().put("accountId", account).put("limit", 40))
+                    if (r.optInt("fetched") > 0) batches++
+                    if (r.optInt("left") == 0 || r.optInt("fetched") == 0) break
+                    // The Genres list gets better as it goes (the other lists stay where they are).
+                    if (batches % 5 == 0) genreVersion++
+                }
+                if (batches > 0) genreVersion++
+            } catch (e: CoreException) {
+                // Offline or MusicBrainz down: next sync.
+            } finally {
+                lookingUpGenres = false
+            }
         }
     }
 
