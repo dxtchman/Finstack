@@ -79,6 +79,8 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
     val song: Item? get() = music.optJSONObject("song")?.let { Item(it) }
     val musicPlaying: Boolean get() = music.optBoolean("playing")
     val musicActive: Boolean get() = music.optJSONObject("song") != null
+    /** The mini player swiped away (the music keeps playing); starting something new brings it back. */
+    var miniTucked by mutableStateOf(false)
 
     fun musicPositionMs(): Long {
         val at = music.optLong("positionMs")
@@ -118,6 +120,7 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
 
     /** Plays [what] (albumId, artistId or ids) from [startId] or the start. */
     fun playMusic(accountId: String, what: JSONObject, startId: String = "", shuffle: Boolean = false) {
+        miniTucked = false
         val p = JSONObject(what.toString()).put("accountId", accountId).put("shuffle", shuffle)
         if (startId.isNotBlank()) p.put("startId", startId)
         musicCommand("music.play", p, thenQueue = true)

@@ -47,6 +47,10 @@ data class ThemeChoice(val id: String, val name: String, val tagline: String, va
  * function runs core calls off the main thread and updates state on return.
  */
 class AppModel(val core: FinstackCore) {
+    /** The tab bar tucked away; a small handle at the bottom brings it back. */
+    var barTucked by mutableStateOf(false)
+    /** Accounts already checked for the first-run genre and artist picks this run. */
+    val tasteChecked = HashSet<String>()
     /** For work that outlives a screen (playback commands, reloading after the player closes). */
     val scope: CoroutineScope = MainScope()
 

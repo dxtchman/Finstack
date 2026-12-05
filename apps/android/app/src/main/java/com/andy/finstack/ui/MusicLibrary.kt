@@ -46,6 +46,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -78,10 +80,9 @@ suspend fun MusicHome.loadGenres(model: AppModel, accountId: String) {
 
 suspend fun MusicHome.loadLetters(model: AppModel, accountId: String, kind: String) {
     val key = "$accountId|$kind|${model.musicVersion}"
-    if (key == lettersFor) return
-    lettersFor = key
-    letters = emptyList()
-    letters = try {
+    if (lettersFor[kind] == key) return
+    lettersFor[kind] = key
+    letters[kind] = try {
         objects(model.core.obj("music.letters", JSONObject().put("accountId", accountId).put("kind", kind))
             .optJSONArray("letters")).map { it.optString("letter") to it.optInt("start") }
     } catch (e: CoreException) {
@@ -149,34 +150,26 @@ internal fun GenreList(model: AppModel, home: MusicHome, account: String, bottom
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        itemsIndexed(genres, key = { _, g -> g.optString("name") }) { i, g ->
+        itemsIndexed(genres, key = { _, g -> g.optString("id") }) { _, g ->
             val name = g.optString("name")
+            val brush = Brush.linearGradient(listOf(hexColor(g.optString("c1")), hexColor(g.optString("c2"))))
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(theme.cardRadius.dp))
-                    .background(genreColor(i, theme)).clickable { model.open(GenrePage(account, name)) }
-                    .padding(14.dp).heightIn(min = 64.dp),
+                    .background(brush).clickable { model.open(GenrePage(account, g.optString("id"), name)) }
+                    .padding(14.dp).heightIn(min = 72.dp),
             ) {
-                Text(name, style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(),
-                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(name, style = MaterialTheme.typography.titleMedium, color = Color.White,
+                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("${g.optInt("songs")} songs · ${g.optInt("albums")} albums", style = MaterialTheme.typography.bodySmall,
-                    color = theme.textDim.toColor())
+                    color = Color.White.copy(alpha = 0.8f))
             }
         }
     }
 }
 
-/** Cards in turn tinted by the theme's accent, a little different each. */
-@Composable
-private fun genreColor(i: Int, theme: ThemeSpec): androidx.compose.ui.graphics.Color {
-    val base = theme.surfaceHigh.toColor()
-    val accent = theme.accent.toColor()
-    val mix = 0.12f + (i % 5) * 0.05f
-    return androidx.compose.ui.graphics.Color(
-        red = base.red + (accent.red - base.red) * mix,
-        green = base.green + (accent.green - base.green) * mix,
-        blue = base.blue + (accent.blue - base.blue) * mix,
-    )
-}
+/** "#ff232526" from the core as a colour. */
+internal fun hexColor(s: String, fallback: Color = Color.Gray): Color =
+    try { Color(android.graphics.Color.parseColor(s)) } catch (e: IllegalArgumentException) { fallback }
 
 @Composable
 internal fun FolderList(model: AppModel, list: MusicList, account: String, bottomRoom: Dp,
@@ -360,8 +353,8 @@ class PlaylistPage(val accountId: String, val playlistId: String, val title: Str
 }
 
 /** A genre: play or shuffle its songs, and its albums. */
-class GenrePage(val accountId: String, val genre: String) : Page() {
-    val albums = MusicList("music.albums", "name", mapOf("genre" to genre))
+class GenrePage(val accountId: String, val family: String, val genre: String) : Page() {
+    val albums = MusicList("music.albums", "name", mapOf("family" to family))
     override suspend fun start(core: FinstackCore) {}
 }
 
@@ -461,7 +454,7 @@ fun GenreScreen(model: AppModel, page: GenrePage) {
         scope.launch {
             try {
                 val songs = items(model.core.obj("music.songs", JSONObject().put("accountId", page.accountId)
-                    .put("genre", page.genre).put("sortBy", if (shuffle) "random" else "album").put("limit", 1000))
+                    .put("family", page.family).put("sortBy", if (shuffle) "random" else "album").put("limit", 1000))
                     .optJSONArray("items"))
                 if (songs.isNotEmpty()) model.playback.playMusic(page.accountId, idsJson(songs.map { it.id }))
             } catch (e: CoreException) {

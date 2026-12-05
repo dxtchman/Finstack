@@ -135,7 +135,15 @@ private fun MixCard(mix: JSONObject, width: Dp, onClick: () -> Unit) {
     Column(Modifier.width(width).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(theme.cardRadius.dp))
             .background(theme.surfaceHigh.toColor())) {
-            if (covers.size >= 4) {
+            // A genre mix: the genre's colours with its name, as Sonica draws them.
+            if (mix.has("c1")) {
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(hexColor(mix.optString("c1")), hexColor(mix.optString("c2"))))).padding(12.dp)) {
+                    Text(mix.optString("title").removeSuffix(" Mix"), style = MaterialTheme.typography.titleLarge,
+                        color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold, maxLines = 3,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.align(androidx.compose.ui.Alignment.BottomStart))
+                }
+            } else if (covers.size >= 4) {
                 Column(Modifier.fillMaxSize()) {
                     for (row in 0 until 2) Row(Modifier.weight(1f)) {
                         for (col in 0 until 2) MusicCover(covers[row * 2 + col], size = null,
@@ -228,8 +236,10 @@ fun AppModel.blockSong(accountId: String, song: Item, artist: Boolean) {
 class TastePage(val accountId: String) : Page() {
     var taste by mutableStateOf<JSONObject?>(null)
     var blocked by mutableStateOf<List<JSONObject>>(emptyList())
+    var picks by mutableStateOf<JSONObject?>(null)
     override suspend fun start(core: FinstackCore) {
         try {
+            picks = core.obj("music.taste.picks", JSONObject().put("accountId", accountId))
             taste = core.obj("music.taste", JSONObject().put("accountId", accountId))
             blocked = objects(core.obj("music.blocked", JSONObject().put("accountId", accountId)).optJSONArray("blocked"))
         } catch (e: CoreException) {
@@ -251,6 +261,19 @@ fun TasteScreen(model: AppModel, page: TastePage) {
             return@Column
         }
         LazyColumn(contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp)) {
+            // The genres and artists you picked (first run), and a way to change them.
+            item(key = "picks") {
+                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).glassCard(RoundedCornerShape(theme.cardRadius.dp), theme.surface.toColor())
+                    .clickable { model.open(TastePickerPage(page.accountId, firstRun = false)) }.padding(14.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Your favorite genres and artists", style = MaterialTheme.typography.titleSmall, color = theme.text.toColor())
+                        Text(page.picks?.optString("describe") ?: "", style = MaterialTheme.typography.bodySmall,
+                            color = theme.textDim.toColor())
+                    }
+                    Text("Change", color = theme.accent.toColor(), style = MaterialTheme.typography.labelLarge)
+                }
+            }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     for ((n, label) in listOf(t.optInt("listens") to "Listens", t.optInt("liked") to "Songs liked",

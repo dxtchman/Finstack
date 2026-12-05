@@ -117,6 +117,7 @@ fun SoundSettings(model: AppModel) {
         SettingSwitch("Volume leveling", "Plays every song at the same loudness",
             s.optString("leveling", "track") != "off") { model.setMusicSetting("leveling", if (it) "track" else "off") }
     }
+    DjVoiceCard(model)
     SettingsCard {
         SettingChoice("Stream quality on Wi-Fi", s.optInt("streamKbps", 0).toString(), QUALITIES) {
             model.setMusicSetting("streamKbps", it.toInt())
@@ -285,3 +286,69 @@ internal fun SettingSlider(title: String, value: Float, range: ClosedFloatingPoi
 /** Stream qualities: the file as it is, or converted down to this many kbit/s. */
 private val QUALITIES = listOf("0" to "Original file", "320" to "320 kbit/s", "256" to "256 kbit/s", "192" to "192 kbit/s",
     "128" to "128 kbit/s", "96" to "96 kbit/s")
+
+/**
+ * The DJ's voice: the phone's own, or a natural voice made on your PC (the companion behind your server). Lines the
+ * PC doesn't make in time are said in the phone's voice.
+ */
+@Composable
+private fun DjVoiceCard(model: AppModel) {
+    val theme = LocalTheme.current
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val account = model.musicAccount ?: return
+    var voices by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf<String?>(null) }
+    val chosen = model.musicSettings.optString("djVoice")
+    LaunchedEffect(account) {
+        status = "Checking your PC…"
+        try {
+            voices = objects(model.core.obj("music.dj.voices", JSONObject().put("accountId", account)).optJSONArray("voices"))
+            status = ""
+        } catch (e: com.andy.finstack.core.CoreException) {
+            voices = emptyList()
+            status = e.message ?: ""
+        }
+    }
+    SettingsCard {
+        Text("DJ voice", style = MaterialTheme.typography.titleSmall, color = theme.text.toColor(),
+            modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
+        Text("The phone's voice, or a natural one made on your PC. Tap a PC voice to hear it.",
+            style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(), modifier = Modifier.padding(horizontal = 16.dp))
+        VoiceRow("The phone's voice", chosen.isEmpty(), busy = false) { model.setMusicSetting("djVoice", "") }
+        for (v in voices.orEmpty()) {
+            val id = v.optString("id")
+            VoiceRow(v.optString("name"), chosen == id, busy = busy == id) {
+                model.setMusicSetting("djVoice", id)
+                busy = id
+                status = "Making a sample on your PC (the first one can take up to a minute)…"
+                scope.launch {
+                    try {
+                        val wav = model.core.obj("music.dj.sample", JSONObject().put("accountId", account).put("voice", id)
+                            .put("name", v.optString("name"))).optString("wav")
+                        status = ""
+                        com.andy.finstack.core.DjVoice.playFile(context, model.core, wav, duck = false)
+                    } catch (e: com.andy.finstack.core.CoreException) {
+                        status = "Couldn't make the sample: ${e.message}"
+                    }
+                    busy = null
+                }
+            }
+        }
+        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+    }
+}
+
+@Composable
+private fun VoiceRow(name: String, selected: Boolean, busy: Boolean, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.RadioButton(selected = selected, onClick = onClick,
+            colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = theme.accent.toColor()))
+        Text(name, color = theme.text.toColor(), modifier = Modifier.weight(1f).padding(start = 8.dp))
+        if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = theme.accent.toColor(), strokeWidth = 2.dp)
+    }
+}

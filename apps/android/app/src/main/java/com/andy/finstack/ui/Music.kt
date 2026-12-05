@@ -1,6 +1,10 @@
 package com.andy.finstack.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -179,12 +183,15 @@ class MusicHome {
     val folders = MusicList("music.folders", "")
     var genres by mutableStateOf<List<JSONObject>?>(null)
     var genresFor by mutableStateOf("")
-    /** The letter scrubber's letters for the list showing, and what they were asked for. */
-    var letters by mutableStateOf<List<Pair<String, Int>>>(emptyList())
-    var lettersFor by mutableStateOf("")
+    /** The letter scrubber's letters for each list ("albums", ...), and what they were asked for. */
+    val letters = mutableStateMapOf<String, List<Pair<String, Int>>>()
+    val lettersFor = HashMap<String, String>()
 
     /** The paged list showing; null for Genres. */
-    fun current(): MusicList? = when (section) {
+    fun current(): MusicList? = listFor(section)
+
+    /** A section's paged list; null for the ones that aren't one. */
+    fun listFor(section: String): MusicList? = when (section) {
         "artists" -> artists
         "songs" -> songLists[songList]
         "playlists" -> playlists
@@ -193,8 +200,8 @@ class MusicHome {
         else -> albums
     }
 
-    /** What the letter scrubber covers ("albums", ...), or null when the list isn't sorted by name. */
-    fun letterKind(): String? = when {
+    /** What a section's letter scrubber covers ("albums", ...), or null when its list isn't sorted by name. */
+    fun letterKindFor(section: String): String? = when {
         query.isNotBlank() -> null
         section == "songs" -> if (songList == "all") "songs" else null
         section in listOf("albums", "artists", "playlists") -> section
@@ -283,15 +290,26 @@ fun MusicTab(model: AppModel) {
         // The first time, the library is copied to the phone; after that, Refresh does it.
         if (model.musicNeverSynced) model.syncMusic()
     }
-    val list = home.current()
-    LaunchedEffect(account, home.section, home.songList, home.query, model.musicVersion) {
-        if (home.query.isNotBlank()) delay(300)
-        if (list != null) list.load(model.core, account, home.query.trim(), model.musicVersion)
-        else if (home.section == "genres") home.loadGenres(model, account)
+    // The first time (on this account, here or in the Sonica app), ask for favourite genres and artists once the
+    // library is in.
+    LaunchedEffect(account, model.musicSync == null, model.musicVersion) {
+        if (model.musicSync != null || model.musicNeverSynced || account in model.tasteChecked) return@LaunchedEffect
+        model.tasteChecked += account
+        try {
+            val picks = model.core.obj("music.taste.picks", JSONObject().put("accountId", account).put("check", true))
+            if (!picks.optBoolean("asked")) model.open(TastePickerPage(account, firstRun = true))
+        } catch (e: CoreException) {
+            // Asked again next time.
+        }
     }
-    val letterKind = home.letterKind()
-    LaunchedEffect(account, letterKind, model.musicVersion) {
-        if (letterKind != null) home.loadLetters(model, account, letterKind)
+    val pager = rememberPagerState(initialPage = MUSIC_SECTIONS.indexOfFirst { it.first == home.section }.coerceAtLeast(0)) {
+        MUSIC_SECTIONS.size
+    }
+    val chips = rememberLazyListState()
+    // The page under your finger is the section: the chips follow a swipe, and a chip swipes there.
+    LaunchedEffect(pager.currentPage) {
+        home.section = MUSIC_SECTIONS[pager.currentPage].first
+        chips.animateScrollToItem((pager.currentPage - 1).coerceAtLeast(0))
     }
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
@@ -310,26 +328,19 @@ fun MusicTab(model: AppModel) {
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = theme.accent.toColor(),
                 cursorColor = theme.accent.toColor(),
-                unfocusedBorderColor = theme.textDim.toColor().copy(alpha = 0.5f),
+                unfocusedBorderColor = if (theme.glass) Color.White.copy(alpha = 0.14f) else theme.textDim.toColor().copy(alpha = 0.5f),
+                // In the Glass theme the box is frosted like the bar.
+                unfocusedContainerColor = if (theme.glass) Color.White.copy(alpha = 0.06f) else Color.Transparent,
+                focusedContainerColor = if (theme.glass) Color.White.copy(alpha = 0.09f) else Color.Transparent,
             ),
+            shape = RoundedCornerShape(if (theme.glass) 22.dp else 4.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        LazyRow(state = chips, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(MUSIC_SECTIONS, key = { it.first }) { (id, title) ->
-                MusicChip(title, selected = home.section == id) { home.section = id }
-            }
-        }
-        if (home.section == "songs") {
-            LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(SMART_LISTS, key = { it.first }) { (id, title) ->
-                    MusicChip(title, selected = home.songList == id, small = true) { home.songList = id }
-                }
-                if (home.query.isBlank()) {
-                    item(key = "shuffle") { MusicChip("Shuffle all", selected = false, small = true) { model.shuffleLibrary(account) } }
-                }
+            itemsIndexed(MUSIC_SECTIONS, key = { _, s -> s.first }) { i, (id, title) ->
+                MusicChip(title, selected = home.section == id) { scope.launch { pager.animateScrollToPage(i) } }
             }
         }
         model.musicSync?.let { (done, total) ->
@@ -358,16 +369,51 @@ fun MusicTab(model: AppModel) {
                 }
             }
         }
+        HorizontalPager(state = pager, beyondViewportPageCount = 1, key = { MUSIC_SECTIONS[it].first },
+            modifier = Modifier.fillMaxSize()) { page ->
+            MusicSection(model, home, account, MUSIC_SECTIONS[page].first, bottomRoom)
+        }
+    }
+}
+
+/** One of the Music tab's sections, as a page you can swipe to. */
+@Composable
+private fun MusicSection(model: AppModel, home: MusicHome, account: String, section: String, bottomRoom: Dp) {
+    val theme = LocalTheme.current
+    val scope = rememberCoroutineScope()
+    val list = home.listFor(section)
+    val query = home.query.trim()
+    LaunchedEffect(account, home.songList, home.query, model.musicVersion) {
+        if (home.query.isNotBlank()) delay(300)
+        if (list != null) list.load(model.core, account, query, model.musicVersion)
+        else if (section == "genres") home.loadGenres(model, account)
+    }
+    val letterKind = home.letterKindFor(section)
+    LaunchedEffect(account, letterKind, model.musicVersion) {
+        if (letterKind != null) home.loadLetters(model, account, letterKind)
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (section == "songs") {
+            LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(SMART_LISTS, key = { it.first }) { (id, title) ->
+                    MusicChip(title, selected = home.songList == id, small = true) { home.songList = id }
+                }
+                if (home.query.isBlank()) {
+                    item(key = "shuffle") { MusicChip("Shuffle all", selected = false, small = true) { model.shuffleLibrary(account) } }
+                }
+            }
+        }
         list?.error?.let {
             Text(it, color = theme.error.toColor(), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
-        if (list != null && list.items.isEmpty() && !list.loading && list.total == 0 && model.musicSync == null && syncError == null) {
-            Text(if (home.query.isNotBlank()) "Nothing matches “${home.query.trim()}”." else emptyText(home),
+        if (list != null && list.items.isEmpty() && !list.loading && list.total == 0 && model.musicSync == null &&
+            model.musicSyncError == null) {
+            Text(if (query.isNotBlank()) "Nothing matches “$query”." else emptyText(section, home.songList),
                 color = theme.textDim.toColor(), modifier = Modifier.padding(20.dp))
         }
-        val query = home.query.trim()
         Box(Modifier.fillMaxSize()) {
-            when (home.section) {
+            when (section) {
                 "artists" -> ArtistList(model, list!!, account, query, bottomRoom)
                 "songs" -> SongList(model, list!!, account, query, bottomRoom)
                 "playlists" -> PlaylistList(model, list!!, account, query, bottomRoom)
@@ -377,12 +423,13 @@ fun MusicTab(model: AppModel) {
                 "radio" -> RadioList(model, home.radio, query, bottomRoom)
                 else -> AlbumGrid(model, list!!, account, query, bottomRoom)
             }
-            if (letterKind != null && list != null && home.letters.size > 1) {
-                LetterScrubber(home.letters, Modifier.align(Alignment.CenterEnd).padding(bottom = bottomRoom / 2)) { start ->
+            val letters = letterKind?.let { home.letters[it] }.orEmpty()
+            if (list != null && letters.size > 1) {
+                LetterScrubber(letters, Modifier.align(Alignment.CenterEnd).padding(bottom = bottomRoom / 2)) { start ->
                     scope.launch {
                         list.loadThrough(model.core, account, query, model.musicVersion, start)
                         val at = start.coerceAtMost((list.items.size - 1).coerceAtLeast(0))
-                        if (home.section == "albums") list.grid.scrollToItem(at) else list.list.scrollToItem(at)
+                        if (section == "albums") list.grid.scrollToItem(at) else list.list.scrollToItem(at)
                     }
                 }
             }
@@ -400,11 +447,11 @@ private val SMART_LISTS = listOf(
     "recentlyPlayed" to "Recently played", "mostPlayed" to "Most played",
 )
 
-private fun emptyText(home: MusicHome): String = when {
-    home.section == "playlists" -> "No playlists yet. Add songs to one from a song's menu."
-    home.section == "songs" && home.songList == "favorites" -> "No favorite songs yet."
-    home.section == "songs" && home.songList == "recentlyPlayed" -> "Nothing played yet."
-    home.section == "songs" && home.songList == "mostPlayed" -> "Nothing played yet."
+private fun emptyText(section: String, songList: String): String = when {
+    section == "playlists" -> "No playlists yet. Add songs to one from a song's menu."
+    section == "songs" && songList == "favorites" -> "No favorite songs yet."
+    section == "songs" && songList == "recentlyPlayed" -> "Nothing played yet."
+    section == "songs" && songList == "mostPlayed" -> "Nothing played yet."
     else -> "Nothing here yet."
 }
 
@@ -793,7 +840,7 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
             Row(
                 Modifier.fillMaxWidth().clickable { model.open(NowPlayingPage()) }
                     .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() })
-                    .swipeVertical(onUp = { model.open(NowPlayingPage()) }, onDown = {})
+                    .swipeVertical(onUp = { model.open(NowPlayingPage()) }, onDown = { playback.miniTucked = true })
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

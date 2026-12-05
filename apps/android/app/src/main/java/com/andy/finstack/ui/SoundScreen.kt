@@ -1,6 +1,14 @@
 package com.andy.finstack.ui
 
 import androidx.compose.foundation.Canvas
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import android.content.pm.PackageManager
+import android.Manifest
+import androidx.core.content.ContextCompat
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -214,13 +222,14 @@ private fun SavePreset(model: AppModel, bands: List<Double>, onDone: () -> Unit)
     )
 }
 
-/** Headphone correction: your headphones' measured correction from AutoEQ, before your own EQ. */
+/** Correction: your headphones' measured correction from AutoEQ, or your speaker's from Room Tune, before your own EQ. */
 @Composable
 internal fun CorrectionCard(model: AppModel) {
     val theme = LocalTheme.current
     val sound = model.musicSettings.optJSONObject("sound") ?: JSONObject()
     val correction = sound.optJSONObject("correction")
     var searching by remember { mutableStateOf(false) }
+    var tuning by remember { mutableStateOf(false) }
     SettingsCard {
         if (correction == null) {
             Text("Headphone correction", style = MaterialTheme.typography.titleSmall, color = theme.text.toColor(),
@@ -228,19 +237,142 @@ internal fun CorrectionCard(model: AppModel) {
             Text("Your headphones' measured correction from AutoEQ makes them flat and neutral, before your own EQ.",
                 style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(), modifier = Modifier.padding(horizontal = 16.dp))
         } else {
-            SettingSwitch("Headphone correction", "${correction.optString("name")} · ${correction.optString("source")}",
+            SettingSwitch(if (correction.optString("source") == "measured in your room") "Speaker correction" else "Headphone correction",
+                "${correction.optString("name")} · ${correction.optString("source")}",
                 correction.optBoolean("on", true)) { model.setSound("correction", JSONObject(correction.toString()).put("on", it)) }
         }
         Row(Modifier.padding(horizontal = 4.dp)) {
             TextButton(onClick = { searching = true }) {
                 Text(if (correction == null) "Find your headphones" else "Other headphones", color = theme.accent.toColor())
             }
+            TextButton(onClick = { tuning = true }) { Text("Tune a speaker", color = theme.accent.toColor()) }
             if (correction != null) TextButton(onClick = { model.setSound("correction", JSONObject.NULL) }) {
                 Text("Remove", color = theme.textDim.toColor())
             }
         }
     }
     if (searching) HeadphoneSearch(model) { searching = false }
+    if (tuning) RoomTuneDialog(model) { tuning = false }
+}
+
+/**
+ * Room Tune, as the Sonica app has it: the phone plays a sweep through the speaker and listens with its microphone;
+ * the core works out what the speaker and the room do to the sound and a gentle correction for it.
+ */
+@Composable
+private fun RoomTuneDialog(model: AppModel, onDone: () -> Unit) {
+    val theme = LocalTheme.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var phase by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf(0f) }
+    var result by remember { mutableStateOf<JSONObject?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    fun run() {
+        problem = null
+        result = null
+        scope.launch {
+            val wasPlaying = model.playback.musicPlaying
+            if (wasPlaying) model.playback.pauseMusic()
+            phase = "Listening to the room…"
+            try {
+                delay(700)
+                val sweep = model.core.obj("music.roomTune.sweep", JSONObject())
+                val route = com.andy.finstack.core.RoomTuneMic.outputName(context)
+                val recording = withContext(Dispatchers.IO) {
+                    com.andy.finstack.core.RoomTuneMic.record(context, sweep) { p ->
+                        progress = p
+                        phase = if (p < 0.14f) "Listening to the room…" else if (p < 0.9f) "Playing the sweep…" else "Working it out…"
+                    }
+                }
+                phase = "Working it out…"
+                result = model.core.obj("music.roomTune.analyze", JSONObject().put("recording", recording).put("route", route))
+            } catch (e: CoreException) {
+                problem = e.message
+            } catch (e: Exception) {
+                problem = e.message ?: "The microphone couldn't record."
+            } finally {
+                phase = null
+                if (wasPlaying) model.playback.toggleMusic()
+            }
+        }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) run() else problem = "Room Tune needs the microphone to hear the sweep."
+    }
+    fun start() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) run()
+        else ask.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    AlertDialog(
+        onDismissRequest = { if (phase == null) onDone() },
+        title = { Text("Tune a speaker") },
+        text = {
+            Column {
+                val r = result
+                when {
+                    phase != null -> {
+                        Text(phase ?: "", color = theme.text.toColor())
+                        androidx.compose.material3.LinearProgressIndicator(progress = { progress }, color = theme.accent.toColor(),
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                    }
+                    r != null -> {
+                        Text(r.optString("summary"), color = theme.text.toColor())
+                        RoomCurve(r, Modifier.fillMaxWidth().height(140.dp).padding(top = 12.dp))
+                        Text("Grey: your speaker in this room. Colour: with the correction.", style = MaterialTheme.typography.bodySmall,
+                            color = theme.textDim.toColor(), modifier = Modifier.padding(top = 6.dp))
+                    }
+                    else -> Text("Put the phone where you listen, about a metre or two from the speaker, with the music volume " +
+                        "at a normal level. It plays a short rising tone through the speaker and listens with the microphone.",
+                        color = theme.textDim.toColor())
+                }
+                problem?.let { Text(it, color = theme.error.toColor(), modifier = Modifier.padding(top = 8.dp)) }
+            }
+        },
+        confirmButton = {
+            val r = result
+            when {
+                phase != null -> {}
+                r != null -> TextButton(onClick = {
+                    model.setSound("correction", r.optJSONObject("profile") ?: JSONObject.NULL)
+                    onDone()
+                }) { Text("Use it") }
+                else -> TextButton(onClick = { start() }) { Text("Start") }
+            }
+        },
+        dismissButton = {
+            if (phase == null) Row {
+                if (result != null) TextButton(onClick = { start() }) { Text("Again") }
+                TextButton(onClick = onDone) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+/** The measured curve and the corrected one, -12 to +12 dB. */
+@Composable
+private fun RoomCurve(r: JSONObject, modifier: Modifier) {
+    val theme = LocalTheme.current
+    val measured = r.optJSONArray("measured") ?: JSONArray()
+    val corrected = r.optJSONArray("corrected") ?: JSONArray()
+    val dim = theme.textDim.toColor()
+    val accent = theme.accent.toColor()
+    Canvas(modifier) {
+        val mid = size.height / 2
+        drawLine(dim.copy(alpha = 0.3f), Offset(0f, mid), Offset(size.width, mid), strokeWidth = 1f)
+        fun curve(a: JSONArray, color: androidx.compose.ui.graphics.Color) {
+            if (a.length() < 2) return
+            val path = Path()
+            for (i in 0 until a.length()) {
+                val x = size.width * i / (a.length() - 1)
+                val y = mid - (a.optDouble(i).toFloat().coerceIn(-12f, 12f) / 12f) * mid
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(path, color, style = Stroke(width = 2.dp.toPx()))
+        }
+        curve(measured, dim)
+        curve(corrected, accent)
+    }
 }
 
 @Composable

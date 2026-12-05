@@ -11,8 +11,9 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * The DJ's voice: the core decides what the DJ says ("music.dj.say" events); the phone's own text-to-speech says
- * it, with the music turned down while it talks (music.duck). Nothing leaves the phone.
+ * The DJ's voice: the core decides what the DJ says ("music.dj.say" events). A line the PC voice made (a WAV file
+ * the core fetched from the companion on your server) is played as it is; otherwise the phone's own text-to-speech
+ * says it. The music is turned down while the DJ talks (music.duck).
  */
 object DjVoice {
     @Volatile private var tts: TextToSpeech? = null
@@ -25,8 +26,43 @@ object DjVoice {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope.launch {
             core.events.collect { e ->
-                if (e.type == "music.dj.say") say(context, core, e.data.optString("text"))
+                if (e.type == "music.dj.say") {
+                    val wav = e.data.optString("wav")
+                    if (wav.isNotBlank() && java.io.File(wav).exists()) playFile(context, core, wav, duck = true)
+                    else say(context, core, e.data.optString("text"))
+                }
             }
+        }
+    }
+
+    @Volatile private var player: android.media.MediaPlayer? = null
+
+    /** Plays a line made by the PC voice, with the music turned down while it talks when duck is set. */
+    fun playFile(context: Context, core: FinstackCore, path: String, duck: Boolean) {
+        try {
+            player?.release()
+            val mp = android.media.MediaPlayer()
+            mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            mp.setDataSource(path)
+            mp.setOnCompletionListener {
+                if (duck) duck(core, false)
+                it.release()
+                if (player === it) player = null
+            }
+            mp.setOnErrorListener { p, _, _ ->
+                if (duck) duck(core, false)
+                p.release()
+                if (player === p) player = null
+                true
+            }
+            mp.prepare()
+            if (duck) duck(core, true)
+            player = mp
+            mp.start()
+        } catch (e: Exception) {
+            if (duck) duck(core, false)
         }
     }
 

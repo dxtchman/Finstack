@@ -396,6 +396,11 @@ fun NowPlayingScreen(model: AppModel) {
             ActionChip(Icons.Filled.Speed, if (abs(speed - 1) > 0.001) String.format(Locale.US, "%.2g×", speed) else "Speed",
                 on = changed, color = main) { speedOpen = true }
         }
+        // Sing mode's PC vocals from the PC: getting ready, ready, or why the on-phone filter is used.
+        music.optString("singStatus").takeIf { it.isNotBlank() && music.optDouble("vocals", 1.0) < 0.999 }?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = main, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp))
+        }
         val format = listOf(music.optString("format"), music.optString("output")).filter { it.isNotBlank() }
             .joinToString("  ·  ")
         if (format.isNotBlank()) {

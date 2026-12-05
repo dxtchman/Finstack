@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
@@ -92,7 +93,8 @@ fun HomeScreen(model: AppModel) {
     BackHandler(enabled = top != null) { model.back() }
     if (top != null) {
         // The song playing stays at the bottom of every page but the players and the queue.
-        val mini = model.playback.musicActive && top !is PlayerPage && top !is NowPlayingPage && top !is QueuePage
+        val mini = model.playback.musicActive && top !is PlayerPage && top !is NowPlayingPage && top !is QueuePage &&
+            top !is TastePickerPage
         Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (top) {
@@ -107,11 +109,16 @@ fun HomeScreen(model: AppModel) {
                     is FolderPage -> FolderScreen(model, top)
                     is MixPage -> MixScreen(model, top)
                     is TastePage -> TasteScreen(model, top)
+                    is TastePickerPage -> TastePickerScreen(model, top)
                     is NowPlayingPage -> NowPlayingScreen(model)
                     is QueuePage -> QueueScreen(model, top)
                 }
             }
-            if (mini) MiniPlayer(model, Modifier.navigationBarsPadding())
+            if (mini) {
+                if (model.playback.miniTucked) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TuckedHandle(model, atBottom = true)
+                } else MiniPlayer(model, Modifier.navigationBarsPadding())
+            }
         }
         return
     }
@@ -136,16 +143,10 @@ fun HomeScreen(model: AppModel) {
                     else -> LibraryTab(model, selected.id)
                 }
             }
-            if (!theme.floatingBar) {
-                MiniPlayer(model)
-                BottomBar(tabs, selected.id) { chosen = it }
-            }
+            if (!theme.floatingBar) BottomControls(model, tabs, selected.id) { chosen = it }
         }
         if (theme.floatingBar) {
-            Column(Modifier.align(Alignment.BottomCenter)) {
-                MiniPlayer(model, Modifier.padding(horizontal = 8.dp))
-                BottomBar(tabs, selected.id) { chosen = it }
-            }
+            Box(Modifier.align(Alignment.BottomCenter)) { BottomControls(model, tabs, selected.id) { chosen = it } }
         }
     }
     }
@@ -185,7 +186,7 @@ private fun Header(title: String, refreshing: Boolean, showRefresh: Boolean, onS
  * sideways. Cinema draws it edge to edge; Glass and Wave float it.
  */
 @Composable
-private fun BottomBar(tabs: List<TabUi>, selected: String, onSelect: (String) -> Unit) {
+private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, onSelect: (String) -> Unit) {
     val theme = LocalTheme.current
     val shape = RoundedCornerShape(theme.barRadius.dp)
     val surface = theme.surface.toColor().copy(alpha = if (theme.glass) 0.82f else 1f)
@@ -197,20 +198,75 @@ private fun BottomBar(tabs: List<TabUi>, selected: String, onSelect: (String) ->
             color = if (theme.glass) Color.Transparent else surface,
             shape = if (theme.floatingBar) shape else RoundedCornerShape(0.dp),
             modifier = (if (theme.floatingBar) Modifier.shadow(12.dp, shape) else Modifier)
-                .then(if (theme.glass) Modifier.panel(shape, theme.surface.toColor()) else Modifier),
+                .then(if (theme.glass) Modifier.panel(shape, theme.surface.toColor()) else Modifier)
+                // Swipe the bar down to tuck it away.
+                .swipeVertical(onUp = {}, onDown = onTuck),
         ) {
-            BoxWithConstraints(Modifier.fillMaxWidth().then(
-                if (theme.floatingBar) Modifier else Modifier.navigationBarsPadding()
-            )) {
-                val minItem = 76.dp
-                val itemWidth: Dp = if (maxWidth / tabs.size >= minItem) maxWidth / tabs.size else minItem
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-                    for (tab in tabs) {
-                        BarItem(tab, tab.id == selected, itemWidth) { onSelect(tab.id) }
+            Column(Modifier.fillMaxWidth().then(if (theme.floatingBar) Modifier else Modifier.navigationBarsPadding())) {
+                // The handle: tap it (or swipe the bar down) to tuck the bar away.
+                Box(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(8.dp)).clickable(onClick = onTuck)
+                    .padding(horizontal = 24.dp, vertical = 5.dp)) {
+                    Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp))
+                        .background(theme.textDim.toColor().copy(alpha = 0.5f)))
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val minItem = 76.dp
+                    val itemWidth: Dp = if (maxWidth / tabs.size >= minItem) maxWidth / tabs.size else minItem
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
+                        for (tab in tabs) {
+                            BarItem(tab, tab.id == selected, itemWidth) { onSelect(tab.id) }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/** The mini player and the tab bar, either of which can be tucked away, and the handle that brings them back. */
+@Composable
+private fun BottomControls(model: AppModel, tabs: List<TabUi>, selected: String, onSelect: (String) -> Unit) {
+    val theme = LocalTheme.current
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!model.playback.miniTucked) MiniPlayer(model, if (theme.floatingBar) Modifier.padding(horizontal = 8.dp) else Modifier)
+        if (model.barTucked) TuckedHandle(model, atBottom = true)
+        else {
+            if (model.playback.miniTucked) TuckedHandle(model, atBottom = false)
+            BottomBar(tabs, selected, onTuck = { model.barTucked = true }, onSelect = onSelect)
+        }
+    }
+}
+
+/**
+ * What's tucked away comes back from here: a small frosted pill at the bottom (with the song's cover when the mini
+ * player is tucked). Tap it or swipe it up.
+ */
+@Composable
+private fun TuckedHandle(model: AppModel, atBottom: Boolean) {
+    val theme = LocalTheme.current
+    val song = model.playback.song
+    val miniTucked = model.playback.miniTucked && song != null
+    if (!model.barTucked && !miniTucked) return
+    val bring = {
+        model.barTucked = false
+        model.playback.miniTucked = false
+    }
+    val shape = RoundedCornerShape(50)
+    Row(
+        (if (atBottom) Modifier.navigationBarsPadding().padding(bottom = 10.dp) else Modifier.padding(vertical = 4.dp))
+            .shadow(8.dp, shape)
+            .panel(shape, theme.surfaceHigh.toColor())
+            .clickable(onClick = bring)
+            .swipeVertical(onUp = bring, onDown = {})
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (miniTucked) {
+            MusicCover(song.primaryImage, 28.dp)
+            Spacer(Modifier.width(8.dp))
+        }
+        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = if (model.barTucked) "Show the tabs" else "Show the player",
+            tint = theme.text.toColor())
     }
 }
 
@@ -320,7 +376,9 @@ private fun ProfileTab(model: AppModel) {
     ) {
         SectionTitle("Servers")
         for (account in model.accounts) {
-            Surface(color = theme.surface.toColor(), shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(8f).dp)) {
+            val cardShape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(8f).dp)
+            Surface(color = if (theme.glass) Color.Transparent else theme.surface.toColor(), shape = cardShape,
+                modifier = if (theme.glass) Modifier.glassCard(cardShape, theme.surface.toColor()) else Modifier) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(account.serverName, style = MaterialTheme.typography.titleMedium,
