@@ -117,6 +117,8 @@ Tab tabForCollection(const std::string& collectionType, const std::string& name)
 std::unique_ptr<Connector> makeJellyfinConnector(HttpTransport& http, ClientIdentity identity);
 // Navidrome and any other Subsonic server (music only).
 std::unique_ptr<Connector> makeSubsonicConnector(HttpTransport& http, ClientIdentity identity);
+// Plex Media Server; signed in to with a code at plex.tv/link (the Quick Connect steps).
+std::unique_ptr<Connector> makePlexConnector(HttpTransport& http, ClientIdentity identity);
 
 // Probes the URLs candidateServerUrls() suggests until one answers as a known server. Throws the most useful
 // error when none does.

@@ -79,7 +79,7 @@ const char* platformName() {
 
 bool isSupported(ServerKind kind) {
     return kind == ServerKind::Jellyfin || kind == ServerKind::Silo || kind == ServerKind::Emby ||
-           kind == ServerKind::Navidrome;
+           kind == ServerKind::Navidrome || kind == ServerKind::Plex;
 }
 
 std::string supportNote(ServerKind kind) {
@@ -87,8 +87,8 @@ std::string supportNote(ServerKind kind) {
     case ServerKind::Jellyfin:
     case ServerKind::Silo:
     case ServerKind::Emby:
-    case ServerKind::Navidrome: return "";
-    case ServerKind::Plex: return std::string(serverKindName(kind)) + " support arrives in Phase 2";
+    case ServerKind::Navidrome:
+    case ServerKind::Plex: return "";
     case ServerKind::Audiobookshelf: return "Audiobookshelf support arrives with the Books tab in Phase 4";
     case ServerKind::Unknown: return "Finstack doesn't know this server yet";
     }
@@ -219,6 +219,7 @@ std::unique_ptr<Connector> Core::connectorFor(ServerKind kind) {
     case ServerKind::Silo:
     case ServerKind::Emby: return makeJellyfinConnector(http(), identity_);
     case ServerKind::Navidrome: return makeSubsonicConnector(http(), identity_);
+    case ServerKind::Plex: return makePlexConnector(http(), identity_);
     default: throw Error(ErrorCode::Unsupported, supportNote(kind));
     }
 }

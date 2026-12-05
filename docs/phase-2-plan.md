@@ -22,7 +22,9 @@ Rules for the port:
 1. **Speed (done).** Connections reused, home rows asked for together and drawn from last time's copy, artwork
    kept on the phone, the library copied four pages at a time with retries. The rest of speed comes with step 2:
    copying only what changed.
-2. **The library.**
+2. **The library** (built, apart from what's noted: copy only what changed, playlists, genres, folders, smart
+   lists, the letter scrubber, favourites both ways and plays all work on the phone; making a playlist hasn't
+   been tried there, and the Downloaded list waits for downloads).
    - Copy only what changed since last time (`MinDateLastSaved`), plus a full copy now and then to catch
      deletions.
    - Playlists (yours and the server's), Folders and Genres.
@@ -53,7 +55,9 @@ Rules for the port:
    - The DJ Deck and DJ voices through Sidecar.
 8. **The rest of Sonica.** Stats and Wrapped; importing history, liked songs and playlists from other apps;
    podcasts; internet radio; credits and artist info.
-9. **More servers.** These don't depend on the steps above, so they can be built alongside them.
+9. **More servers.** These don't depend on the steps above, so they can be built alongside them. Emby,
+   Navidrome/Subsonic and Plex are built and tested against pretend servers; none has been tried on a real
+   server from the phone yet.
    - Emby (close to Jellyfin)
    - Navidrome and any Subsonic server
    - Plex (a code at plex.tv/link)

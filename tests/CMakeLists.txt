@@ -5,6 +5,7 @@ add_executable(finstack_core_tests
     core/core_tests.cpp
     core/music_tests.cpp
     core/subsonic_tests.cpp
+    core/plex_tests.cpp
     core/video_tests.cpp
     core/http_tests.cpp
     core/media_tests.cpp

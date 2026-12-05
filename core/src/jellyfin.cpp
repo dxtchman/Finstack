@@ -1044,9 +1044,13 @@ std::optional<ServerInfo> probeOther(HttpTransport& http, const std::string& bas
     ServerInfo s;
     s.url = base;
     if (auto r = fetch("/identity"); r.ok() && r.body.find("machineIdentifier") != std::string::npos) {
-        s.kind = ServerKind::Plex;
-        s.name = "Plex Media Server";
-        return s;
+        try {
+            return makePlexConnector(http, ClientIdentity{})->probe(base);
+        } catch (const Error&) {
+            s.kind = ServerKind::Plex;
+            s.name = "Plex Media Server";
+            return s;
+        }
     }
     if (auto r = fetch("/rest/ping.view?f=json"); r.answered() && r.body.find("subsonic-response") != std::string::npos) {
         try {

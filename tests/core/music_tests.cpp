@@ -18,7 +18,6 @@ using namespace finstack;
 
 namespace {
 
-bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
 
 Json song(const std::string& id) { return Json{{"id", id}, {"name", id}, {"runtimeMs", 1000}}; }
 
