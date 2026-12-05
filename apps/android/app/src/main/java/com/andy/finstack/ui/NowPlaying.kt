@@ -68,6 +68,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.width
 import com.andy.finstack.core.FinstackCore
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -291,8 +292,10 @@ fun NowPlayingScreen(model: AppModel) {
     val text = Color.White
     val dim = Color.White.copy(alpha = 0.62f)
 
-    // The cover, large and blurred, behind everything, dimmed so the words stay clear.
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(lerp(base, main, 0.35f), base)))) {
+    // The cover, large and blurred, behind everything, dimmed so the words stay clear. In the Glass theme it's also
+    // what the controls' liquid glass shows through.
+    val backdrop = if (theme.glass) rememberBackdrop() else null
+    Box(Modifier.fillMaxSize().backdropSource(backdrop).background(Brush.verticalGradient(listOf(lerp(base, main, 0.35f), base)))) {
         if (song != null) {
             RemoteImage(song.primaryImage, contentDescription = null,
                 modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.8f; scaleY = 1.8f; alpha = 0.9f }
@@ -302,6 +305,7 @@ fun NowPlayingScreen(model: AppModel) {
             Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.82f)))))
     }
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             .swipeVertical(onUp = {}, onDown = { model.back() })
@@ -310,9 +314,7 @@ fun NowPlayingScreen(model: AppModel) {
     ) {
         // Where it's playing from, and as what.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { model.back() }) {
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Close", tint = text, modifier = Modifier.size(30.dp))
-            }
+            GlassIcon(Icons.Filled.KeyboardArrowDown, "Close", size = 42.dp, iconSize = 28.dp) { model.back() }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 val live = song?.json?.optBoolean("radio") == true
                 val from = if (live) "INTERNET RADIO  •  LIVE" else
@@ -322,7 +324,7 @@ fun NowPlayingScreen(model: AppModel) {
                     color = dim.copy(alpha = 0.45f), letterSpacing = 1.5.sp, maxLines = 1)
             }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = text) }
+                GlassIcon(Icons.Filled.MoreVert, "More", size = 42.dp, iconSize = 22.dp) { menu = true }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (song != null) {
                         if (song.albumId.isNotBlank()) DropdownMenuItem(text = { Text("Go to album") }, onClick = {
@@ -394,27 +396,21 @@ fun NowPlayingScreen(model: AppModel) {
         // Dislike, block · share, add to a playlist, like.
         var liked by remember(song.id) { mutableStateOf(song.favorite) }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = {
-                // Less of this: left out of the mixes and radio, and on to the next song.
-                model.blockSong(account, song, artist = false)
-                playback.nextSong()
-            }) { Icon(Icons.Outlined.ThumbDown, contentDescription = "Dislike", tint = text, modifier = Modifier.size(28.dp)) }
-            IconButton(onClick = { blockAsk = true }) {
-                Icon(Icons.Filled.Block, contentDescription = "Block the artist", tint = text, modifier = Modifier.size(28.dp))
-            }
+            // Less of this: left out of the mixes and radio, and on to the next song.
+            GlassIcon(Icons.Outlined.ThumbDown, "Dislike") { model.blockSong(account, song, artist = false); playback.nextSong() }
+            Spacer(Modifier.width(10.dp))
+            GlassIcon(Icons.Filled.Block, "Block the artist") { blockAsk = true }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = {
+            GlassIcon(Icons.Filled.Share, "Share", iconSize = 22.dp) {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(android.content.Intent.EXTRA_TEXT, "${song.name} — ${song.artistLine}")
                 context.startActivity(android.content.Intent.createChooser(send, "Share"))
-            }) { Icon(Icons.Filled.Share, contentDescription = "Share", tint = text, modifier = Modifier.size(26.dp)) }
-            IconButton(onClick = { picking = true }) {
-                Icon(Icons.Outlined.AddCircleOutline, contentDescription = "Add to a playlist", tint = text, modifier = Modifier.size(28.dp))
             }
-            IconButton(onClick = { liked = !liked; model.setFavorite(account, song) }) {
-                Icon(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = if (liked) "Liked" else "Like",
-                    tint = if (liked) main else text, modifier = Modifier.size(28.dp))
-            }
+            Spacer(Modifier.width(10.dp))
+            GlassIcon(Icons.Outlined.AddCircleOutline, "Add to a playlist") { picking = true }
+            Spacer(Modifier.width(10.dp))
+            GlassIcon(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (liked) "Liked" else "Like",
+                tint = if (liked) main else Color.White) { liked = !liked; model.setFavorite(account, song) }
         }
 
         val duration = music.optLong("durationMs").coerceAtLeast(1)
@@ -459,13 +455,17 @@ fun NowPlayingScreen(model: AppModel) {
             IconButton(onClick = { playback.previousSong() }, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = text, modifier = Modifier.size(44.dp))
             }
-            Box(Modifier.size(78.dp).clip(CircleShape).background(lerp(Color.White, main, 0.12f))
-                .clickable { playback.toggleMusic() }, contentAlignment = Alignment.Center) {
+            val playPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            Box(Modifier.size(80.dp).glassPress(playPress)
+                .then(if (theme.glass) Modifier.shadow(14.dp, CircleShape).liquidGlass(CircleShape, Color.White.copy(alpha = 0.16f), bend = 18.dp, edge = 1.3f)
+                      else Modifier.clip(CircleShape).background(lerp(Color.White, main, 0.12f)))
+                .clickable(interactionSource = playPress, indication = null) { playback.toggleMusic() }, contentAlignment = Alignment.Center) {
+                val onPlay = if (theme.glass) Color.White else Color(0xFF111111)
                 if (music.optBoolean("buffering")) {
-                    CircularProgressIndicator(Modifier.size(30.dp), color = Color(0xFF111111), strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(30.dp), color = onPlay, strokeWidth = 2.dp)
                 } else {
                     Icon(if (playback.musicPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playback.musicPlaying) "Pause" else "Play", tint = Color(0xFF111111),
+                        contentDescription = if (playback.musicPlaying) "Pause" else "Play", tint = onPlay,
                         modifier = Modifier.size(42.dp))
                 }
             }
@@ -497,7 +497,9 @@ fun NowPlayingScreen(model: AppModel) {
         val sleep = music.optJSONObject("sleep")
         val speed = music.optDouble("speed", 1.0)
         val automix = model.musicSettings.optBoolean("automix")
-        Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp)
+            .then(if (theme.glass) Modifier.liquidGlass(RoundedCornerShape(50), Color.White.copy(alpha = 0.05f)).padding(horizontal = 8.dp, vertical = 4.dp)
+                  else Modifier), horizontalArrangement = Arrangement.SpaceBetween) {
             ToolButton(Icons.Filled.FormatQuote, "Lyrics", on = showLyrics, color = main, enabled = extras.lyrics.isNotEmpty()) {
                 showLyrics = !showLyrics
             }
@@ -512,6 +514,7 @@ fun NowPlayingScreen(model: AppModel) {
         music.optString("singStatus").takeIf { it.isNotBlank() && singing }?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = main, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
     }
     if (speedOpen) SpeedDialog(model, main) { speedOpen = false }
     if (sleepOpen) SleepDialog(model, main) { sleepOpen = false }
@@ -532,14 +535,35 @@ fun NowPlayingScreen(model: AppModel) {
     }
 }
 
+/** A round control: liquid glass in the Glass theme, a plain icon button otherwise. */
+@Composable
+private fun GlassIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, size: androidx.compose.ui.unit.Dp = 46.dp,
+                      iconSize: androidx.compose.ui.unit.Dp = 24.dp, tint: Color = Color.White, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    if (!theme.glass) {
+        IconButton(onClick = onClick) { Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize + 4.dp)) }
+        return
+    }
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(Modifier.size(size).glassPress(press).liquidGlass(CircleShape, Color.White.copy(alpha = 0.07f))
+        .clickable(interactionSource = press, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
 /** Sing and the DJ, either side of the record: an icon over its name. */
 @Composable
 private fun SideButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, color: Color,
                        modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(8.dp),
+    Column(modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, contentDescription = null, tint = if (on) color else Color.White, modifier = Modifier.size(28.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) color else Color.White.copy(alpha = 0.75f))
+        val theme = LocalTheme.current
+        Box(Modifier.size(50.dp).then(if (theme.glass) Modifier.liquidGlass(CircleShape, Color.White.copy(alpha = 0.08f)) else Modifier),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = if (on) color else Color.White, modifier = Modifier.size(26.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) color else Color.White.copy(alpha = 0.75f),
+            modifier = Modifier.padding(top = 4.dp))
     }
 }
 

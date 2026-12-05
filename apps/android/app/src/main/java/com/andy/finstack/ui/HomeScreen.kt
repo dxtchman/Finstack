@@ -67,7 +67,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import dev.chrisbanes.haze.haze
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -103,7 +102,7 @@ fun HomeScreen(model: AppModel) {
     BackHandler(enabled = top != null) { model.back() }
     if (top != null) {
         // The song playing stays at the bottom of every page but the players and the queue.
-        val mini = model.playback.musicActive && top !is PlayerPage && top !is NowPlayingPage && top !is QueuePage &&
+        val mini = model.playback.musicActive && !model.playback.miniGone && top !is PlayerPage && top !is NowPlayingPage && top !is QueuePage &&
             top !is TastePickerPage
         Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -135,12 +134,12 @@ fun HomeScreen(model: AppModel) {
     }
     val music = selected.id == "music"
 
-    val haze = androidx.compose.runtime.remember { dev.chrisbanes.haze.HazeState() }
-    androidx.compose.runtime.CompositionLocalProvider(LocalHazeState provides haze) {
+    val backdrop = if (theme.glass) rememberBackdrop() else null
+    androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
     Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
         // The page, with the Glass theme's backdrop under it: what the floating glass (the bar, the mini player)
         // blurs. Glass inside it is drawn without the blur (it would blur itself).
-        Box(Modifier.fillMaxSize().then(if (theme.glass) Modifier.haze(haze) else Modifier)) {
+        Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
         if (theme.glass) GlassBackdrop()
         androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides true) {
         Column(Modifier.fillMaxSize()) {
@@ -287,7 +286,7 @@ private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, c
 private fun BottomControls(model: AppModel, tabs: List<TabUi>, selected: String, onSelect: (String) -> Unit) {
     val theme = LocalTheme.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (!model.playback.miniTucked) MiniPlayer(model)
+        if (!model.playback.miniTucked && !model.playback.miniGone) MiniPlayer(model)
         if (model.barTucked) TuckedHandle(model, atBottom = true)
         else {
             if (model.playback.miniTucked) TuckedHandle(model, atBottom = false)
@@ -328,14 +327,25 @@ private fun GlassTabBar(tabs: List<TabUi>, selected: String, compact: Boolean, o
             // under it. Otherwise the chosen tab simply shows brighter (no box behind it).
             var dragX by remember { mutableStateOf<Float?>(null) }
             val under = dragX?.let { (it / itemPx).toInt().coerceIn(0, tabs.size - 1) }
-            Box(Modifier.fillMaxSize().pointerInput(tabs) {
+            // The gesture outlives this composition: it reads the latest of these, not the ones from when it began.
+            val latestTabs by androidx.compose.runtime.rememberUpdatedState(tabs)
+            val latestPx by androidx.compose.runtime.rememberUpdatedState(itemPx)
+            val latestSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
+            Box(Modifier.fillMaxSize().pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { dragX = it.x },
-                    onDragEnd = { under?.let { i -> onSelect(tabs[i].id) }; dragX = null },
+                    onDragEnd = {
+                        val x = dragX
+                        dragX = null
+                        if (x != null && latestTabs.isNotEmpty()) {
+                            val i = (x / latestPx).toInt().coerceIn(0, latestTabs.size - 1)
+                            latestSelect(latestTabs[i].id)
+                        }
+                    },
                     onDragCancel = { dragX = null },
                 ) { change, amount ->
                     change.consume()
-                    dragX = ((dragX ?: change.position.x) + amount).coerceIn(0f, itemPx * tabs.size - 1f)
+                    dragX = ((dragX ?: change.position.x) + amount).coerceIn(0f, latestPx * latestTabs.size - 1f)
                 }
             }) {
                 dragX?.let { x ->
@@ -374,7 +384,7 @@ private fun GlassTabBar(tabs: List<TabUi>, selected: String, compact: Boolean, o
 private fun TuckedHandle(model: AppModel, atBottom: Boolean) {
     val theme = LocalTheme.current
     val song = model.playback.song
-    val miniTucked = model.playback.miniTucked && song != null
+    val miniTucked = model.playback.miniTucked && !model.playback.miniGone && song != null
     if (!model.barTucked && !miniTucked) return
     val bring = {
         model.barTucked = false

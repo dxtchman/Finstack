@@ -61,18 +61,31 @@ std::string likeAnywhere(const std::string& s) { return "%" + escapeLike(s) + "%
 
 std::string sortName(const MediaItem& m) { return m.sortName.empty() ? m.name : m.sortName; }
 
-// A song's place in the name order. Not the server's sort name: Jellyfin's starts with the disc and track ("0001 -
-// 0005 - I"), so every song would sort by its track number. Lowercase, no accents or punctuation, no leading "the".
-std::string songSortKey(const std::string& name) {
+// A name's place in the name order, for songs, albums and artists. Not the server's sort name: Jellyfin's for a song
+// starts with its disc and track ("0001 - 0005 - I"), and for albums it drops a leading "A" ("A Beautiful Lie" under
+// B). Lowercase, no accents or punctuation, a leading "the" ignored, numbers in number order ("2" before "10").
+std::string titleSortKey(const std::string& name) {
     std::string folded = taste_picker::foldAccents(name), out;
     bool space = false;
-    for (unsigned char c : folded) {
-        if (std::isalnum(c)) {
+    for (size_t i = 0; i < folded.size();) {
+        const unsigned char c = static_cast<unsigned char>(folded[i]);
+        if (std::isdigit(c)) {
+            size_t j = i;
+            while (j < folded.size() && std::isdigit(static_cast<unsigned char>(folded[j]))) j++;
+            if (space && !out.empty()) out += ' ';
+            const std::string digits = folded.substr(i, j - i);
+            if (digits.size() < 10) out += std::string(10 - digits.size(), '0');
+            out += digits;
+            space = false;
+            i = j;
+        } else if (std::isalpha(c)) {
             if (space && !out.empty()) out += ' ';
             out += static_cast<char>(std::tolower(c));
             space = false;
+            i++;
         } else {
             space = true;
+            i++;
         }
     }
     if (out.rfind("the ", 0) == 0 && out.size() > 4) out = out.substr(4);
@@ -214,7 +227,7 @@ void MusicLibrary::storeArtist(const std::string& accountId, const std::string& 
                                int albums) {
     db_.run("INSERT OR REPLACE INTO music_artists (account_id, id, library_id, name, sort_name, album_count, "
             "favorite, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            {accountId, a.id, libraryId, a.name, sortName(a), albums, a.userData.favorite ? 1 : 0,
+            {accountId, a.id, libraryId, a.name, titleSortKey(a.name), albums, a.userData.favorite ? 1 : 0,
              toJson(a).dump()});
 }
 
@@ -222,7 +235,7 @@ void MusicLibrary::storeAlbum(const std::string& accountId, const std::string& l
     const std::string artistId = a.albumArtists.empty() ? std::string() : a.albumArtists.front().id;
     db_.run("INSERT OR REPLACE INTO music_albums (account_id, id, library_id, name, sort_name, artist, "
             "artist_id, year, date_created, favorite, json, genres) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            {accountId, a.id, libraryId, a.name, sortName(a), a.albumArtist, artistId, a.year, a.dateCreated,
+            {accountId, a.id, libraryId, a.name, titleSortKey(a.name), a.albumArtist, artistId, a.year, a.dateCreated,
              a.userData.favorite ? 1 : 0, toJson(a).dump(), genreList(a.genres)});
 }
 
@@ -240,7 +253,7 @@ void MusicLibrary::storeSong(const std::string& accountId, const std::string& li
     db_.run("INSERT OR REPLACE INTO music_songs (account_id, id, library_id, name, sort_name, album_id, "
             "album, artist, artist_ids, disc, track, runtime_ms, date_created, favorite, play_count, json, genres, "
             "date_played) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            {accountId, s.id, libraryId, s.name, songSortKey(s.name), s.albumId, s.album, artist, artistIds,
+            {accountId, s.id, libraryId, s.name, titleSortKey(s.name), s.albumId, s.album, artist, artistIds,
              std::max(s.parentIndex, 0), std::max(s.index, 0), static_cast<int64_t>(s.runtimeMs), s.dateCreated,
              s.userData.favorite ? 1 : 0, s.userData.playCount, songJson(s).dump(), genreList(s.genres),
              s.userData.lastPlayed});
@@ -789,7 +802,7 @@ void MusicLibrary::classifyFamilies(const std::string& accountId) {
         const std::string artists = text(r, 1);
         songs.push_back(genres::SongTags{text(r, 0), artists.substr(0, artists.find(", ")), text(r, 2)});
         albumOf.push_back(text(r, 3));
-        sortKeys.push_back(songSortKey(text(r, 4)));
+        sortKeys.push_back(titleSortKey(text(r, 4)));
     }
     // What each artist plays, from MusicBrainz, keyed as classify() looks it up (the artist name lowercased).
     genres::Priors priors;
@@ -818,6 +831,11 @@ void MusicLibrary::classifyFamilies(const std::string& accountId) {
                     {primary, joined, sortKeys[i], accountId, songs[i].key});
         }
         db_.run("UPDATE music_albums SET family = '' WHERE account_id = ?", {accountId});
+        // Albums' and artists' name order too (copies from before kept the server's sort names).
+        for (const char* table : {"music_albums", "music_artists"})
+            for (const auto& r : db_.query(std::string("SELECT id, name, sort_name FROM ") + table + " WHERE account_id = ?", {accountId}))
+                if (const std::string key = titleSortKey(text(r, 1)); key != text(r, 2))
+                    db_.run(std::string("UPDATE ") + table + " SET sort_name = ? WHERE account_id = ? AND id = ?", {key, accountId, text(r, 0)});
         for (const auto& [album, fams] : albumFamilies) {
             std::string best;
             int n = 0;

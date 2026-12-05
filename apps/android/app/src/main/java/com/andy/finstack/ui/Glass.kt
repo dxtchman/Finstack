@@ -1,6 +1,21 @@
 package com.andy.finstack.ui
 
 import android.content.Context
+import android.graphics.RuntimeShader
+import android.os.Build
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -33,10 +48,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeChild
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -50,8 +61,122 @@ val BarSideGap = 16.dp
 val BarHeight = 62.dp
 val BarHeightCompact = 50.dp
 
-/** What the floating panels blur: the page under them (set by the tab layout). */
-val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
+/**
+ * What the glass panels show through them: the page under them, recorded as it draws (set by the screen that has
+ * floating glass: the tab layout, now playing). Panels draw it again through the glass shader.
+ */
+class Backdrop {
+    var layer: GraphicsLayer? = null
+    /** Where the recorded page sits on screen. */
+    var origin = Offset.Zero
+    /** Goes up each time the page draws, so the glass over it draws again. */
+    var frame by mutableIntStateOf(0)
+}
+
+val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+
+@Composable
+fun rememberBackdrop(): Backdrop {
+    val layer = rememberGraphicsLayer()
+    return remember { Backdrop() }.also { it.layer = layer }
+}
+
+/** Records what this draws as the backdrop for the glass panels drawn over it (which must be outside it). */
+fun Modifier.backdropSource(backdrop: Backdrop?): Modifier {
+    if (backdrop == null) return this
+    return this.onGloballyPositioned { backdrop.origin = it.positionInRoot() }.drawWithContent {
+        val layer = backdrop.layer
+        if (layer == null) {
+            drawContent()
+            return@drawWithContent
+        }
+        layer.record { this@drawWithContent.drawContent() }
+        drawLayer(layer)
+        backdrop.frame++
+    }
+}
+
+/**
+ * The glass itself, on the phone's GPU (Android 13 and later): the backdrop blurred, then bent along the rim as a thick
+ * lens bends what's behind it, the colours splitting a little where it bends most.
+ */
+private const val LIQUID_GLASS = """
+uniform shader content;
+uniform float2 size;
+uniform float radius;
+uniform float rim;
+uniform float bend;
+uniform float split;
+
+float roundRect(float2 p, float2 box, float r) {
+    float2 q = abs(p) - box + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+half4 main(float2 coord) {
+    float2 box = size * 0.5;
+    float2 p = coord - box;
+    float inside = -roundRect(p, box, radius);
+    if (inside >= rim) return content.eval(coord);
+    float2 n = normalize(float2(
+        roundRect(p + float2(1.0, 0.0), box, radius) - roundRect(p - float2(1.0, 0.0), box, radius),
+        roundRect(p + float2(0.0, 1.0), box, radius) - roundRect(p - float2(0.0, 1.0), box, radius)) + 0.0001);
+    float t = 1.0 - clamp(inside / rim, 0.0, 1.0);
+    float2 off = -n * (t * t * bend);
+    half4 c = content.eval(coord + off);
+    c.r = content.eval(coord + off * (1.0 + split)).r;
+    c.b = content.eval(coord + off * (1.0 - split)).b;
+    return c;
+}
+"""
+
+/**
+ * Liquid glass over the backdrop, when there is one and the phone can (Android 13+); else clear glass without the
+ * blur. [tint] lies over it lightly.
+ */
+@Composable
+fun Modifier.liquidGlass(shape: Shape, tint: Color, blur: Dp = 18.dp, bend: Dp = 14.dp, edge: Float = 1f): Modifier {
+    val backdrop = if (LocalInsideBlurSource.current) null else LocalBackdrop.current
+    if (backdrop == null || Build.VERSION.SDK_INT < 33) {
+        return this.clip(shape).background(tint.copy(alpha = (tint.alpha + 0.5f).coerceAtMost(0.85f)), shape).liquidEdge(shape, edge)
+    }
+    val lens = rememberGraphicsLayer()
+    val shader = remember { RuntimeShader(LIQUID_GLASS) }
+    val position = remember { floatArrayOf(0f, 0f) }
+    return this
+        .onGloballyPositioned { val p = it.positionInRoot(); position[0] = p.x; position[1] = p.y }
+        .drawWithContent {
+            backdrop.frame  // drawn again whenever the page under it draws
+            val source = backdrop.layer
+            if (source != null && size.width > 0 && size.height > 0) {
+                val outline = shape.createOutline(size, layoutDirection, this)
+                val radius = when (outline) {
+                    is Outline.Rounded -> outline.roundRect.topLeftCornerRadius.x
+                    else -> 0f
+                }
+                shader.setFloatUniform("size", size.width, size.height)
+                shader.setFloatUniform("radius", radius.coerceAtMost(minOf(size.width, size.height) / 2))
+                shader.setFloatUniform("rim", minOf(bend.toPx() * 1.6f, minOf(size.width, size.height) / 2))
+                shader.setFloatUniform("bend", bend.toPx())
+                shader.setFloatUniform("split", 0.18f)
+                val blurPx = blur.toPx()
+                lens.renderEffect = android.graphics.RenderEffect.createChainEffect(
+                    android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content"),
+                    android.graphics.RenderEffect.createBlurEffect(blurPx, blurPx, android.graphics.Shader.TileMode.CLAMP),
+                ).asComposeRenderEffect()
+                lens.record(IntSize(size.width.toInt(), size.height.toInt())) {
+                    translate(backdrop.origin.x - position[0], backdrop.origin.y - position[1]) { drawLayer(source) }
+                }
+                val path = Path().apply { addOutline(outline) }
+                clipPath(path) {
+                    drawLayer(lens)
+                    drawRect(tint)
+                }
+            }
+            drawContent()
+        }
+        .liquidEdge(shape, edge)
+}
 
 /**
  * True inside the page being blurred. A blurred panel there would blur itself (drawing loops until the phone's render
@@ -130,22 +255,12 @@ fun Modifier.liquidEdge(shape: Shape, strength: Float = 1f): Modifier {
     }
 }
 
-/** A floating panel's background: liquid glass in the Glass theme (blurring the page under it), else the surface. */
+/** A floating panel's background: liquid glass in the Glass theme (over the page under it), else the surface. */
 @Composable
 fun Modifier.panel(shape: Shape, surface: Color): Modifier {
     val theme = LocalTheme.current
-    val haze = if (LocalInsideBlurSource.current) null else LocalHazeState.current
     if (!theme.glass) return this.clip(shape).background(surface, shape)
-    val style = HazeStyle(
-        backgroundColor = theme.background.toColor(),
-        // Clear glass: a light blur and barely any tint, so the colours underneath come through.
-        tints = listOf(HazeTint(Color.White.copy(alpha = 0.05f)), HazeTint(surface.copy(alpha = 0.22f))),
-        blurRadius = 22.dp,
-        noiseFactor = 0.02f,
-    )
-    val base = this.clip(shape)
-    val glass = if (haze != null) base.hazeChild(haze, style) else base.background(surface.copy(alpha = 0.72f), shape)
-    return glass.liquidEdge(shape)
+    return this.liquidGlass(shape, surface.copy(alpha = 0.18f))
 }
 
 /** A glass card or chip lying on the page itself (it can't blur what it's part of): translucent, with the rim. */
@@ -171,26 +286,9 @@ fun Modifier.glassPress(interaction: MutableInteractionSource): Modifier {
     return this.graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
-/**
- * The Glass theme's backdrop: deep, with soft pools of colour, so the glass over it has something to show. The pools
- * take the playing song's cover colours when there are some.
- */
+/** The Glass theme's backdrop under every screen: its own deep gradient. */
 @Composable
-fun GlassBackdrop(tint: List<Color> = emptyList()) {
+fun GlassBackdrop() {
     val theme = LocalTheme.current
-    val c1 = tint.getOrNull(0) ?: Color(0xFF3557FF)
-    val c2 = tint.getOrNull(1) ?: Color(0xFFB03CFF)
-    val c3 = tint.getOrNull(2) ?: Color(0xFF00B8C4)
-    Box(Modifier.fillMaxSize().background(theme.baseBrush())) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            drawCircle(Brush.radialGradient(listOf(c1.copy(alpha = 0.30f), Color.Transparent), center = Offset(w * 0.1f, h * 0.12f),
-                radius = w * 0.9f), radius = w * 0.9f, center = Offset(w * 0.1f, h * 0.12f))
-            drawCircle(Brush.radialGradient(listOf(c2.copy(alpha = 0.22f), Color.Transparent), center = Offset(w * 0.95f, h * 0.45f),
-                radius = w * 0.85f), radius = w * 0.85f, center = Offset(w * 0.95f, h * 0.45f))
-            drawCircle(Brush.radialGradient(listOf(c3.copy(alpha = 0.18f), Color.Transparent), center = Offset(w * 0.2f, h * 0.88f),
-                radius = w * 0.8f), radius = w * 0.8f, center = Offset(w * 0.2f, h * 0.88f))
-        }
-    }
+    Box(Modifier.fillMaxSize().background(theme.baseBrush()))
 }

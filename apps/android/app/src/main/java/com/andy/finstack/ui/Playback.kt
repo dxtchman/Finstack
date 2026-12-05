@@ -62,6 +62,8 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
     }
 
     private fun showMusic(state: JSONObject) {
+        // Swiped away, then something new started playing (a station, the DJ…): the mini player comes back.
+        if (miniGone && state.optBoolean("playing") && state.optString("entryId") != music.optString("entryId")) miniGone = false
         music = state
         musicAt = SystemClock.elapsedRealtime()
         changed()
@@ -81,6 +83,8 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
     val musicActive: Boolean get() = music.optJSONObject("song") != null
     /** The mini player swiped away (the music keeps playing); starting something new brings it back. */
     var miniTucked by mutableStateOf(false)
+    /** The mini player swiped away sideways: gone completely, the music paused, until something plays again. */
+    var miniGone by mutableStateOf(false)
 
     fun musicPositionMs(): Long {
         val at = music.optLong("positionMs")
@@ -121,6 +125,7 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
     /** Plays [what] (albumId, artistId or ids) from [startId] or the start. */
     fun playMusic(accountId: String, what: JSONObject, startId: String = "", shuffle: Boolean = false) {
         miniTucked = false
+        miniGone = false
         val p = JSONObject(what.toString()).put("accountId", accountId).put("shuffle", shuffle)
         if (startId.isNotBlank()) p.put("startId", startId)
         musicCommand("music.play", p, thenQueue = true)
@@ -131,6 +136,12 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
 
     fun toggleMusic() = musicCommand("music.toggle")
     fun pauseMusic() = musicCommand("music.pause")
+
+    /** Swiped away: the mini player goes completely and the music pauses. Playing anything brings it back. */
+    fun dismissMini() {
+        if (musicPlaying) pauseMusic()
+        miniGone = true
+    }
     fun resumeMusic() = musicCommand("music.resume")
     fun nextSong() = musicCommand("music.next")
     fun previousSong() = musicCommand("music.previous")
