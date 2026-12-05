@@ -339,14 +339,27 @@ TEST_CASE("the library as Sonica has it: genres, smart lists, letters, folders a
     MusicFixture f;
     REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
 
-    // Genres, most songs first: 20 Jazz albums, 10 Rock and Indie.
-    Json genres = f.ok("music.genres", f.with({}))["genres"];
+    // The tags as they are, most songs first: 20 Jazz albums, 10 Rock and Indie.
+    Json genres = f.ok("music.genres", f.with({{"tags", true}}))["genres"];
     REQUIRE(genres.size() == 3);
     CHECK(genres[0]["name"] == "Jazz");
     CHECK(genres[0]["songs"] == 420);
     CHECK(genres[0]["albums"] == 20);
     CHECK(genres[1]["songs"] == 210);
-    CHECK(f.ok("music.genres", f.with({{"sortBy", "name"}}))["genres"][0]["name"] == "Indie");
+    CHECK(f.ok("music.genres", f.with({{"tags", true}, {"sortBy", "name"}}))["genres"][0]["name"] == "Indie");
+
+    // Genre families: every song filed under one. "Rock" and "Indie" say as little as each other, so those albums
+    // are Indie.
+    Json families = f.ok("music.genres", f.with({}))["genres"];
+    REQUIRE(families.size() == 2);
+    CHECK(families[0]["id"] == "jazz");
+    CHECK(families[0]["name"] == "Jazz");
+    CHECK(families[0]["songs"] == 420);
+    CHECK(families[0]["albums"] == 20);
+    CHECK(families[0]["c1"] == "#ff3e5151");
+    CHECK(families[1]["id"] == "indie");
+    CHECK(f.ok("music.songs", f.with({{"family", "indie"}}))["total"] == 210);
+    CHECK(f.ok("music.albums", f.with({{"family", "jazz"}}))["total"] == 20);
     CHECK(f.ok("music.songs", f.with({{"genre", "Rock"}}))["total"] == 210);
     CHECK(f.ok("music.albums", f.with({{"genre", "Indie"}}))["total"] == 10);
     CHECK(f.ok("music.songs", f.with({{"genre", "Roc"}}))["total"] == 0);  // whole names only
@@ -588,6 +601,85 @@ TEST_CASE("For You: the mixes, song radio, the taste page and blocking") {
     CHECK(f.ok("music.blocked", f.with({}))["blocked"].size() == 1);
 }
 
+TEST_CASE("the first-run picker: genres, then artists, then mixes made from them") {
+    MusicFixture f;
+    REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
+    Json picks = f.ok("music.taste.picks", f.with({{"check", true}}));
+    CHECK(picks["asked"] == false);
+    CHECK(picks["describe"].get<std::string>().rfind("Not picked yet", 0) == 0);
+
+    // Every artist here has five albums: well known without a fan count.
+    Json picker = f.ok("music.taste.picker", f.with({}));
+    REQUIRE(picker["genres"].size() >= 1);
+    CHECK(picker["genres"][0]["id"] == "jazz");
+    CHECK(picker["genres"][0]["artists"].size() >= 3);
+    CHECK(picker["artists"].size() == 6);
+    Json jazz = f.ok("music.taste.picker", f.with({{"genres", Json::array({"jazz"})}, {"withGenres", false}}));
+    CHECK(jazz["genres"].empty());
+    REQUIRE(jazz["artists"].size() >= 3);
+    CHECK(f.ok("music.taste.picker", f.with({{"query", "artist 3"}}))["artists"][0]["name"] == "Artist 3");
+
+    const std::string first = jazz["artists"][0]["name"], second = jazz["artists"][1]["name"];
+    f.ok("music.taste.pick", f.with({{"genres", Json::array({"jazz", "nope"})}, {"artists", Json::array({first, second})}}));
+    picks = f.ok("music.taste.picks", f.with({}));
+    CHECK(picks["asked"] == true);
+    REQUIRE(picks["genres"].size() == 1);  // unknown genres are dropped
+    CHECK(picks["genres"][0]["name"] == "Jazz");
+    CHECK(picks["describe"] == "Jazz • 2 artists");
+    // Skipping later keeps the picks.
+    f.ok("music.taste.pick", f.with({{"skip", true}}));
+    CHECK(f.ok("music.taste.picks", f.with({}))["artists"].size() == 2);
+
+    std::map<std::string, Json> byId;
+    const Json page = f.ok("music.forYou", f.with({}))["mixes"];
+    for (const auto& m : page) byId[m["id"]] = m;
+    REQUIRE(byId.count("picks"));
+    CHECK(byId["picks"]["title"] == "Your Top Artists");
+    // Picked artists only, four songs at most each (as Sonica has it).
+    const Json picked = f.ok("music.mix", f.with({{"id", "picks"}}))["songs"];
+    for (const auto& s : picked) CHECK((s["albumArtist"] == first || s["albumArtist"] == second));
+    REQUIRE(byId.count("genre_jazz"));
+    CHECK(byId["genre_jazz"]["title"] == "Jazz Mix");
+    CHECK(byId["genre_jazz"]["c1"] == "#ff3e5151");
+}
+
+TEST_CASE("the DJ's voices from the PC: the list, a sample, lines kept on the phone") {
+    const std::string dir = (std::filesystem::temp_directory_path() / "finstack-djvoice").string();
+    std::filesystem::remove_all(dir);
+    {
+        fstest::FakeJellyfin server;
+        CoreConfig c;
+        c.dataDir = dir;
+        c.audioOutput = "null";
+        Core core(c);
+        core.setHttp(std::make_unique<fstest::Forward>(server));
+        Json found = core.call("server.discover", {{"address", "192.168.1.20"}})["result"];
+        const std::string accountId =
+            core.call("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["result"]["id"];
+        // No companion on the server: it says so.
+        Json none = core.call("music.dj.voices", {{"accountId", accountId}});
+        REQUIRE(none["ok"] == false);
+        CHECK(none["error"]["message"].get<std::string>().find("doesn't have the PC voice") != std::string::npos);
+
+        server.analyzer = true;
+        Json voices = core.call("music.dj.voices", {{"accountId", accountId}});
+        REQUIRE(voices["ok"] == true);
+        REQUIRE(voices["result"]["voices"].size() == 1);
+        CHECK(voices["result"]["voices"][0]["name"] == "Ava");
+        CHECK(voices["result"]["chosen"] == "");
+        Json sample = core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}});
+        REQUIRE(sample["ok"] == true);
+        CHECK(std::filesystem::exists(sample["result"]["wav"].get<std::string>()));
+        CHECK(server.spoken == 1);
+        // The same line again comes from the phone.
+        core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}});
+        CHECK(server.spoken == 1);
+        REQUIRE(core.call("music.settings.set", {{"djVoice", "ava"}})["ok"] == true);
+        CHECK(core.call("music.settings.get", Json::object())["result"]["djVoice"] == "ava");
+    }
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("internet radio: search, popular and favourites") {
     MusicFixture f;
     Json found = f.ok("radio.search", {{"query", "jazz"}})["stations"];
@@ -611,32 +703,35 @@ namespace {
 
 /** Serves the same short WAV for every song. */
 struct WavStreams : StreamTransport {
-    std::string wav;
-    std::atomic<int> opens{0};
+    std::string wav, wav4;  // wav4: Sing mode's 4-channel stems
+    std::atomic<int> opens{0}, stemOpens{0};
 
-    explicit WavStreams(double seconds) {
+    static std::string make(double seconds, int channels) {
+        std::string w;
         const int rate = 44100;
         const int frames = static_cast<int>(seconds * rate);
-        auto put32 = [&](uint32_t v) { wav.append(reinterpret_cast<const char*>(&v), 4); };
-        auto put16 = [&](uint16_t v) { wav.append(reinterpret_cast<const char*>(&v), 2); };
-        wav += "RIFF";
-        put32(36 + frames * 4);
-        wav += "WAVEfmt ";
+        auto put32 = [&](uint32_t v) { w.append(reinterpret_cast<const char*>(&v), 4); };
+        auto put16 = [&](uint16_t v) { w.append(reinterpret_cast<const char*>(&v), 2); };
+        w += "RIFF";
+        put32(36 + frames * 2 * channels);
+        w += "WAVEfmt ";
         put32(16);
         put16(1);
-        put16(2);
+        put16(static_cast<uint16_t>(channels));
         put32(rate);
-        put32(rate * 4);
-        put16(4);
+        put32(rate * 2 * channels);
+        put16(static_cast<uint16_t>(2 * channels));
         put16(16);
-        wav += "data";
-        put32(frames * 4);
+        w += "data";
+        put32(frames * 2 * channels);
         for (int i = 0; i < frames; i++) {
             const int16_t v = static_cast<int16_t>(8000 * std::sin(i * 0.05));
-            put16(static_cast<uint16_t>(v));
-            put16(static_cast<uint16_t>(v));
+            for (int c = 0; c < channels; c++) put16(static_cast<uint16_t>(v));
         }
+        return w;
     }
+
+    explicit WavStreams(double seconds) : wav(make(seconds, 2)), wav4(make(seconds, 4)) {}
 
     struct Source : ByteSource {
         const std::string& data;
@@ -655,18 +750,21 @@ struct WavStreams : StreamTransport {
         StreamOpen o;
         bool auth = false;
         for (const auto& [k, v] : headers) auth = auth || (k == "Authorization" && v.find("Token=") != std::string::npos);
-        if (url.find("/Audio/song-") == std::string::npos || !auth) {
+        const bool stems = url.find("/jellywave/voice/karaoke/file/") != std::string::npos;
+        if ((url.find("/Audio/song-") == std::string::npos && !stems) || !auth) {
             o.status = 404;
             return o;
         }
-        const long long size = static_cast<long long>(wav.size());
+        if (stems) ++stemOpens;
+        const std::string& data = stems ? wav4 : wav;
+        const long long size = static_cast<long long>(data.size());
         o.status = offset > 0 ? 206 : 200;
         if (offset > 0)
             o.headers = {{"Content-Range", "bytes " + std::to_string(offset) + "-" + std::to_string(size - 1) + "/" +
                                                std::to_string(size)}};
         else
             o.headers = {{"Content-Length", std::to_string(size)}};
-        o.source = std::make_unique<Source>(wav, static_cast<size_t>(offset));
+        o.source = std::make_unique<Source>(data, static_cast<size_t>(offset));
         return o;
     }
 };
@@ -716,7 +814,35 @@ TEST_CASE("an album plays through the queue, and the server hears about it") {
     REQUIRE(waitFor([&] { return countPath(f.server, "/Sessions/Playing/Stopped") == 3; }, 3000));
     CHECK(countPath(f.server, "/Sessions/Playing") == 3);
     CHECK(countPath(f.server, "/Sessions/Playing/Stopped", "\"PositionTicks\":8000000") == 3);
-    CHECK(countPath(f.server, "/Sessions/Playing", "\"PlaySessionId\":\"ps-song-0102\"") == 1);
+    // Songs start straight from the file (no PlaybackInfo first), with a play session of the phone's own.
+    CHECK(countPath(f.server, "/Sessions/Playing", "\"ItemId\":\"song-0102\"") == 1);
+    CHECK(countPath(f.server, "/Sessions/Playing", "\"PlaySessionId\":\"\"") == 0);
+}
+
+TEST_CASE("Sing mode: the PC's vocals swap in when ready, the on-phone filter until then") {
+    MusicFixture f;
+    auto* streams = new WavStreams(20.0);
+    f.core->setStreams(std::unique_ptr<StreamTransport>(streams));
+    f.ok("music.sync", f.with({}));
+    f.server.analyzer = true;
+    f.ok("music.play", f.with({{"ids", {"song-0101", "song-0102"}}}));
+    REQUIRE(waitFor([&] { return f.ok("music.state")["playing"] == true; }, 5000));
+    Json sung = f.ok("music.sing", {{"on", true}, {"vocals", 0.2}});
+    CHECK(sung["vocals"].get<double>() == doctest::Approx(0.2));
+    // The PC works on it (the first answer), then it's ready and plays from the same spot.
+    REQUIRE(waitFor([&] { return streams->stemOpens.load() >= 1; }, 15000));
+    REQUIRE(waitFor([&] { return f.ok("music.state").value("singStatus", "") == "PC vocals ✓"; }, 5000));
+    CHECK(f.ok("music.state")["song"]["id"] == "song-0101");
+    CHECK(f.ok("music.state")["playing"] == true);
+    CHECK(countPath(f.server, "/jellywave/voice/karaoke/stems", "song-0101") >= 2);
+    // And the next song is asked for ahead of time.
+    REQUIRE(waitFor([&] { return countPath(f.server, "/jellywave/voice/karaoke/stems", "song-0102") >= 1; }, 8000));
+    // Sing mode off: the song itself again.
+    const int before = streams->opens.load();
+    f.ok("music.sing", {{"on", false}});
+    REQUIRE(waitFor([&] { return streams->opens.load() > before; }, 5000));
+    CHECK_FALSE(f.ok("music.state").contains("singStatus"));
+    f.ok("music.stop");
 }
 
 TEST_CASE("the queue is changed through the command bus while playing") {

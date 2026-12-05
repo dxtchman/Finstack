@@ -56,7 +56,7 @@ TEST_CASE("core.info and unknown commands") {
     Fixture f;
     Json info = f.ok("core.info");
     CHECK(info["version"] == FINSTACK_VERSION_STRING_FOR_TESTS);
-    CHECK(info["schema"] == 5);
+    CHECK(info["schema"] == 6);
     CHECK(info["audioEngine"].get<std::string>().rfind("Sonica ", 0) == 0);
     CHECK(info["deviceId"].get<std::string>().size() == 32);
     CHECK(f.fail("no.such")["code"] == "not_found");

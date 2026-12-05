@@ -16,6 +16,8 @@ namespace finstack::mixes {
 struct Song {
     std::string id, name, artist, artistKey, albumId, genre;  // genre: the first genre, lowercase
     std::vector<std::string> genres;                         // every genre, lowercase
+    std::vector<std::string> families;                       // genre families, the main one first
+    std::string pickKey;                                     // taste_picker::normName of the artist
     std::string added;                                       // ISO 8601, sorts as text
     int year = 0;
     int plays = 0;
@@ -47,9 +49,12 @@ struct Clock {
 };
 
 struct Taste {
-    std::unordered_map<std::string, double> song, artist, genre;  // genre: share of the positive total × 10
+    std::unordered_map<std::string, double> song, artist, genre;  // genre: by family, share of the positive total × 10
     std::set<std::string> avoid, blockedArtists;
     int listens = 0;
+    // The first-run picker's picks: genre family ids in the order picked, and artists as taste_picker::normName.
+    std::vector<std::string> pickedGenres;
+    std::set<std::string> pickedArtists;
 
     // Plays add (1 when most of the song was heard, else 0.4), skips take away 1, both halved every 90 days;
     // favourites +3, the server's play counts a little; blocked songs -6 and left out, as are songs skipped twice
@@ -65,6 +70,7 @@ struct Taste {
 
 struct Mix {
     std::string id, kind, title, subtitle;
+    std::string c1, c2;  // a genre mix's colours, else empty
     std::vector<std::string> songIds;
 };
 

@@ -110,9 +110,16 @@ public:
 
     // A song's lyrics as the server has them, as LRC text (timed when it can be); "" when it has none.
     virtual std::string lyrics(const Session& session, const std::string& songId);
-    // A GET on the server's address for the PC companion's files (the music analyzer's results at /jellywave/),
-    // signed in as the account. Servers without one answer 404.
-    virtual HttpResponse companion(const Session& session, const std::string& path, const Headers& extra);
+    // A request to the PC companion on the server's address (the music analyzer's results, the DJ voices and karaoke
+    // at /jellywave/), signed in as the account. Servers without one answer 404. A body is sent as JSON.
+    virtual HttpResponse companion(const Session& session, const std::string& path, const Headers& extra,
+                                   const std::string& method = "GET", const std::string& body = "", int timeoutMs = 0);
+    // A small setting kept for this user on the server, so it follows them to other devices (Jellyfin keeps it in the
+    // user's display preferences, where the Sonica app keeps its own). nullopt when there's none or no place for it.
+    // The headers that sign a request to the companion in, for files the player opens itself (Sing mode's stems).
+    virtual Headers companionHeaders(const Session& session);
+    virtual std::optional<std::string> serverPref(const Session& session, const std::string& key);
+    virtual void setServerPref(const Session& session, const std::string& key, const std::string& value);
 
     // ---------------------------------------------------------------- playback
 

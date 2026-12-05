@@ -67,6 +67,9 @@ add_library(finstack_core STATIC
     src/palette.cpp
     src/autoeq.cpp
     src/mixes.cpp
+    src/genre_families.cpp
+    src/taste_picker.cpp
+    src/room_tune.cpp
     src/radio.cpp
     src/media.cpp
     src/media_commands.cpp

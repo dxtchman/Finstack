@@ -176,6 +176,19 @@ const char* const kMigrations[] = {
             PRIMARY KEY (account_id, kind, id)
         );
     )sql",
+    // 6: each song's and album's genre family (worked out from the messy tags), and how well known each artist is
+    // (the music analyzer's Deezer fan counts, for the first-run picker).
+    R"sql(
+        ALTER TABLE music_songs ADD COLUMN family TEXT NOT NULL DEFAULT '';
+        ALTER TABLE music_songs ADD COLUMN families TEXT NOT NULL DEFAULT '';
+        ALTER TABLE music_albums ADD COLUMN family TEXT NOT NULL DEFAULT '';
+        CREATE TABLE music_fans (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            artist_key TEXT NOT NULL,
+            fans       INTEGER NOT NULL,
+            PRIMARY KEY (account_id, artist_key)
+        );
+    )sql",
 };
 
 class Stmt {

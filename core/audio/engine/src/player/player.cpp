@@ -321,8 +321,11 @@ public:
                 continue;
             }
             if (drained_) break;
-            if (seen_ != soundVersion) configure(sound, soundVersion);
             const int ch = src_->channels();
+            // 4-channel stems: the vocals are mixed in at the Sing slider's level by the sound chain.
+            const bool stems = ch == 4;
+            const float stemVocals = stems ? pb.vocals : 1.f;
+            if (seen_ != soundVersion || std::fabs(stemVocals - chainVocals_) > 1e-4f) configure(sound, soundVersion, stemVocals);
             if (inBuf_.size() < static_cast<size_t>(kRead) * ch) inBuf_.resize(static_cast<size_t>(kRead) * ch);
             const int n = src_->read(inBuf_.data(), kRead);
             if (n == 0) break;
@@ -340,7 +343,7 @@ public:
                 proc_.resize(static_cast<size_t>(n) * std::max(ch, 2));
             chain.process(inBuf_.data(), ch, n, proc_.data());
             if (chain.altered()) altered = true;
-            if (pb.vocals < 0.999f || vocalsOn_) {
+            if (!stems && (pb.vocals < 0.999f || vocalsOn_)) {
                 // Sing mode, glided in and out; switched off once fully back at 1.
                 vocalCut_.configure(static_cast<double>(rate_));
                 vocalCut_.process(proc_.data(), n, pb.vocals);
@@ -365,12 +368,14 @@ public:
     }
 
 private:
-    void configure(const SoundSettings& sound, int soundVersion) {
+    void configure(const SoundSettings& sound, int soundVersion, float vocals = 1.f) {
         seen_ = soundVersion;
+        chainVocals_ = vocals;
         const PlayerItem& item = src_->item();
         const float g = item.gainDb ? *item.gainDb : 0.f;
         SoundSettings s = sound;
         s.replayGainDb = sound.bitPerfect ? 0.f : g;
+        s.vocals = vocals;
         chain.configure(s, static_cast<double>(src_->rate()));
     }
 
@@ -485,6 +490,7 @@ private:
     std::unique_ptr<Resampler> resampler_;
     Stretch stretch_;
     VocalCut vocalCut_;
+    float chainVocals_ = 1.f;  // the vocals level the chain was set up with (for stems)
     bool vocalsOn_ = false;
     int vocalsFade_ = 0;  // blocks to keep going after sing mode ends, for the glide back
     bool stretchReady_ = false;

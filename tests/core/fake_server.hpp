@@ -77,6 +77,8 @@ struct FakeJellyfin : finstack::HttpTransport {
         {"pl-calm", {"Calm", {"e4:song-0303"}}}};
     int nextEntry = 10;
     bool analyzer = false;             // the server offers the music analyzer's results at /jellywave/
+    int spoken = 0;                    // lines the PC voice was asked to make
+    int stemsAsked = 0;                // Sing mode's PC vocals asked for
     int lrclibAsks = 0;                // requests that reached LRCLIB
     std::vector<finstack::HttpRequest> seen;
     std::mutex mutex;
@@ -163,6 +165,26 @@ struct FakeJellyfin : finstack::HttpTransport {
                 {"songs", {{"song-0101", {120, 0.5, 500, 10, 0}}, {"song-0102", {90, 0.3, 666, 20, 1}}}}}.dump());
             a.headers.emplace_back("ETag", "\"v1\"");
             return a;
+        }
+        // The PC companion's DJ voices.
+        if (path == "/jellywave/voice/voices") {
+            if (!analyzer) return reply(404, "");
+            return reply(200, finstack::Json{{"voices", {{{"id", "ava"}, {"name", "Ava"}, {"v", 3}}}}}.dump());
+        }
+        if (path == "/jellywave/voice/karaoke/stems" && m == "POST") {
+            if (!analyzer) return reply(404, "");
+            const bool first = r.body.find("song-0101") != std::string::npos && stemsAsked++ == 0;
+            if (first) return reply(200, finstack::Json{{"state", "working"}, {"progress", 0.4}}.dump());
+            const std::string id = r.body.find("song-0101") != std::string::npos ? "song-0101" : "other";
+            return reply(200, finstack::Json{{"state", "done"}, {"file", "file/" + id + ".wav"}}.dump());
+        }
+        if (path == "/jellywave/voice/speak" && m == "POST") {
+            if (!analyzer) return reply(404, "");
+            spoken++;
+            std::string wav = "RIFF";
+            wav += std::string("\x24\x00\x00\x00", 4) + "WAVEfmt " + std::string("\x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00", 20);
+            wav += "data" + std::string("\x04\x00\x00\x00\x00\x00\x00\x00", 8);
+            return reply(200, wav);
         }
         if (path == "/jellywave/waves-0123456789abcdef.bin") {
             std::string range;

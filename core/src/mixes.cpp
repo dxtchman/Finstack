@@ -13,6 +13,7 @@
 #include <unordered_map>
 
 #include "finstack/error.hpp"
+#include "genre_families.hpp"
 
 namespace finstack::mixes {
 namespace {
@@ -198,7 +199,7 @@ Taste Taste::build(const std::vector<Song>& songs, const std::vector<Listen>& li
         auto it = byId.find(id);
         if (it == byId.end()) continue;
         t.artist[it->second->artistKey] += v;
-        for (const auto& g : it->second->genres) t.genre[g] += v;
+        for (const auto& g : it->second->families) t.genre[g] += v;
     }
     for (const auto& [g, v] : t.genre)
         if (v > 0) positive += v;
@@ -214,8 +215,9 @@ double Taste::score(const Song& s) const {
     if (auto it = song.find(s.id); it != song.end()) x += squash(it->second) * 1.2;
     if (auto it = artist.find(s.artistKey); it != artist.end()) x += squash(it->second) * 0.8;
     double best = 0;
-    for (const auto& g : s.genres)
+    for (const auto& g : s.families)
         if (auto it = genre.find(g); it != genre.end()) best = std::max(best, it->second);
+    if (pickedArtists.count(s.pickKey)) x += 0.6;
     return x + squash(best) * 0.5;
 }
 
@@ -234,8 +236,10 @@ Json Taste::summary(const std::unordered_map<std::string, std::string>& artistNa
         a.push_back(Json{{"name", it != artistNames.end() ? it->second : artists[i].second},
                          {"share", artists[i].first / artists[0].first}});
     }
-    for (size_t i = 0; i < genres.size() && i < 8; i++)
-        g.push_back(Json{{"name", genres[i].second}, {"share", genres[i].first / genres[0].first}});
+    for (size_t i = 0; i < genres.size() && i < 8; i++) {
+        const auto* f = finstack::genres::family(genres[i].second);
+        g.push_back(Json{{"name", f ? f->name : genres[i].second}, {"share", genres[i].first / genres[0].first}});
+    }
     for (const auto& id : avoid) {
         auto it = songNames.find(id);
         out.push_back(Json{{"id", id}, {"name", it != songNames.end() ? it->second : id}});
@@ -260,7 +264,7 @@ std::vector<Mix> forYou(const std::vector<Song>& all, const Taste& taste, const 
     const auto add = [&](std::string id, std::string kind, std::string title, std::string subtitle,
                          const std::vector<const Song*>& list, size_t need) {
         if (list.size() < need) return;
-        Mix m{std::move(id), std::move(kind), std::move(title), std::move(subtitle), {}};
+        Mix m{std::move(id), std::move(kind), std::move(title), std::move(subtitle), {}, {}, {}};
         for (const Song* s : list) m.songIds.push_back(s->id);
         out.push_back(std::move(m));
     };
@@ -287,7 +291,7 @@ std::vector<Mix> forYou(const std::vector<Song>& all, const Taste& taste, const 
             if (it == byId.end()) continue;
             songW[l.songId]++;
             artistW[it->second->artistKey]++, aTotal++;
-            for (const auto& g : it->second->genres) genreW[g]++, gTotal++;
+            for (const auto& g : it->second->families) genreW[g]++, gTotal++;
             if (it->second->energy >= 0) eSum += it->second->energy, measured++;
         }
         double target = part->energy;
@@ -300,11 +304,11 @@ std::vector<Mix> forYou(const std::vector<Song>& all, const Taste& taste, const 
         for (const Song* s : songs) {
             double g = 0;
             bool word = false;
-            for (const auto& x : s->genres) {
+            for (const auto& x : s->families)
                 if (auto it = genreW.find(x); it != genreW.end()) g += it->second;
+            for (const auto& x : s->genres)
                 for (const auto& w : part->words)
                     if (x == w || x.find(w) != std::string::npos) word = true;
-            }
             double sc = u(rng) * 1.2 + (gTotal > 0 ? 6 * g / gTotal : 0) +
                         (aTotal > 0 && artistW.count(s->artistKey) ? 4 * artistW[s->artistKey] / aTotal : 0) +
                         (word ? 1.5 : 0) + (s->energy >= 0 ? 2 - 6 * std::fabs(s->energy - target) : 0) +
@@ -351,11 +355,29 @@ std::vector<Mix> forYou(const std::vector<Song>& all, const Taste& taste, const 
         add("onrepeat", "onrepeat", "On Repeat", "Songs you can't stop playing", list, 5);
     }
 
-    // Daily Mixes: your four most played genres, the songs you know with some you don't.
+    // Your Top Artists: the artists you picked when you started.
+    if (!taste.pickedArtists.empty()) {
+        std::vector<const Song*> pool;
+        for (const Song* s : songs)
+            if (taste.pickedArtists.count(s->pickKey)) pool.push_back(s);
+        auto list = spread(knownFirst(pool, seedFor(clock, "picks")), 4, 50);
+        std::string sub;
+        std::set<std::string> names;
+        for (const Song* s : list) {
+            if (names.size() == 3) break;
+            if (names.insert(s->artist).second) sub += (sub.empty() ? "" : ", ") + s->artist;
+        }
+        add("picks", "picks", "Your Top Artists", sub, list, 8);
+    }
+
+    // Daily Mixes: your four biggest genre families (the ones you picked first), the songs you know with some you
+    // don't.
     {
         std::map<std::string, double> genreScore;
         for (const Song* s : songs)
-            if (!s->genre.empty()) genreScore[s->genre] += 1 + 5.0 * s->plays;
+            if (!s->families.empty()) genreScore[s->families.front()] += 1 + 5.0 * s->plays;
+        for (const auto& g : taste.pickedGenres)
+            if (auto it = genreScore.find(g); it != genreScore.end()) it->second = it->second * 3 + 100;
         std::vector<std::pair<double, std::string>> top;
         for (const auto& [g, v] : genreScore) top.emplace_back(v, g);
         std::sort(top.rbegin(), top.rend());
@@ -363,7 +385,7 @@ std::vector<Mix> forYou(const std::vector<Song>& all, const Taste& taste, const 
         for (size_t i = 0; i < top.size() && made < 4; i++) {
             std::vector<const Song*> pool;
             for (const Song* s : songs)
-                if (s->genre == top[i].second) pool.push_back(s);
+                if (!s->families.empty() && s->families.front() == top[i].second) pool.push_back(s);
             if (pool.size() < 8) continue;
             auto list = spread(knownFirst(pool, seedFor(clock, "daily" + std::to_string(made))), 3, 40);
             std::string sub;
@@ -375,6 +397,42 @@ std::vector<Mix> forYou(const std::vector<Song>& all, const Taste& taste, const 
             const size_t before = out.size();
             add("daily" + std::to_string(made + 1), "daily", "Daily Mix " + std::to_string(made + 1), sub, list, 8);
             if (out.size() > before) made++;
+        }
+    }
+
+    // A mix for each genre you picked (up to four): your picked artists' songs, then the ones you know.
+    {
+        int made = 0;
+        for (const auto& g : taste.pickedGenres) {
+            if (made == 4) break;
+            const auto* f = finstack::genres::family(g);
+            if (!f) continue;
+            std::vector<const Song*> picked, rest, favs;
+            for (const Song* s : songs) {
+                if (std::find(s->families.begin(), s->families.end(), g) == s->families.end()) continue;
+                (taste.pickedArtists.count(s->pickKey) ? picked : s->favorite ? favs : rest).push_back(s);
+            }
+            if (picked.size() + rest.size() + favs.size() < 15) continue;
+            const uint32_t seed = seedFor(clock, "genre_" + g);
+            shuffle(picked, seed);
+            shuffle(favs, seed + 2);
+            std::vector<const Song*> others = knownFirst(rest, seed + 1);
+            // Taking turns: one of your picked artists', a favourite, then two of the rest.
+            std::vector<const Song*> list;
+            size_t pi = 0, fi = 0, oi = 0;
+            while (list.size() < 120 && (pi < picked.size() || fi < favs.size() || oi < others.size())) {
+                if (pi < picked.size()) list.push_back(picked[pi++]);
+                if (fi < favs.size()) list.push_back(favs[fi++]);
+                for (int k = 0; k < 2 && oi < others.size(); k++) list.push_back(others[oi++]);
+            }
+            auto spreadList = spread(list, 3, 50);
+            const size_t before = out.size();
+            add("genre_" + g, "genre", f->name + " Mix", "From the genres you picked", spreadList, 10);
+            if (out.size() > before) {
+                out.back().c1 = finstack::genres::colour(f->c1);
+                out.back().c2 = finstack::genres::colour(f->c2);
+                made++;
+            }
         }
     }
 
@@ -446,7 +504,9 @@ std::vector<std::string> radio(const std::vector<Song>& all, const Taste& taste,
         if (&s == seed || taste.avoided(s)) continue;
         double sc = u(rng);
         if (s.artistKey == seed->artistKey) sc += 3;
-        if (!seed->genre.empty() && s.genre == seed->genre) sc += 3;
+        if (!seed->families.empty() && !s.families.empty() && s.families.front() == seed->families.front()) sc += 3;
+        else if (!seed->genre.empty() && s.genre == seed->genre) sc += 2;
+        if (taste.pickedArtists.count(s.pickKey)) sc += 0.5;
         if (!seed->albumId.empty() && s.albumId == seed->albumId) sc += 0.5;
         if (s.year > 0 && seed->year > 0 && std::abs(s.year - seed->year) <= 5) sc += 1;
         if (s.energy >= 0 && seed->energy >= 0) {

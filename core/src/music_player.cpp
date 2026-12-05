@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <deque>
 #include <optional>
+#include <set>
 
 #include "finstack/error.hpp"
 #include "finstack/log.hpp"
@@ -52,6 +53,7 @@ MusicSettings MusicSettings::fromJson(const Json& j) {
     s.automixBeats = static_cast<int>(num(j, "automixBeats", 16));
     if (s.automixBeats != 8 && s.automixBeats != 32) s.automixBeats = 16;
     s.automixStyle = str(j, "automixStyle");
+    s.djVoice = str(j, "djVoice");
     if (s.automixStyle != "blend" && s.automixStyle != "bassswap" && s.automixStyle != "filter" && s.automixStyle != "echo")
         s.automixStyle = "mix";
     s.leveling = str(j, "leveling");
@@ -73,6 +75,7 @@ Json MusicSettings::toJson() const {
                 {"automix", automix},
                 {"automixBeats", automixBeats},
                 {"automixStyle", automixStyle},
+                {"djVoice", djVoice},
                 {"leveling", leveling},
                 {"volume", volume},
                 {"sound", sound},
@@ -203,6 +206,29 @@ struct MusicPlayer::Impl {
     bool dj = false;
     bool ducked = false;
     int djSaid = 0;  // lines so far this set, to vary what's said
+    // The line for the song lined up next, being made in the PC voice ahead of time.
+    struct DjLine {
+        std::string entryId, text;
+        std::mutex m;
+        bool done = false;
+        std::string wav;
+    };
+    std::shared_ptr<DjLine> djNext;
+
+    // Sing mode's vocals split on the PC (4-channel stems), by song id; asked for while singing.
+    struct Stems {
+        std::string url;
+        Headers headers;
+    };
+    std::map<std::string, Stems> stemsReady;
+    std::set<std::string> stemsGaveUp;      // songs the PC can't do
+    std::set<std::string> stemsPlaying;     // queue entries playing their stems
+    std::string stemsAsking;                // the song being asked about
+    bool stemsAskingNext = false;
+    bool stemsBusy = false;                 // a request is out
+    bool stemsBroken = false;               // the stems wouldn't play on this phone: the on-phone filter from now on
+    Clock::time_point stemsNextAsk{}, stemsStarted{};
+    std::string singStatus;
     std::optional<Clock::time_point> seekStarted;  // until the sound comes back (for the log)
     bool seekSawBuffering = false;
     static constexpr int kFadeMs = 30000;
@@ -240,6 +266,42 @@ struct MusicPlayer::Impl {
                     sonica::Decoder::Options o;
                     o.quickProbe = true;
                     return sonica::Decoder::open(std::make_unique<StreamReader>(std::move(stream)), o, error);
+                }
+                // Sing mode's PC vocals: the PC's 4-channel file instead of the song.
+                std::optional<Stems> stems;
+                {
+                    std::lock_guard<std::mutex> g(m);
+                    if (auto ready = stemsReady.find(itemId); ready != stemsReady.end() && vocals < 0.999f && !stemsBroken)
+                        stems = ready->second;
+                }
+                if (stems) {
+                    auto stream = host.openStream(stems->url, stems->headers);
+                    std::unique_ptr<sonica::Decoder> d;
+                    if (stream->open()) {
+                        sonica::Decoder::Options o;
+                        o.startMs = startMs;
+                        o.fastSeek = true;
+                        o.quickProbe = true;
+                        o.stems = true;
+                        d = sonica::Decoder::open(std::make_unique<StreamReader>(std::move(stream)), o, error);
+                    }
+                    std::lock_guard<std::mutex> g(m);
+                    if (d && d->channels() == 4) {
+                        stemsPlaying.insert(entryId);
+                        sessions[entryId] = Played{accountId, itemId, "", "", PlayMethod::DirectStream, runtime};
+                        log::info("music", "Sing mode: playing " + itemId + " with the PC vocals");
+                        return d;
+                    }
+                    // Back to the song itself, with the on-phone filter.
+                    log::warn("music", "Sing mode: the PC vocals for " + itemId + " didn't play; using the on-phone filter");
+                    stemsBroken = true;
+                    stemsReady.erase(itemId);
+                    singStatus = "Sing mode isn't available on this song (PC vocals didn't play on this phone)";
+                    if (error) error->clear();
+                }
+                {
+                    std::lock_guard<std::mutex> g(m);
+                    stemsPlaying.erase(entryId);
                 }
                 const auto t0 = Clock::now();
                 std::optional<PlaybackInfo> quick = host.quickStream ? host.quickStream(accountId, itemId) : std::nullopt;
@@ -308,6 +370,33 @@ struct MusicPlayer::Impl {
         auto plan = sonica::automix::plan(o, beatOf(*cur), beatOf(*next), pos, dur, sameAlbum, false, picker,
                                           runtimeOf(next->song));
         player->setNext(itemFor(*next), plan);
+        if (dj) prepareDjLineLocked(*cur, *next);
+    }
+
+    /** Works out what the DJ will say as the next song starts, and has the PC voice make it meanwhile. */
+    void prepareDjLineLocked(const MusicQueue::Entry& cur, const MusicQueue::Entry& next) {
+        if (djNext && djNext->entryId == next.id) return;
+        auto line = std::make_shared<DjLine>();
+        line->entryId = next.id;
+        line->text = djLine(&cur, next);
+        djNext = line;
+        if (settings.djVoice.empty() || !host.djVoice) {
+            line->done = true;
+            return;
+        }
+        const std::string accountId = str(next.song, "accountId");
+        auto make = host.djVoice;
+        std::thread([line, make, accountId] {
+            std::string wav;
+            try {
+                wav = make(accountId, line->text);
+            } catch (const std::exception& e) {
+                log::warn("music", std::string("The PC voice couldn't make the DJ's line: ") + e.what());
+            }
+            std::lock_guard<std::mutex> g(line->m);
+            line->wav = wav;
+            line->done = true;
+        }).detach();
     }
 
     void startCurrentLocked(int64_t ms, bool autoPlay = true) {
@@ -362,6 +451,7 @@ struct MusicPlayer::Impl {
             j["sleep"] = nullptr;
         }
         j["vocals"] = vocals;
+        if (vocals < 0.999f && !singStatus.empty()) j["singStatus"] = singStatus;
         j["dj"] = dj;
         j["speed"] = settings.speed;
         j["pitch"] = settings.pitch;
@@ -397,7 +487,20 @@ struct MusicPlayer::Impl {
             if (dj && host.emit) {
                 const MusicQueue::Entry* before = queue.current();
                 const MusicQueue::Entry* now = queue.find(e.key);
-                if (now) host.emit("music.dj.say", Json{{"text", djLine(before, *now)}});
+                if (now) {
+                    // The line made ahead in the PC voice when it's ready; else the phone says it.
+                    Json say{{"text", ""}};
+                    if (djNext && djNext->entryId == e.key) {
+                        std::lock_guard<std::mutex> lg(djNext->m);
+                        say["text"] = djNext->text;
+                        if (djNext->done && !djNext->wav.empty()) say["wav"] = djNext->wav;
+                        else if (!settings.djVoice.empty()) log::info("music", "The PC voice wasn't ready in time: the phone says the DJ's line");
+                    } else {
+                        say["text"] = djLine(before, *now);
+                    }
+                    djNext.reset();
+                    host.emit("music.dj.say", say);
+                }
             }
             // The one before played to its end.
             if (!reportedEntry.empty() && reportedEntry != e.key) finished[reportedEntry] = true;
@@ -577,7 +680,86 @@ struct MusicPlayer::Impl {
             lastBuffering = s.buffering;
             emitState();
         }
+        if (auto j = stemsTickLocked(now)) jobs.push_back(std::move(j));
         return jobs;
+    }
+
+    /**
+     * Sing mode's PC vocals: while singing, asks the PC for the playing song's stems (then the next song's), every
+     * two seconds while it works, for up to four minutes; once ready, the song carries on from the same spot with
+     * them. Until then, and when the PC is off, the on-phone filter does it.
+     */
+    Job stemsTickLocked(Clock::time_point now) {
+        const MusicQueue::Entry* cur = queue.current();
+        if (vocals >= 0.999f || !cur || !loaded || !host.stems || stemsBusy) return {};
+        if (cur->song.contains("streamUrl")) return {};  // radio
+        const std::string curId = str(cur->song, "id");
+        // Ready: swap it in where the song is.
+        if (stemsReady.count(curId) && !stemsPlaying.count(cur->id) && !stemsBroken) {
+            const sonica::PlayerStatus st = player->status();
+            log::info("music", "Sing mode: the PC vocals are ready for " + curId);
+            startCurrentLocked(st.key == cur->id ? st.positionMs : 0, st.playing);
+            setNextLocked();
+            singStatus = "PC vocals ✓";
+            emitState();
+            return {};
+        }
+        if (stemsBroken) return {};
+        // What to ask about: the playing song, else the next one ahead of time.
+        std::string want;
+        bool soon = false;
+        if (!stemsReady.count(curId) && !stemsGaveUp.count(curId)) want = curId;
+        else if (const MusicQueue::Entry* next = queue.peekNext()) {
+            const std::string nextId = str(next->song, "id");
+            if (!next->song.contains("streamUrl") && !stemsReady.count(nextId) && !stemsGaveUp.count(nextId)) want = nextId, soon = true;
+        }
+        if (want.empty() || now < stemsNextAsk) return {};
+        if (want != stemsAsking) {
+            stemsAsking = want;
+            stemsAskingNext = soon;
+            stemsStarted = now;
+            if (!soon) singStatus = "Getting this song ready for Sing mode… about 30 seconds";
+        }
+        if (now - stemsStarted > std::chrono::minutes(4)) {
+            stemsGaveUp.insert(want);
+            if (!soon) singStatus = "Basic vocal filter (PC vocals took too long for this song)";
+            emitState();
+            return {};
+        }
+        stemsBusy = true;
+        const std::string accountId = str(soon ? queue.peekNext()->song : cur->song, "accountId");
+        return [this, accountId, want, soon] {
+            Json r;
+            try {
+                r = host.stems(accountId, want, soon);
+            } catch (const std::exception& e) {
+                r = Json{{"state", "error"}, {"why", e.what()}};
+            }
+            std::lock_guard<std::mutex> g(m);
+            stemsBusy = false;
+            stemsNextAsk = Clock::now() + std::chrono::seconds(2);
+            const std::string state = r.value("state", std::string("error"));
+            if (state == "done" && !r.value("url", std::string()).empty()) {
+                Stems st;
+                st.url = r.value("url", std::string());
+                for (const auto& h : r.value("headers", Json::array()))
+                    if (h.is_array() && h.size() == 2) st.headers.emplace_back(h[0].get<std::string>(), h[1].get<std::string>());
+                stemsReady[want] = std::move(st);
+                stemsNextAsk = Clock::now();
+            } else if (state == "error") {
+                stemsGaveUp.insert(want);
+                if (!soon) singStatus = r.value("why", std::string()).find("isn't answering") != std::string::npos
+                                            ? "Sing mode needs your PC (it isn't reachable)"
+                                            : "Basic vocal filter (PC vocals unavailable for this song)";
+                // A PC that's off: don't ask about the next songs for a few minutes either.
+                if (r.value("down", false)) stemsNextAsk = Clock::now() + std::chrono::minutes(5);
+            } else if (!soon) {
+                const int pct = static_cast<int>(r.value("progress", 0.0) * 100);
+                singStatus = "Getting this song ready for Sing mode… " + std::to_string(std::clamp(pct, 0, 99)) + "%";
+            }
+            emitState();
+            tickCv.notify_all();
+        };
     }
 
     void tickLoop() {
@@ -840,8 +1022,20 @@ void MusicPlayer::setDuck(bool on) {
 void MusicPlayer::setVocals(float level) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
+    const bool was = i.vocals < 0.999f;
     i.vocals = std::clamp(level, 0.f, 1.f);
     i.player->setVocals(i.vocals);
+    if (was && i.vocals >= 0.999f) i.singStatus.clear();
+    // Sing mode off while the PC vocals play: the song itself again, from the same spot (the stems would keep the
+    // vocals level they were mixed at).
+    if (i.vocals >= 0.999f) {
+        const MusicQueue::Entry* cur = i.queue.current();
+        if (cur && i.loaded && i.stemsPlaying.count(cur->id)) {
+            const sonica::PlayerStatus st = i.player->status();
+            i.startCurrentLocked(st.key == cur->id ? st.positionMs : 0, st.playing);
+            i.setNextLocked();
+        }
+    }
     i.emitState();
 }
 

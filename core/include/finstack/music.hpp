@@ -12,6 +12,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "finstack/connector.hpp"
@@ -21,6 +22,7 @@
 #include "finstack/stream.hpp"
 
 namespace finstack {
+namespace taste_picker { struct Song; }
 
 // What a song needs to be listed, queued and played: the item JSON, trimmed.
 Json songJson(const MediaItem& song);
@@ -107,6 +109,15 @@ public:
 
     // The analyzer's analysis.json for this account's server, replacing what was kept. Returns how many songs.
     int storeAnalysis(const std::string& accountId, const Json& analysis);
+    // Sorts every song (and album) into its genre families. Runs after each sync.
+    void classifyFamilies(const std::string& accountId);
+    // How well known each artist is, keyed by taste_picker::normName (the analyzer's Deezer fans).
+    std::unordered_map<std::string, int> fans(const std::string& accountId);
+    // The first-run picker's library: every artist with song counts by family.
+    void pickerInputs(const std::string& accountId, std::vector<taste_picker::Song>& out);
+    // Artist pictures by taste_picker::normName, and album pictures by album id, for the picker.
+    std::unordered_map<std::string, std::string> artistImages(const std::string& accountId);
+    std::string albumImage(const std::string& accountId, const std::string& albumId);
     // Where this song's waveform is in the analyzer's waves file (a record number), or -1.
     int waveRecord(const std::string& accountId, const std::string& songId);
     // A waveform kept from earlier (140 values, 0.04 to 1), or empty.
@@ -208,6 +219,7 @@ struct MusicSettings {
     bool automix = false;            // always blend, fitted to each change
     int automixBeats = 16;           // a beat-matched blend's length: 8, 16 or 32 beats
     std::string automixStyle = "mix";  // "mix" (the best for each change), "blend", "bassswap", "filter", "echo"
+    std::string djVoice;             // the PC voice the DJ speaks with (the companion's voice id); "" = the phone's
     std::string leveling = "track";   // "off", "track" (the server's per-song gain)
     float volume = 1.f;
     // Playback: speed (0.5..3) and pitch (0.5..2) set apart, 1 = as recorded; skipping long silences.
@@ -248,6 +260,13 @@ struct MusicHost {
     // Every song heard, played through or not: how far it got, of how long (for the listening log).
     std::function<void(const std::string& accountId, const std::string& itemId, int64_t playedMs, int64_t durationMs,
                        bool finished)> listened;
+    // One of the DJ's lines in the PC voice (made by the companion on the server), as a WAV file on the phone; ""
+    // when there's no PC voice or it couldn't make it. Blocking (it can take a while): called off the player's lock.
+    std::function<std::string(const std::string& accountId, const std::string& text)> djVoice;
+    // Sing mode's PC vocals: asks the PC companion to split a song into music and vocals (one 4-channel file).
+    // Answers {"state": "working", "progress": 0–1} while it works, {"state": "done", "url", "headers"} when ready,
+    // or {"state": "error"} (not on the server, the PC off, failed). One quick request: the player asks again.
+    std::function<Json(const std::string& accountId, const std::string& itemId, bool soon)> stems;
 };
 
 class MusicPlayer {

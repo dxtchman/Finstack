@@ -32,16 +32,15 @@ Rules for the port:
    - Smart lists: Favorites, Recently added, Recently played, Most played, Downloaded.
    - Favorites both ways, plays reported to the server.
    - The Music tab usable while the library copies.
-3. **Now playing as Sonica has it** (built: the cover's colours, swipe the cover or mini player, synced lyrics with
-   tap-to-seek, the analyzer's waveform. On the phone, the colours, lyrics and playback work; the waveform didn't
-   show yet, and its log line says why).
+3. **Now playing as Sonica has it** (done: the cover's colours, swipe the cover or mini player, synced lyrics with
+   tap-to-seek and the analyzer's waveform all work on the phone).
    - Tinted by the album art (the colour is picked in the core).
    - Swipe to change songs.
    - Synced lyrics: the server's first, then LRCLIB, with tap-to-seek.
    - The waveform seek bar, read from the analyzer's `analysis.json` and waves file, else measured on the phone.
 4. **Playback** (built: speed and pitch, skip silence, the sleep timer, mobile data quality; not tried on the phone yet). Speed and pitch, skip silence, the sleep timer (fade out, or stop at the end of the song), a
    separate stream quality on mobile data.
-5. **Sound** (built: EQ with 10, 15 and 31 bands, presets and your own, the curve, Prevent clipping, AutoEQ headphone correction, sing mode's on-device vocal cut; Sidecar's stems and Room Tune still to come; not tried on the phone yet).
+5. **Sound** (built: EQ with 10, 15 and 31 bands, presets and your own, the curve, Prevent clipping, AutoEQ headphone correction, Room Tune for speakers, sing mode's on-device vocal cut and the PC's vocals (stems from the companion behind the server); not tried on the phone yet).
    - EQ with 10, 15 and 31 bands, presets and your own (the DSP is already in `core/audio`; this is settings and
      screens).
    - Prevent clipping and the limiter.
@@ -49,14 +48,14 @@ Rules for the port:
    - Karaoke: the on-device vocal cut, then Sidecar's stems.
    - Room Tune: the phone records, the core measures.
 6. **For You** (built: the taste model from the listening log, daylist, On Repeat, Daily Mixes, Rediscover, Fresh
-   Finds, Liked, ten moods, decades, song radio, Instant mix, the taste page, block; Sonica's genre families and the
-   first-run artist picker still to come).
+   Finds, Liked, ten moods, decades, song radio, Instant mix, the taste page, block, Sonica's genre families (the
+   Genres list and every mix) and the first-run genre and artist picker, whose picks carry over from the Sonica app).
    - The listening log and taste model.
    - The daylist, mood mixes, song radio, Instant mix and the taste page.
    - Block and dislike, honoured by every mix.
 7. **Automix and the DJ** (built: blends on the analyzer's beats with the new song at the old one's tempo, styles
-   and lengths; the DJ plays a daylist set and talks between songs with the phone's own speech. Sidecar's DJ voices
-   still to come).
+   and lengths; the DJ plays a daylist set and talks between songs, in a natural voice from the PC companion when one
+   is chosen, else the phone's own speech).
    - Beat analysis (read from the analyzer, else measured on the phone) and beat-matched blends in the player.
    - The DJ Deck and DJ voices through Sidecar.
 8. **The rest of Sonica.** Stats and Wrapped; importing history, liked songs and playlists from other apps;
@@ -80,7 +79,11 @@ From trying it on the phone (December 2026), to fit in between the steps above:
 - The spinning disc and the visualizer on now playing (done: tap the cover).
 - Internet radio (done: radio-browser.info, in the Music tab).
 - In the Glass theme, Movies/TV, Music, Profile and the player should look more like Apple's frosted glass (first pass
-  done: frosted bar and mini player, translucent cards and chips, the player over its blurred cover).
+  done: frosted bar and mini player, translucent cards, chips, search box and Profile cards, the player over its
+  blurred cover).
+- Swipe between the Music tab's sections (For You, Albums, …) as in Sonica (done).
+- Swipe the mini player down to hide it, and tuck the tab bar away (swipe it down or tap its handle); a small pill at
+  the bottom brings them back (done).
 
 Phase 2 is done when one phone plays from Jellyfin, Plex and Navidrome in one session and the Music tab does
 everything the Sonica app does.

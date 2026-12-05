@@ -3,7 +3,9 @@
 // Endpoints: the Jellyfin 10.9+ names first (/Items?userId=, /UserItems/Resume, ...). Where a server answers 404,
 // the older /Users/{userId}/... form is tried, so 10.8 servers keep working.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cctype>
 #include <cmath>
 #include <functional>
@@ -656,13 +658,58 @@ public:
         }
     }
 
-    HttpResponse companion(const Session& session, const std::string& path, const Headers& extra) override {
+    HttpResponse companion(const Session& session, const std::string& path, const Headers& extra,
+                           const std::string& method, const std::string& body, int timeoutMs) override {
         HttpRequest req;
+        req.method = method;
         req.url = joinUrl(session.server.url, path);
         req.headers = authHeaders(session.server.kind, session.token);
         for (const auto& h : extra) req.headers.push_back(h);
-        req.timeoutMs = kLeanTimeoutMs;
+        if (!body.empty()) {
+            req.body = body;
+            req.headers.emplace_back("Content-Type", "application/json");
+        }
+        req.timeoutMs = timeoutMs > 0 ? timeoutMs : kLeanTimeoutMs;
         return http_.send(req);
+    }
+
+    Headers companionHeaders(const Session& session) override { return authHeaders(session.server.kind, session.token); }
+
+    // The Sonica app's place for its settings: display preferences named "jellywave", so picks made there carry over.
+    std::string prefsPath(const Session& session) const {
+        return "/DisplayPreferences/jellywave" + Query().add("userId", session.userId).add("client", "jellywave").str();
+    }
+
+    std::optional<std::string> serverPref(const Session& session, const std::string& key) override {
+        HttpResponse r = send(session, "GET", prefsPath(session));
+        if (!r.ok()) return std::nullopt;
+        try {
+            const Json j = Json::parse(r.body);
+            auto c = j.find("CustomPrefs");
+            if (c == j.end() || !c->is_object()) return std::nullopt;
+            auto v = c->find(key);
+            if (v == c->end() || !v->is_string()) return std::nullopt;
+            return v->get<std::string>();
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    }
+
+    void setServerPref(const Session& session, const std::string& key, const std::string& value) override {
+        HttpResponse r = send(session, "GET", prefsPath(session));
+        Json j = Json::object();
+        if (r.ok()) {
+            try {
+                j = Json::parse(r.body);
+            } catch (const std::exception&) {
+            }
+        }
+        if (!j.is_object()) j = Json::object();
+        if (!j.contains("CustomPrefs") || !j["CustomPrefs"].is_object()) j["CustomPrefs"] = Json::object();
+        j["CustomPrefs"][key] = value;
+        if (str(j, "Client").empty()) j["Client"] = "jellywave";
+        if (session.server.kind == ServerKind::Emby && str(j, "Id").empty()) j["Id"] = "jellywave";
+        check(send(session, "POST", prefsPath(session), j.dump()), "saving your picks");
     }
 
     // ---------------------------------------------------------------- playback
@@ -742,6 +789,13 @@ public:
         info.mediaSourceId = itemId;
         info.method = PlayMethod::DirectPlay;
         info.headers = authHeaders(session.server.kind, session.token);
+        // Without the server's answer there's no play session from it: one of our own, so its reports hang together.
+        static std::atomic<uint64_t> counter{0};
+        char sid[40];
+        std::snprintf(sid, sizeof sid, "fs%016llx%08llx",
+                      static_cast<unsigned long long>(std::chrono::system_clock::now().time_since_epoch().count()),
+                      static_cast<unsigned long long>(++counter));
+        info.playSessionId = sid;
         Query q;
         q.flag("static", true).add("mediaSourceId", itemId).add("deviceId", id_.deviceId);
         info.url = joinUrl(session.server.url, "/Audio/" + urlEncode(itemId) + "/stream" + q.str());

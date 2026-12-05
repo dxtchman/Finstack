@@ -5,13 +5,23 @@
 #include <unordered_map>
 #include <random>
 #include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <ctime>
+#include <map>
 
 #include "finstack/core.hpp"
 #include "finstack/error.hpp"
 #include "finstack/log.hpp"
+#include "finstack/url.hpp"
 #include "autoeq.hpp"
 #include "lyrics.hpp"
 #include "mixes.hpp"
+#include "genre_families.hpp"
+#include "taste_picker.hpp"
+#include "room_tune.hpp"
+#include "base64.hpp"
 #include "radio.hpp"
 #include "sonica/dsp/eq_math.hpp"
 #include "sound.hpp"
@@ -19,6 +29,26 @@
 #include "params.hpp"
 
 namespace finstack {
+namespace {
+std::string fnvHex(const std::string& s) {
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
+    char buf[20];
+    std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(h));
+    return buf;
+}
+
+// The first-run picker's picks, for the taste model and the mixes.
+void applyPicks(mixes::Taste& taste, const Json& picks) {
+    if (!picks.is_object()) return;
+    for (const auto& g : picks.value("genres", Json::array()))
+        if (g.is_string()) taste.pickedGenres.push_back(g.get<std::string>());
+    for (const auto& a : picks.value("artists", Json::array()))
+        if (a.is_string())
+            if (std::string k = taste_picker::normName(a.get<std::string>()); !k.empty()) taste.pickedArtists.insert(k);
+}
+} // namespace
+
 
 using namespace params;
 
@@ -74,6 +104,37 @@ MusicPlayer& Core::musicPlayer() {
         };
         host.openStream = [this](const std::string& url, const Headers& headers) { return openStream(url, headers); };
         host.emit = [this](const std::string& type, const Json& data) { emit(type, data); };
+        host.stems = [this](const std::string& accountId, const std::string& itemId, bool soon) -> Json {
+            Open o = open(accountId);
+            Json body{{"item", itemId}};
+            if (soon) body["soon"] = true;
+            HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/karaoke/stems", {}, "POST", body.dump(), 20000);
+            if (r.status == 502 || r.status == 503 || r.status == 504 || r.status == 0)
+                return Json{{"state", "error"}, {"why", "your PC isn't answering"}, {"down", true}};
+            if (!r.ok()) return Json{{"state", "error"}, {"why", "HTTP " + std::to_string(r.status)}};
+            Json j;
+            try {
+                j = Json::parse(r.body);
+            } catch (const std::exception&) {
+                return Json{{"state", "error"}, {"why", "an answer that couldn't be read"}};
+            }
+            const std::string state = j.value("state", std::string());
+            if (state == "done") {
+                const std::string file = j.value("file", std::string());
+                if (file.empty() || file.find("..") != std::string::npos) return Json{{"state", "error"}};
+                Json headers = Json::array();
+                for (const auto& [k, v] : o.connector->companionHeaders(o.session)) headers.push_back(Json::array({k, v}));
+                return Json{{"state", "done"}, {"url", joinUrl(o.session.server.url, "/jellywave/voice/karaoke/" + file)},
+                            {"headers", headers}};
+            }
+            if (state == "error") return Json{{"state", "error"}};
+            return Json{{"state", "working"}, {"progress", j.value("progress", 0.0)}};
+        };
+        host.djVoice = [this](const std::string& accountId, const std::string& text) {
+            const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+            if (s.djVoice.empty()) return std::string();
+            return pcVoiceLine(accountId, s.djVoice, text, 75000);
+        };
         host.saveQueue = [this](const Json& saved) {
             try {
                 setSetting(kQueueKey, saved);
@@ -192,7 +253,8 @@ void Core::registerMusicCommands() {
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
         const auto clock = mixes::Clock::now();
-        const auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
         Json cards = Json::array();
         Json all = Json::object();
         for (const auto& m : mixes::forYou(in.songs, taste, in.listens, in.recent, clock)) {
@@ -201,8 +263,10 @@ void Core::registerMusicCommands() {
             Json covers = Json::array();
             for (const auto& s : musicLibrary_->songsById(accountId, first))
                 if (auto im = s.value("images", Json::object()).value("primary", std::string()); !im.empty()) covers.push_back(im);
-            cards.push_back(Json{{"id", m.id}, {"kind", m.kind}, {"title", m.title}, {"subtitle", m.subtitle},
-                                 {"count", static_cast<int64_t>(m.songIds.size())}, {"covers", covers}});
+            Json card{{"id", m.id}, {"kind", m.kind}, {"title", m.title}, {"subtitle", m.subtitle},
+                      {"count", static_cast<int64_t>(m.songIds.size())}, {"covers", covers}};
+            if (!m.c1.empty()) card["c1"] = m.c1, card["c2"] = m.c2;
+            cards.push_back(std::move(card));
             all[m.id] = m.songIds;
         }
         // Kept so music.mix plays exactly what the card showed.
@@ -221,7 +285,8 @@ void Core::registerMusicCommands() {
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
         const auto clock = mixes::Clock::now();
-        const auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
         const auto ids = mixes::radio(in.songs, taste, requireString(p, "id"), std::random_device{}());
         return Json{{"songs", musicLibrary_->songsById(accountId, ids)}};
     };
@@ -239,13 +304,127 @@ void Core::registerMusicCommands() {
         const std::string accountId = requireString(p, "accountId");
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
-        const auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
         std::unordered_map<std::string, std::string> artistNames, songNames;
         for (const auto& s : in.songs) {
             artistNames.emplace(s.artistKey, s.artist);
             if (taste.avoid.count(s.id)) songNames[s.id] = s.name + " · " + s.artist;
         }
         return taste.summary(artistNames, songNames);
+    };
+    // ---- the first-run picker: favourite genres, then artists (Sonica keeps the picks on the server as sonicaTaste)
+    commands_["music.taste.picks"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string key = "music.taste.picks." + accountId;
+        Json picks = getSetting(key, Json());
+        // Not picked on this device: maybe already picked on another (or in the Sonica app).
+        if (picks.is_null() && optBool(p, "check", false)) {
+            try {
+                Open o = open(accountId);
+                if (auto saved = o.connector->serverPref(o.session, "sonicaTaste")) {
+                    Json j = Json::parse(*saved);
+                    if (j.is_object()) {
+                        setSetting(key, j);
+                        picks = j;
+                        log::info("music", "Your genre and artist picks came from the server");
+                    }
+                }
+            } catch (const std::exception& e) {
+                log::debug("music", std::string("Couldn't check the server for picks: ") + e.what());
+            }
+        }
+        Json genresOut = Json::array(), artistsOut = Json::array();
+        std::string names;
+        if (picks.is_object()) {
+            for (const auto& g : picks.value("genres", Json::array()))
+                if (g.is_string())
+                    if (const auto* f = genres::family(g.get<std::string>())) {
+                        genresOut.push_back(Json{{"id", f->id}, {"name", f->name}, {"c1", genres::colour(f->c1)}, {"c2", genres::colour(f->c2)}});
+                        names += (names.empty() ? "" : ", ") + f->name;
+                    }
+            for (const auto& a : picks.value("artists", Json::array()))
+                if (a.is_string()) artistsOut.push_back(a);
+        }
+        std::string describe;
+        if (genresOut.empty() && artistsOut.empty()) describe = "Not picked yet. Tap to pick your favorite genres and artists.";
+        else {
+            const size_t n = artistsOut.size();
+            describe = names + (names.empty() ? "" : " • ") + (n == 1 ? "1 artist" : std::to_string(n) + " artists");
+        }
+        return Json{{"asked", picks.is_object()}, {"genres", genresOut}, {"artists", artistsOut}, {"describe", describe}};
+    };
+    commands_["music.taste.picker"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        std::vector<taste_picker::Song> songs;
+        musicLibrary_->pickerInputs(accountId, songs);
+        const auto artists = taste_picker::artists(songs, musicLibrary_->fans(accountId));
+        const auto images = musicLibrary_->artistImages(accountId);
+        std::map<std::string, std::string> albumImages;
+        const auto imageOf = [&](const taste_picker::Artist& a) {
+            if (auto it = images.find(a.key); it != images.end()) return it->second;
+            auto it = albumImages.find(a.albumId);
+            if (it == albumImages.end()) it = albumImages.emplace(a.albumId, musicLibrary_->albumImage(accountId, a.albumId)).first;
+            return it->second;
+        };
+        const auto artistJson = [&](const taste_picker::Artist* a) {
+            const auto* f = genres::family(a->mainFamily());
+            return Json{{"name", a->name}, {"key", a->key}, {"songs", a->songs}, {"image", imageOf(*a)},
+                        {"genre", f ? f->name : ""}};
+        };
+        std::vector<std::string> picked;
+        for (const auto& g : p.value("genres", Json::array()))
+            if (g.is_string()) picked.push_back(g.get<std::string>());
+        const std::string query = optString(p, "query");
+        std::vector<const taste_picker::Artist*> list =
+            !query.empty()    ? taste_picker::searchArtists(artists, query)
+            : !picked.empty() ? taste_picker::artistChoices(artists, picked)
+                              : taste_picker::topArtists(artists);
+        Json artistsOut = Json::array();
+        for (const auto* a : list) artistsOut.push_back(artistJson(a));
+        Json genresOut = Json::array();
+        if (optBool(p, "withGenres", true)) {
+            for (const auto& c : taste_picker::genreChoices(artists)) {
+                const auto* f = genres::family(c.family);
+                Json who = Json::array(), pics = Json::array();
+                for (size_t i = 0; i < c.artists.size() && i < 4; i++) {
+                    who.push_back(c.artists[i]->name);
+                    if (auto im = imageOf(*c.artists[i]); !im.empty()) pics.push_back(im);
+                }
+                genresOut.push_back(Json{{"id", f->id}, {"name", f->name}, {"c1", genres::colour(f->c1)},
+                                         {"c2", genres::colour(f->c2)}, {"songs", c.songs},
+                                         {"artistCount", static_cast<int64_t>(c.artists.size())}, {"artists", who},
+                                         {"images", pics}});
+            }
+        }
+        return Json{{"genres", genresOut}, {"artists", artistsOut}};
+    };
+    commands_["music.taste.pick"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string key = "music.taste.picks." + accountId;
+        Json picks;
+        if (optBool(p, "skip", false)) {
+            // Skipping the first time counts as done, with nothing picked; skipping a change keeps the old picks.
+            if (!getSetting(key, Json()).is_null()) return Json::object();
+            picks = Json{{"genres", Json::array()}, {"artists", Json::array()}, {"skipped", true}};
+        } else {
+            Json g = Json::array(), a = Json::array();
+            for (const auto& x : p.value("genres", Json::array()))
+                if (x.is_string() && genres::family(x.get<std::string>())) g.push_back(x);
+            for (const auto& x : p.value("artists", Json::array()))
+                if (x.is_string() && !x.get<std::string>().empty()) a.push_back(x);
+            picks = Json{{"genres", g}, {"artists", a}, {"skipped", false}};
+        }
+        picks["at"] = static_cast<int64_t>(std::time(nullptr));
+        setSetting(key, picks);
+        // On the server too, so the picks follow you (best effort: the picks are saved here either way).
+        try {
+            Open o = open(accountId);
+            o.connector->setServerPref(o.session, "sonicaTaste", picks.dump());
+        } catch (const std::exception& e) {
+            log::warn("music", std::string("Couldn't save your picks on the server: ") + e.what());
+        }
+        return Json::object();
     };
     commands_["music.block"] = [this](const Json& p) {
         const std::string accountId = requireString(p, "accountId");
@@ -559,6 +738,74 @@ void Core::registerMusicCommands() {
         j["on"] = true;
         return j;
     };
+    // ---- the DJ's voices from the PC (the companion on the server, /jellywave/voice/)
+    commands_["music.dj.voices"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        Open o = open(accountId);
+        HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/voices", {}, "GET", "", 20000);
+        if (!r.ok()) {
+            const std::string why = r.status == 404 ? "your server doesn't have the PC voice set up"
+                                    : (r.status == 502 || r.status == 503 || r.status == 504) ? "your PC isn't answering (is it on?)"
+                                    : r.status == 401 ? "not signed in"
+                                    : r.status == 0 ? "the server didn't answer"
+                                                    : "HTTP " + std::to_string(r.status);
+            throw Error(r.status == 404 ? ErrorCode::NotFound : ErrorCode::Network, "Can't reach your PC's voice: " + why);
+        }
+        Json out = Json::array();
+        Json versions = Json::object();
+        try {
+            for (const auto& v : Json::parse(r.body).value("voices", Json::array())) {
+                if (!v.is_object()) continue;
+                out.push_back(Json{{"id", v.value("id", "")}, {"name", v.value("name", "")}});
+                versions[v.value("id", "")] = v.value("v", 0LL);
+            }
+        } catch (const std::exception&) {
+            throw Error(ErrorCode::Parse, "Your PC's voice sent a list that couldn't be read");
+        }
+        // Each voice's version: lines saved from before a voice was remade aren't used.
+        setSetting("music.djVoice.versions", versions);
+        return Json{{"voices", out}, {"chosen", MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())).djVoice}};
+    };
+    commands_["music.dj.sample"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string voice = requireString(p, "voice");
+        const std::string name = optString(p, "name", "your DJ");
+        const std::string wav = pcVoiceLine(accountId, voice, "Hey, I'm " + name + ". I'll be your DJ. Let's get into it.", 150000);
+        if (wav.empty()) throw Error(ErrorCode::Network, "Couldn't make the sample on your PC");
+        return Json{{"wav", wav}};
+    };
+    // ---- Room Tune: the phone plays the sweep and records it; the core works out the speaker's correction
+    commands_["music.roomTune.sweep"] = [this](const Json&) {
+        const auto sw = room_tune::sweep();
+        std::string pcm(sw.size() * 2, '\0');
+        for (size_t i = 0; i < sw.size(); i++) {
+            const auto v = static_cast<int16_t>(static_cast<int>(sw[i] * 32767));
+            pcm[2 * i] = static_cast<char>(v & 0xFF);
+            pcm[2 * i + 1] = static_cast<char>((v >> 8) & 0xFF);
+        }
+        return Json{{"sampleRate", room_tune::kRate}, {"pre", room_tune::kPre}, {"post", room_tune::kPost},
+                    {"pcm", base64::encode(pcm)}};
+    };
+    commands_["music.roomTune.analyze"] = [this](const Json& p) {
+        const std::string raw = base64::decode(requireString(p, "recording"));
+        std::vector<double> heard(raw.size() / 2);
+        for (size_t i = 0; i < heard.size(); i++) {
+            const auto v = static_cast<int16_t>(static_cast<uint8_t>(raw[2 * i]) | (static_cast<uint8_t>(raw[2 * i + 1]) << 8));
+            heard[i] = v / 32768.0;
+        }
+        const auto sw = room_tune::sweep();
+        std::vector<double> played(heard.size(), 0.0);
+        for (size_t i = 0; i < sw.size() && room_tune::kPre + i < played.size(); i++) played[room_tune::kPre + i] = sw[i];
+        try {
+            const auto r = room_tune::analyze(heard, played, optString(p, "route", "this speaker"));
+            Json profile = autoeq::toJson(r.profile);
+            profile["on"] = true;
+            return Json{{"hz", room_tune::grid()}, {"measured", r.measured}, {"corrected", r.corrected},
+                        {"summary", r.summary}, {"profile", profile}};
+        } catch (const room_tune::TooQuiet& e) {
+            throw Error(ErrorCode::InvalidArgument, e.what());
+        }
+    };
     // ---- the DJ: a set from today's daylist, every change blended, a line said as each song starts
     commands_["music.dj"] = [this](const Json& p) {
         const std::string accountId = requireString(p, "accountId");
@@ -569,7 +816,8 @@ void Core::registerMusicCommands() {
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
         const auto clock = mixes::Clock::now();
-        const auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
         const auto all = mixes::forYou(in.songs, taste, in.listens, in.recent, clock);
         if (all.empty()) throw Error(ErrorCode::NotFound, "There's nothing for the DJ to play yet");
         // The daylist when there is one, else the first mix.
@@ -762,7 +1010,9 @@ void Core::syncAnalysis(Open& o) {
     const std::string key = "music.analysis." + o.account.id;
     Json kept = getSetting(key, Json::object());
     Headers extra;
-    if (const std::string etag = kept.value("etag", std::string()); !etag.empty()) extra.emplace_back("If-None-Match", etag);
+    // Version 2 also keeps the artists' fan counts: a copy from before is fetched again once.
+    if (const std::string etag = kept.value("etag", std::string()); !etag.empty() && kept.value("v", 0) >= 2)
+        extra.emplace_back("If-None-Match", etag);
     HttpResponse r;
     try {
         r = o.connector->companion(o.session, "/jellywave/analysis.json", extra);
@@ -780,11 +1030,47 @@ void Core::syncAnalysis(Open& o) {
         for (char c : waves)
             if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '.') safe = false;
         setSetting(key, Json{{"etag", r.header("ETag")}, {"waves", safe ? waves : ""}, {"bars", analysis.value("bars", 0)},
-                             {"songs", songs}});
+                             {"songs", songs}, {"v", 2}});
         log::info("music", "The music analyzer's results: " + std::to_string(songs) + " songs");
     } catch (const std::exception& e) {
         log::warn("music", std::string("Couldn't read the music analyzer's results: ") + e.what());
     }
+}
+
+// One line in a PC voice, made by the companion on the server (Chatterbox on the PC's graphics card) and kept on the
+// phone (the DJ's openers come back often; up to 40 MB). "" when it can't be made.
+std::string Core::pcVoiceLine(const std::string& accountId, const std::string& voice, const std::string& text, int timeoutMs) {
+    if (config_.dataDir.empty() || config_.dataDir == ":memory:" || text.empty()) return {};
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::path(config_.dataDir) / "djvoice";
+    const long long version = getSetting("music.djVoice.versions", Json::object()).value(voice, 0LL);
+    const fs::path file = dir / (fnvHex(voice + "@" + std::to_string(version) + "|" + text) + ".wav");
+    std::error_code ec;
+    if (fs::exists(file, ec)) return file.string();
+    Open o = open(accountId);
+    HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/speak", {}, "POST",
+                                            Json{{"text", text}, {"voice", voice}}.dump(), timeoutMs);
+    if (!r.ok() || r.body.size() < 44 || r.body.compare(0, 4, "RIFF") != 0) {
+        log::warn("music", "The PC voice didn't make a line (HTTP " + std::to_string(r.status) + ")");
+        return {};
+    }
+    fs::create_directories(dir, ec);
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write(r.body.data(), static_cast<std::streamsize>(r.body.size()));
+        if (!out) return {};
+    }
+    // Keep the newest 40 MB.
+    std::vector<std::pair<fs::file_time_type, fs::path>> files;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+        if (e.is_regular_file(ec)) files.emplace_back(e.last_write_time(ec), e.path());
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    uintmax_t total = 0;
+    for (const auto& [t, f] : files) {
+        total += fs::file_size(f, ec);
+        if (total > 40ull * 1024 * 1024) fs::remove(f, ec);
+    }
+    return file.string();
 }
 
 } // namespace finstack

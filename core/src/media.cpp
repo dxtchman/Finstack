@@ -294,7 +294,11 @@ void Connector::removeFromPlaylist(const Session&, const std::string&, const std
 void Connector::deletePlaylist(const Session&, const std::string&) { throw unsupported("delete playlists"); }
 std::string Connector::lyrics(const Session&, const std::string&) { return {}; }
 std::vector<MediaItem> Connector::instantMix(const Session&, const std::string&, int) { return {}; }
-HttpResponse Connector::companion(const Session&, const std::string&, const Headers&) {
+Headers Connector::companionHeaders(const Session&) { return {}; }
+std::optional<std::string> Connector::serverPref(const Session&, const std::string&) { return std::nullopt; }
+void Connector::setServerPref(const Session&, const std::string&, const std::string&) {}
+HttpResponse Connector::companion(const Session&, const std::string&, const Headers&, const std::string&,
+                                  const std::string&, int) {
     HttpResponse r;
     r.status = 404;
     return r;

@@ -92,6 +92,7 @@ private:
     Json songLyrics(const std::string& accountId, const std::string& songId);
     Json songWaveform(const std::string& accountId, const std::string& songId);
     void syncAnalysis(Open& o);
+    std::string pcVoiceLine(const std::string& accountId, const std::string& voice, const std::string& text, int timeoutMs);
     std::optional<Library> cachedLibrary(const std::string& accountId, const std::string& libraryId);
 
     HttpTransport& http();

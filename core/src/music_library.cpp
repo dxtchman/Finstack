@@ -14,6 +14,8 @@
 #include "finstack/media.hpp"
 #include "finstack/music.hpp"
 #include "mixes.hpp"
+#include "genre_families.hpp"
+#include "taste_picker.hpp"
 #include "params.hpp"
 
 namespace finstack {
@@ -359,6 +361,7 @@ MusicLibrary::Counts MusicLibrary::sync(Connector& connector, const Session& ses
         const long long since = last.empty() ? 0 : integer(last[0], 0);
         if (since > 0 && nowSeconds() - since < kChangesFor) {
             syncChanges(connector, session, accountId, libraryId, since, progress);
+            classifyFamilies(accountId);
             const auto r = db_.query("SELECT artists, albums, songs FROM music_sync WHERE account_id = ? AND "
                                      "library_id = ?",
                                      {accountId, libraryId});
@@ -407,6 +410,7 @@ MusicLibrary::Counts MusicLibrary::sync(Connector& connector, const Session& ses
         countAlbums(accountId, libraryId);
         markSynced(accountId, libraryId);
     });
+    classifyFamilies(accountId);
     return Counts{static_cast<int>(artists.size()), static_cast<int>(albums.size()), static_cast<int>(songs.size())};
 }
 
@@ -461,6 +465,10 @@ Json MusicLibrary::albums(const std::string& accountId, const Json& p) {
         where += " AND genres LIKE ? ESCAPE '\\'";
         params.emplace_back("%|" + escapeLike(g) + "|%");
     }
+    if (const std::string f = params::optString(p, "family"); !f.empty()) {
+        where += " AND family = ?";
+        params.emplace_back(f);
+    }
     const std::string sort = params::optString(p, "sortBy", "name");
     const std::string dir = params::optBool(p, "descending", false) ? " DESC" : "";
     std::string order = "sort_name COLLATE NOCASE" + dir;
@@ -491,6 +499,10 @@ Json MusicLibrary::songs(const std::string& accountId, const Json& p) {
     if (const std::string g = params::optString(p, "genre"); !g.empty()) {
         where += " AND genres LIKE ? ESCAPE '\\'";
         params.emplace_back("%|" + escapeLike(g) + "|%");
+    }
+    if (const std::string f = params::optString(p, "family"); !f.empty()) {
+        where += " AND family = ?";
+        params.emplace_back(f);
     }
     std::string sort = params::optString(p, "sortBy", "name");
     bool descending = params::optBool(p, "descending", false);
@@ -698,36 +710,127 @@ Json MusicLibrary::playlist(const std::string& accountId, const std::string& id)
 // ---------------------------------------------------------------- genres and letters
 
 Json MusicLibrary::genres(const std::string& accountId, const Json& p) {
-    struct Count {
-        int songs = 0;
-        std::set<std::string> albums;
-    };
-    std::map<std::string, Count> byName;
-    for (const auto& r : db_.query("SELECT genres, album_id FROM music_songs WHERE account_id = ? AND genres != ''",
-                                   {accountId})) {
-        const std::string list = text(r, 0);
-        size_t start = 1;
-        while (start < list.size()) {
-            const size_t end = list.find('|', start);
-            if (end == std::string::npos) break;
-            if (end > start) {
-                Count& c = byName[list.substr(start, end - start)];
+    // The tags as they are, when asked for.
+    if (params::optBool(p, "tags", false)) {
+        struct Count {
+            int songs = 0;
+            std::set<std::string> albums;
+        };
+        std::map<std::string, Count> byName;
+        for (const auto& r : db_.query("SELECT genres, album_id FROM music_songs WHERE account_id = ? AND genres != ''",
+                                       {accountId})) {
+            for (const auto& g : genres::splitTags(text(r, 0))) {
+                Count& c = byName[g];
                 c.songs++;
                 c.albums.insert(text(r, 1));
             }
-            start = end + 1;
         }
+        std::vector<std::pair<std::string, Count*>> sorted;
+        for (auto& [name, c] : byName) sorted.emplace_back(name, &c);
+        const bool byNameOrder = params::optString(p, "sortBy", "songs") == "name";
+        std::stable_sort(sorted.begin(), sorted.end(), [&](const auto& a, const auto& b) {
+            return byNameOrder ? false : a.second->songs > b.second->songs;
+        });
+        Json out = Json::array();
+        for (const auto& [name, c] : sorted)
+            out.push_back(Json{{"name", name}, {"songs", c->songs}, {"albums", static_cast<int>(c->albums.size())}});
+        return Json{{"genres", out}};
     }
-    std::vector<std::pair<std::string, Count*>> sorted;
-    for (auto& [name, c] : byName) sorted.emplace_back(name, &c);
+    // The familiar genres every song is filed under (one each), biggest first, with their colours.
+    std::map<std::string, std::pair<int, int>> counts;  // family: songs, albums
+    for (const auto& r : db_.query("SELECT family, COUNT(*) FROM music_songs WHERE account_id = ? AND family != '' "
+                                   "GROUP BY family",
+                                   {accountId}))
+        counts[text(r, 0)].first = static_cast<int>(integer(r, 1));
+    for (const auto& r : db_.query("SELECT family, COUNT(*) FROM music_albums WHERE account_id = ? AND family != '' "
+                                   "GROUP BY family",
+                                   {accountId}))
+        counts[text(r, 0)].second = static_cast<int>(integer(r, 1));
+    std::vector<const genres::Family*> list;
+    for (const auto& f : genres::all())
+        if (counts[f.id].first > 0) list.push_back(&f);
     const bool byNameOrder = params::optString(p, "sortBy", "songs") == "name";
-    std::stable_sort(sorted.begin(), sorted.end(), [&](const auto& a, const auto& b) {
-        return byNameOrder ? false : a.second->songs > b.second->songs;
+    std::stable_sort(list.begin(), list.end(), [&](const genres::Family* a, const genres::Family* b) {
+        return byNameOrder ? a->name < b->name : counts[a->id].first > counts[b->id].first;
     });
     Json out = Json::array();
-    for (const auto& [name, c] : sorted)
-        out.push_back(Json{{"name", name}, {"songs", c->songs}, {"albums", static_cast<int>(c->albums.size())}});
-    return Json{{"genres", out}};
+    for (const auto* f : list)
+        out.push_back(Json{{"id", f->id}, {"name", f->name}, {"songs", counts[f->id].first},
+                           {"albums", counts[f->id].second}, {"c1", genres::colour(f->c1)}, {"c2", genres::colour(f->c2)}});
+    const auto other = db_.query("SELECT COUNT(*) FROM music_songs WHERE account_id = ? AND family = ''", {accountId});
+    return Json{{"genres", out}, {"unsorted", other.empty() ? 0 : integer(other[0], 0)}};
+}
+
+void MusicLibrary::classifyFamilies(const std::string& accountId) {
+    const auto started = std::chrono::steady_clock::now();
+    std::vector<genres::SongTags> songs;
+    std::vector<std::string> albumOf;
+    for (const auto& r : db_.query("SELECT id, artist, genres, album_id FROM music_songs WHERE account_id = ?", {accountId})) {
+        const std::string artists = text(r, 1);
+        songs.push_back(genres::SongTags{text(r, 0), artists.substr(0, artists.find(", ")), text(r, 2)});
+        albumOf.push_back(text(r, 3));
+    }
+    const auto ranked = genres::classify(songs);
+    std::map<std::string, std::map<std::string, int>> albumFamilies;
+    db_.transaction([&] {
+        for (size_t i = 0; i < songs.size(); i++) {
+            auto it = ranked.find(songs[i].key);
+            const auto fams = it == ranked.end() ? std::vector<std::string>{} : genres::familiesOf(it->second);
+            std::string joined;
+            for (const auto& f : fams) joined += (joined.empty() ? "" : "|") + f;
+            const std::string primary = fams.empty() ? "" : fams.front();
+            if (!primary.empty()) albumFamilies[albumOf[i]][primary]++;
+            db_.run("UPDATE music_songs SET family = ?, families = ? WHERE account_id = ? AND id = ?",
+                    {primary, joined, accountId, songs[i].key});
+        }
+        db_.run("UPDATE music_albums SET family = '' WHERE account_id = ?", {accountId});
+        for (const auto& [album, fams] : albumFamilies) {
+            std::string best;
+            int n = 0;
+            for (const auto& [f, c] : fams)
+                if (c > n) best = f, n = c;
+            db_.run("UPDATE music_albums SET family = ? WHERE account_id = ? AND id = ?", {best, accountId, album});
+        }
+    });
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    log::info("music", "Sorted " + std::to_string(songs.size()) + " songs into genre families in " + std::to_string(ms) + " ms");
+}
+
+std::unordered_map<std::string, int> MusicLibrary::fans(const std::string& accountId) {
+    std::unordered_map<std::string, int> out;
+    for (const auto& r : db_.query("SELECT artist_key, fans FROM music_fans WHERE account_id = ?", {accountId}))
+        out[text(r, 0)] = static_cast<int>(integer(r, 1));
+    return out;
+}
+
+void MusicLibrary::pickerInputs(const std::string& accountId, std::vector<taste_picker::Song>& out) {
+    for (const auto& r : db_.query("SELECT s.artist, s.album_id, s.families, COALESCE(a.artist, '') FROM music_songs s "
+                                   "LEFT JOIN music_albums a ON a.account_id = s.account_id AND a.id = s.album_id "
+                                   "WHERE s.account_id = ?",
+                                   {accountId})) {
+        taste_picker::Song s;
+        s.artist = taste_picker::artistOf(text(r, 3), text(r, 0));
+        s.albumId = text(r, 1);
+        for (const auto& f : genres::splitTags(text(r, 2))) s.families.push_back(f);
+        out.push_back(std::move(s));
+    }
+}
+
+std::unordered_map<std::string, std::string> MusicLibrary::artistImages(const std::string& accountId) {
+    std::unordered_map<std::string, std::string> out;
+    for (const auto& r : db_.query("SELECT name, json FROM music_artists WHERE account_id = ?", {accountId})) {
+        const Json j = parsed(text(r, 1));
+        const std::string img = j.contains("images") && j["images"].is_object() ? j["images"].value("primary", "") : "";
+        if (!img.empty()) out.emplace(taste_picker::normName(text(r, 0)), img);
+    }
+    return out;
+}
+
+std::string MusicLibrary::albumImage(const std::string& accountId, const std::string& albumId) {
+    const auto rows = db_.query("SELECT json FROM music_albums WHERE account_id = ? AND id = ?", {accountId, albumId});
+    if (rows.empty()) return {};
+    const Json j = parsed(text(rows[0], 0));
+    return j.contains("images") && j["images"].is_object() ? j["images"].value("primary", "") : "";
 }
 
 Json MusicLibrary::letters(const std::string& accountId, const std::string& kind, const Json& p) {
@@ -845,6 +948,18 @@ int MusicLibrary::storeAnalysis(const std::string& accountId, const Json& analys
                     {accountId, id, kept.dump(), wave});
             count++;
         }
+        // How well known each artist is (the analyzer's popularity script adds Deezer fan counts).
+        if (const auto artists = analysis.find("artists"); artists != analysis.end() && artists->is_object()) {
+            db_.run("DELETE FROM music_fans WHERE account_id = ?", {accountId});
+            std::unordered_map<std::string, int64_t> best;
+            for (const auto& [name, fans] : artists->items()) {
+                if (!fans.is_number()) continue;
+                const std::string key = taste_picker::normName(name);
+                if (!key.empty()) best[key] = std::max(best[key], fans.get<int64_t>());
+            }
+            for (const auto& [key, fans] : best)
+                db_.run("INSERT INTO music_fans (account_id, artist_key, fans) VALUES (?, ?, ?)", {accountId, key, fans});
+        }
     });
     return count;
 }
@@ -912,7 +1027,7 @@ Json MusicLibrary::blocked(const std::string& accountId) {
 void MusicLibrary::mixInputs(const std::string& accountId, mixes::Inputs& out) {
     for (const auto& r : db_.query(
              "SELECT s.id, s.name, s.artist, s.album_id, s.genres, s.date_created, s.favorite, s.play_count, "
-             "COALESCE(a.year, 0), an.json FROM music_songs s LEFT JOIN music_albums a ON a.account_id = s.account_id "
+             "COALESCE(a.year, 0), an.json, s.families FROM music_songs s LEFT JOIN music_albums a ON a.account_id = s.account_id "
              "AND a.id = s.album_id LEFT JOIN music_analysis an ON an.account_id = s.account_id AND an.song_id = s.id "
              "WHERE s.account_id = ?",
              {accountId})) {
@@ -922,6 +1037,7 @@ void MusicLibrary::mixInputs(const std::string& accountId, mixes::Inputs& out) {
         const std::string artists = text(r, 2);
         m.artist = artists.substr(0, artists.find(", "));
         m.artistKey = mixes::artistKeyOf(m.artist);
+        m.pickKey = taste_picker::normName(m.artist);
         m.albumId = text(r, 3);
         m.genres = mixes::genresOf(text(r, 4));
         if (!m.genres.empty()) m.genre = m.genres.front();
@@ -936,6 +1052,7 @@ void MusicLibrary::mixInputs(const std::string& accountId, mixes::Inputs& out) {
                 m.energy = j[1].get<double>();
             }
         }
+        m.families = genres::splitTags(text(r, 10));
         out.songs.push_back(std::move(m));
     }
     for (const auto& r : db_.query("SELECT song_id, at, played_ms, duration_ms, skipped FROM music_listens WHERE "

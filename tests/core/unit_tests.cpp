@@ -9,6 +9,12 @@
 #include "../../core/src/lyrics.hpp"
 #include "../../core/src/palette.hpp"
 #include "../../core/src/autoeq.hpp"
+#include "../../core/src/genre_families.hpp"
+#include "../../core/src/taste_picker.hpp"
+#include "../../core/src/room_tune.hpp"
+#include "../../core/src/base64.hpp"
+#include "sonica/dsp/biquad.hpp"
+#include <random>
 
 using namespace finstack;
 
@@ -99,7 +105,7 @@ TEST_CASE("tabForCollection") {
 
 TEST_CASE("Database migrations and queries") {
     Database db(":memory:");
-    CHECK(db.schemaVersion() == 5);
+    CHECK(db.schemaVersion() == 6);
     db.run("INSERT INTO settings(key, value) VALUES(?, ?)", {"a", "1"});
     auto rows = db.query("SELECT value FROM settings WHERE key = ?", {"a"});
     REQUIRE(rows.size() == 1);
@@ -246,4 +252,120 @@ TEST_CASE("AutoEQ: the index, a correction file, and a search") {
     auto back = profileFrom(toJson(*p));
     REQUIRE(back);
     CHECK(back->filters.size() == 2);
+}
+
+TEST_CASE("genre families: messy tags sorted into familiar genres") {
+    using namespace finstack::genres;
+    CHECK(ofTag("West Coast Hip Hop") == std::set<std::string>{"hiphop"});
+    CHECK(ofTag("Dance-Pop") == std::set<std::string>{"pop"});
+    CHECK(ofTag("Pop Rap") == std::set<std::string>{"hiphop"});
+    CHECK(ofTag("Blues Rock") == std::set<std::string>{"rock"});
+    CHECK(ofTag("Rhythm & Blues") == std::set<std::string>{"rnb"});
+    CHECK(ofTag("Drum & Bass") == std::set<std::string>{"dnb"});
+    CHECK(ofTag("nu metal") == std::set<std::string>{"alternative", "metal"});
+    CHECK(ofTag("Polka").empty());
+    CHECK(splitTags("Dubstep;Electronic| Bass Music /x") == std::vector<std::string>{"Dubstep", "Electronic", "Bass Music", "x"});
+
+    // One odd tag on one album doesn't move an artist: their other songs steady it.
+    std::vector<SongTags> songs;
+    for (int i = 0; i < 10; i++) songs.push_back({"r" + std::to_string(i), "Rapper", "Hip-Hop|East Coast Hip Hop"});
+    songs.push_back({"odd", "Rapper", "Blues|Hip-Hop"});
+    songs.push_back({"edm", "Producer", "Dubstep;Electronic"});
+    const auto ranked = classify(songs);
+    CHECK(familiesOf(ranked.at("r0")).front() == "hiphop");
+    CHECK(familiesOf(ranked.at("odd")).front() == "hiphop");
+    CHECK(familiesOf(ranked.at("edm")).front() == "bass");  // "Electronic" is broad, "Dubstep" says more
+}
+
+TEST_CASE("the first-run picker: well-known artists by genre") {
+    using namespace finstack::taste_picker;
+    CHECK(normName("The Weeknd") == "weeknd");
+    CHECK(normName("Beyoncé") == "beyonce");
+    CHECK(normName("Ke$ha") == "kesha");
+    CHECK(normName("Simon & Garfunkel") == "simonandgarfunkel");
+    CHECK(normName("Theory of a Deadman") == "theoryofadeadman");
+    CHECK(artistOf("", "Drake, Future") == "Drake");
+    CHECK(artistOf("Various Artists", "Someone").empty());
+
+    std::vector<Song> songs;
+    const auto add = [&](const std::string& artist, int n, int albums, const std::string& family) {
+        for (int i = 0; i < n; i++) songs.push_back({artist, artist + std::to_string(i % albums), {family}});
+    };
+    add("Big Rapper", 12, 2, "hiphop");
+    add("Small Rapper", 4, 1, "hiphop");       // no fan count and only one album: not well known
+    add("Famous Rapper", 3, 1, "hiphop");      // few songs but lots of fans
+    add("Third Rapper", 20, 3, "hiphop");
+    add("Popstar", 30, 3, "pop");
+    add("Unknown Popstar", 30, 3, "pop");      // Deezer has only a few fans for them
+    const std::unordered_map<std::string, int> fans{{"famousrapper", 900000}, {"unknownpopstar", 40}, {"popstar", 5000}};
+    const auto all = artists(songs, fans);
+    const auto choices = genreChoices(all);
+    REQUIRE(choices.size() == 1);  // pop has only one well-known artist
+    CHECK(choices[0].family == "hiphop");
+    REQUIRE(choices[0].artists.size() == 3);
+    CHECK(choices[0].artists[0]->name == "Famous Rapper");  // the most fans first
+
+    const auto picks = artistChoices(all, {"hiphop", "pop"});
+    REQUIRE(picks.size() == 4);
+    CHECK(picks[0]->name == "Famous Rapper");
+    CHECK(picks[1]->name == "Popstar");  // pop's first takes its turn before hip-hop's second
+    const auto found = searchArtists(all, "rap");
+    REQUIRE(found.size() == 3);
+    REQUIRE(searchArtists(all, "the popstar").size() == 1);  // "the" is ignored; Unknown Popstar isn't well known
+    CHECK(searchArtists(all, "the popstar")[0]->name == "Popstar");
+    CHECK(searchArtists(all, "pop")[0]->name == "Popstar");
+}
+
+namespace {
+std::vector<double> biquadFilter(const std::vector<double>& x, const sonica::BiquadCoef& k) {
+    double s1 = 0, s2 = 0;
+    std::vector<double> y(x.size());
+    for (size_t i = 0; i < x.size(); i++) {
+        const double v = x[i];
+        y[i] = k[0] * v + s1;
+        s1 = k[1] * v - k[3] * y[i] + s2;
+        s2 = k[2] * v - k[4] * y[i];
+    }
+    return y;
+}
+} // namespace
+
+TEST_CASE("Room Tune: finds a room's bump and dip and evens them out") {
+    using namespace finstack::room_tune;
+    const auto sw = sweep();
+    REQUIRE(sw.size() == static_cast<size_t>(kSweepSamples));
+    std::vector<double> played(kPre + sw.size() + kRate, 0.0);
+    for (size_t i = 0; i < sw.size(); i++) played[kPre + i] = sw[i];
+    // A "room": +6 dB of boom at 100 Hz and a 5 dB dip at 3 kHz, heard through a little background noise.
+    sonica::BiquadCoef boom{}, dip{};
+    sonica::Biquad::peaking(boom, 100.0, 2.0, 6.0, kRate);
+    sonica::Biquad::peaking(dip, 3000.0, 2.0, -5.0, kRate);
+    std::mt19937 rng(1);
+    std::uniform_real_distribution<double> u(-0.5, 0.5);
+    auto heard = biquadFilter(biquadFilter(played, boom), dip);
+    for (auto& v : heard) v = v * 0.5 + u(rng) * 0.0005;
+    const auto res = analyze(heard, played, "Test speaker");
+    const auto& g = grid();
+    size_t at100 = 0, at3k = 0;
+    for (size_t k = 0; k < g.size(); k++) {
+        if (std::fabs(g[k] - 100.f) < std::fabs(g[at100] - 100.f)) at100 = k;
+        if (std::fabs(g[k] - 3000.f) < std::fabs(g[at3k] - 3000.f)) at3k = k;
+    }
+    CHECK(res.measured[at100] > 4.f);
+    CHECK(res.measured[at3k] < -2.5f);
+    CHECK(std::fabs(res.corrected[at100]) < 2.f);
+    CHECK(res.corrected[at3k] > res.measured[at3k] + 2.f);
+    CHECK(res.profile.filters.size() >= 1);
+    CHECK(res.profile.filters.size() <= 12);
+    CHECK(res.profile.name == "Room tuning: Test speaker");
+    CHECK(res.profile.preamp <= 0.f);
+    CHECK(res.summary.rfind("Found a ", 0) == 0);
+
+    // Silence (just noise) is too quiet.
+    std::vector<double> noise(played.size());
+    for (auto& v : noise) v = u(rng) * 0.01;
+    CHECK_THROWS_AS(analyze(noise, played, "x"), TooQuiet);
+
+    CHECK(finstack::base64::encode("Ma") == "TWE=");
+    CHECK(finstack::base64::decode("TWFu\nTWE=") == "ManMa");
 }
