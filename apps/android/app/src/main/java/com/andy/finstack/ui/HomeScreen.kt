@@ -35,7 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -80,7 +80,7 @@ import com.andy.finstack.core.FinstackCore
 import kotlinx.coroutines.launch
 
 fun tabIcon(id: String): ImageVector = when (id) {
-    "movies_tv" -> Icons.Filled.Movie
+    "movies_tv" -> Icons.Filled.Tv
     "music" -> Icons.Filled.MusicNote
     "books" -> Icons.AutoMirrored.Filled.MenuBook
     "games" -> Icons.Filled.SportsEsports

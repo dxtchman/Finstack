@@ -26,7 +26,7 @@ const char* tabId(Tab tab) {
 
 const char* tabTitle(Tab tab) {
     switch (tab) {
-    case Tab::MoviesTv: return "Movies/TV";
+    case Tab::MoviesTv: return "Media";
     case Tab::Music: return "Music";
     case Tab::Books: return "Books";
     case Tab::Games: return "Games";
