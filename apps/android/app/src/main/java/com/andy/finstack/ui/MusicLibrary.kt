@@ -140,19 +140,33 @@ internal fun PlaylistList(model: AppModel, list: MusicList, account: String, que
 @Composable
 internal fun GenreList(model: AppModel, home: MusicHome, account: String, bottomRoom: Dp) {
     val theme = LocalTheme.current
-    val genres = home.genres
+    val scope = rememberCoroutineScope()
+    // The search box finds genres by name; they're A to Z, with the letter scrubber.
+    val q = home.query.trim()
+    val genres = home.genres?.filter { q.isBlank() || it.optString("name").contains(q, ignoreCase = true) }
+        ?.sortedBy { it.optString("name").lowercase() }
     if (genres == null) {
         ListSpinner()
         return
     }
     if (genres.isEmpty()) {
-        Text("No genres yet. They come with the next copy of the library.", color = theme.textDim.toColor(),
-            modifier = Modifier.padding(20.dp))
+        Text(if (q.isNotBlank()) "No genre matches “$q”." else "No genres yet. They come with the next copy of the library.",
+            color = theme.textDim.toColor(), modifier = Modifier.padding(20.dp))
         return
     }
+    val letters = remember(genres) {
+        val seen = LinkedHashMap<String, Int>()
+        genres.forEachIndexed { i, g ->
+            val c = g.optString("name").firstOrNull()?.uppercaseChar() ?: '#'
+            seen.putIfAbsent(if (c in 'A'..'Z') c.toString() else "#", i)
+        }
+        seen.toList()
+    }
+    Box(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 160.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomRoom),
+        state = home.genreGrid,
+        columns = GridCells.Adaptive(minSize = 150.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 30.dp, top = 4.dp, bottom = bottomRoom),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
@@ -171,6 +185,10 @@ internal fun GenreList(model: AppModel, home: MusicHome, account: String, bottom
                     color = Color.White.copy(alpha = 0.8f))
             }
         }
+    }
+    if (letters.size > 1) LetterScrubber(letters, Modifier.fillMaxSize().padding(top = 4.dp, bottom = bottomRoom)) { at ->
+        scope.launch { home.genreGrid.scrollToItem(at) }
+    }
     }
 }
 
@@ -391,6 +409,8 @@ class PlaylistPage(val accountId: String, val playlistId: String, val title: Str
 /** A genre: play or shuffle its songs, and its albums. */
 class GenrePage(val accountId: String, val family: String, val genre: String) : Page() {
     val albums = MusicList("music.albums", "name", mapOf("family" to family))
+    var query by mutableStateOf("")
+    var letters by mutableStateOf<List<Pair<String, Int>>>(emptyList())
     override suspend fun start(core: FinstackCore) {}
 }
 
@@ -481,8 +501,20 @@ fun PlaylistScreen(model: AppModel, page: PlaylistPage) {
 fun GenreScreen(model: AppModel, page: GenrePage) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(page, model.musicVersion) { page.albums.load(model.core, page.accountId, "", model.musicVersion) }
-    LoadMore(model, page.albums, page.accountId, "") {
+    val query = page.query.trim()
+    LaunchedEffect(page, model.musicVersion, query) {
+        if (query.isNotEmpty()) kotlinx.coroutines.delay(300)
+        page.albums.load(model.core, page.accountId, query, model.musicVersion)
+    }
+    LaunchedEffect(page, model.musicVersion) {
+        page.letters = try {
+            objects(model.core.obj("music.letters", JSONObject().put("accountId", page.accountId).put("kind", "albums")
+                .put("family", page.family)).optJSONArray("letters")).map { it.optString("letter") to it.optInt("start") }
+        } catch (e: CoreException) {
+            emptyList()
+        }
+    }
+    LoadMore(model, page.albums, page.accountId, query, { page.albums.grid.firstVisibleItemIndex }) {
         page.albums.grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
     }
     // Up to 1000 of the genre's songs, picked at random for Shuffle.
@@ -500,10 +532,12 @@ fun GenreScreen(model: AppModel, page: GenrePage) {
     }
     Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
         BackBar(page.genre, onBack = { model.back() })
+        MusicSearchField(page.query, "Search ${page.genre}") { page.query = it }
+        Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             state = page.albums.grid,
             columns = GridCells.Adaptive(minSize = 150.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 30.dp, top = 4.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
@@ -520,10 +554,21 @@ fun GenreScreen(model: AppModel, page: GenrePage) {
                     PlayShuffle(onPlay = { play(false) }, onShuffle = { play(true) })
                 }
             }
-            itemsIndexed(page.albums.items, key = { i, a -> "$i/${a.id}" }) { _, album ->
+            itemsIndexed(page.albums.items, key = { i, a -> "${page.albums.base + i}/${a.id}" }) { _, album ->
                 AlbumCard(album, width = null) { model.open(AlbumPage(page.accountId, album.id)) }
             }
             if (page.albums.loading) item(span = { GridItemSpan(maxLineSpan) }) { ListSpinner() }
+        }
+        if (query.isEmpty() && page.letters.size > 1) {
+            var jump by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+            LetterScrubber(page.letters, Modifier.fillMaxSize().padding(top = 4.dp, bottom = 24.dp)) { start ->
+                jump?.cancel()
+                jump = scope.launch {
+                    val at = page.albums.jumpTo(model.core, page.accountId, query, model.musicVersion, start)
+                    page.albums.grid.scrollToItem(at + 1)  // after the header
+                }
+            }
+        }
         }
     }
 }

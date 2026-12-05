@@ -105,7 +105,7 @@ TEST_CASE("tabForCollection") {
 
 TEST_CASE("Database migrations and queries") {
     Database db(":memory:");
-    CHECK(db.schemaVersion() == 7);
+    CHECK(db.schemaVersion() == 8);
     db.run("INSERT INTO settings(key, value) VALUES(?, ?)", {"a", "1"});
     auto rows = db.query("SELECT value FROM settings WHERE key = ?", {"a"});
     REQUIRE(rows.size() == 1);

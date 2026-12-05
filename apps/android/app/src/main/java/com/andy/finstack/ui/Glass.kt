@@ -38,6 +38,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -287,9 +308,70 @@ fun Modifier.glassPress(interaction: MutableInteractionSource): Modifier {
     return this.graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
-/** The Glass theme's backdrop under every screen: its own deep gradient. */
+/**
+ * The Glass theme's backdrop under every screen: near black, with a quiet wash of Jellyfin's purple from the top and
+ * its blue from the bottom.
+ */
 @Composable
 fun GlassBackdrop() {
+    Box(Modifier.fillMaxSize().background(Color(0xFF06060B))) {
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF1A0F2E), Color(0xFF0A0812), Color(0xFF06060B), Color(0xFF07101E)),
+                startY = 0f, endY = h))
+            drawCircle(Brush.radialGradient(listOf(Color(0xFFAA5CC3).copy(alpha = 0.16f), Color.Transparent),
+                center = Offset(w * 0.15f, -h * 0.02f), radius = w * 1.1f), radius = w * 1.1f, center = Offset(w * 0.15f, -h * 0.02f))
+            drawCircle(Brush.radialGradient(listOf(Color(0xFF00A4DC).copy(alpha = 0.12f), Color.Transparent),
+                center = Offset(w * 0.9f, h * 1.02f), radius = w * 1.1f), radius = w * 1.1f, center = Offset(w * 0.9f, h * 1.02f))
+        }
+    }
+}
+
+/**
+ * A menu of liquid glass laid over the screen (in the same window as what's behind it, so the glass can show it):
+ * it pops in where [alignment] puts it; a tap anywhere else closes it.
+ */
+@Composable
+fun GlassMenu(onDismiss: () -> Unit, alignment: Alignment, modifier: Modifier = Modifier,
+              content: @Composable ColumnScope.() -> Unit) {
     val theme = LocalTheme.current
-    Box(Modifier.fillMaxSize().background(theme.baseBrush()))
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val grow by animateFloatAsState(if (shown) 1f else 0.85f,
+        spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow), label = "menu")
+    val fade by animateFloatAsState(if (shown) 1f else 0f, label = "menu fade")
+    val shape = RoundedCornerShape(26.dp)
+    val none = remember { MutableInteractionSource() }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f * fade))
+        .clickable(interactionSource = none, indication = null, onClick = onDismiss)) {
+        Column(
+            modifier.align(alignment)
+                .graphicsLayer {
+                    scaleX = grow; scaleY = grow; alpha = fade
+                    transformOrigin = TransformOrigin(if (alignment == Alignment.TopEnd) 1f else 0f, 0f)
+                }
+                .widthIn(min = 210.dp, max = 290.dp)
+                .shadow(24.dp, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+                .then(if (theme.glass) Modifier.liquidGlass(shape, theme.surface.toColor().copy(alpha = 0.30f), blur = 26.dp)
+                      else Modifier.clip(shape).background(theme.surfaceHigh.toColor()))
+                .padding(vertical = 8.dp),
+            content = content,
+        )
+    }
+}
+
+/** One choice in a [GlassMenu]: an icon, the words, a tick when it's the current one. */
+@Composable
+fun GlassMenuItem(text: String, icon: ImageVector? = null, chosen: Boolean = false, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    val press = remember { MutableInteractionSource() }
+    Row(Modifier.fillMaxWidth().glassPress(press).clickable(interactionSource = press, indication = null, onClick = onClick)
+        .padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = theme.text.toColor(), modifier = Modifier.size(22.dp).padding(end = 0.dp))
+        Text(text, color = theme.text.toColor(), style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f).padding(start = if (icon != null) 14.dp else 0.dp))
+        if (chosen) Icon(Icons.Filled.Check, contentDescription = "Chosen", tint = theme.text.toColor(), modifier = Modifier.size(18.dp))
+    }
 }

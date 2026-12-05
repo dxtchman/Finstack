@@ -198,6 +198,15 @@ const char* const kMigrations[] = {
             fetched_at INTEGER NOT NULL
         );
     )sql",
+    // 8: the lists' name order as indexes, so a page from the middle of 40,000 songs (the letter scrubber) is
+    // found at once instead of sorting them all each time.
+    R"sql(
+        CREATE INDEX music_songs_name ON music_songs (account_id, sort_name COLLATE NOCASE, id);
+        CREATE INDEX music_albums_name ON music_albums (account_id, sort_name COLLATE NOCASE, id);
+        CREATE INDEX music_artists_name ON music_artists (account_id, sort_name COLLATE NOCASE, id);
+        CREATE INDEX music_songs_family ON music_songs (account_id, family);
+        CREATE INDEX music_albums_family ON music_albums (account_id, family);
+    )sql",
 };
 
 class Stmt {

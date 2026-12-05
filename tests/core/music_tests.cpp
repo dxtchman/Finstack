@@ -360,6 +360,9 @@ TEST_CASE("the library as Sonica has it: genres, smart lists, letters, folders a
     CHECK(families[1]["id"] == "indie");
     CHECK(f.ok("music.songs", f.with({{"family", "indie"}}))["total"] == 210);
     CHECK(f.ok("music.albums", f.with({{"family", "jazz"}}))["total"] == 20);
+    Json jazzLetters = f.ok("music.letters", f.with({{"kind", "albums"}, {"family", "jazz"}}))["letters"];
+    REQUIRE(jazzLetters.size() == 1);
+    CHECK(jazzLetters[0]["letter"] == "A");
     CHECK(f.ok("music.songs", f.with({{"genre", "Rock"}}))["total"] == 210);
     CHECK(f.ok("music.albums", f.with({{"genre", "Indie"}}))["total"] == 10);
     CHECK(f.ok("music.songs", f.with({{"genre", "Roc"}}))["total"] == 0);  // whole names only

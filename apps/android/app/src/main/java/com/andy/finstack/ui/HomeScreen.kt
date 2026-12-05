@@ -135,6 +135,7 @@ fun HomeScreen(model: AppModel) {
     val music = selected.id == "music"
 
     val backdrop = if (theme.glass) rememberBackdrop() else null
+    var tabMenu by remember { mutableStateOf(false) }
     androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
     Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
         // The page, with the Glass theme's backdrop under it: what the floating glass (the bar, the mini player)
@@ -144,7 +145,7 @@ fun HomeScreen(model: AppModel) {
         androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides true) {
         Column(Modifier.fillMaxSize()) {
             // On the Music tab, Refresh copies the music library again.
-            Header(selected.title, tabs, onTab = { chosen = it }, refreshing = if (music) model.musicSync != null else model.refreshing,
+            Header(selected.title, onMenu = { tabMenu = true }, refreshing = if (music) model.musicSync != null else model.refreshing,
                 showRefresh = selected.id != "profile",
                 onSearch = if (selected.id == "movies_tv") ({ model.open(SearchPage()) }) else null) {
                 scope.launch { if (music) model.syncMusic() else model.refresh() }
@@ -174,38 +175,36 @@ fun HomeScreen(model: AppModel) {
         if (theme.floatingBar) {
             Box(Modifier.align(Alignment.BottomCenter)) { BottomControls(model, tabs, selected.id) { chosen = it } }
         }
+        // The title's menu of tabs, in glass over the page.
+        if (tabMenu) GlassMenu(onDismiss = { tabMenu = false }, alignment = Alignment.TopStart,
+            modifier = Modifier.statusBarsPadding().padding(start = 16.dp, top = 64.dp)) {
+            for (tab in tabs) GlassMenuItem(tab.title, tabIcon(tab.id), chosen = tab.id == selected.id) {
+                tabMenu = false
+                chosen = tab.id
+            }
+        }
     }
     }
 }
 
 
 @Composable
-private fun Header(title: String, tabs: List<TabUi>, onTab: (String) -> Unit, refreshing: Boolean, showRefresh: Boolean,
+private fun Header(title: String, onMenu: () -> Unit, refreshing: Boolean, showRefresh: Boolean,
                    onSearch: (() -> Unit)?, onRefresh: () -> Unit) {
     val theme = LocalTheme.current
-    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The title is also a way to the other tabs (handy with the tab bar tucked away).
         Box(Modifier.weight(1f)) {
-            Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { menu = true }.padding(horizontal = 8.dp, vertical = 2.dp),
+            Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onMenu).padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 // Glass: a large, bold title, as Apple sets them.
                 Text(title, style = if (theme.glass) MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.6).sp) else MaterialTheme.typography.headlineSmall, color = theme.text.toColor())
                 Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Other tabs", tint = theme.textDim.toColor(),
                     modifier = Modifier.padding(start = 2.dp).size(22.dp))
-            }
-            androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                for (tab in tabs) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(tab.title, fontWeight = if (tab.title == title) FontWeight.SemiBold else null) },
-                        leadingIcon = { Icon(tabIcon(tab.id), contentDescription = null) },
-                        onClick = { menu = false; onTab(tab.id) },
-                    )
-                }
             }
         }
         if (onSearch != null) {
@@ -397,6 +396,9 @@ private fun TuckedHandle(model: AppModel, atBottom: Boolean) {
             .panel(shape, theme.surfaceHigh.toColor())
             .clickable(onClick = bring)
             .swipeVertical(onUp = bring, onDown = {})
+            // Sideways, with the song in it: the music stops and the song goes from the bubble.
+            .swipeSongs(onNext = { if (miniTucked) model.playback.dismissMini() },
+                onPrevious = { if (miniTucked) model.playback.dismissMini() })
             .padding(start = if (miniTucked) 6.dp else 18.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

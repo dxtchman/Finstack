@@ -164,8 +164,10 @@ Json pageOf(Database& db, const std::string& from, const std::string& where, std
     const auto count = db.query("SELECT COUNT(*) FROM " + from + " WHERE " + where, params);
     params.emplace_back(static_cast<int64_t>(limit));
     params.emplace_back(static_cast<int64_t>(start));
-    const auto rows = db.query("SELECT json FROM " + from + " WHERE " + where + " ORDER BY " + order +
-                                   " LIMIT ? OFFSET ?",
+    // The rows before the page are stepped over in the index alone (the letter scrubber asks for pages 30,000
+    // rows in); only the page's own rows are read whole.
+    const auto rows = db.query("SELECT json FROM " + from + " WHERE rowid IN (SELECT rowid FROM " + from + " WHERE " +
+                                   where + " ORDER BY " + order + " LIMIT ? OFFSET ?) ORDER BY " + order,
                                params);
     Json items = Json::array();
     for (const auto& r : rows) items.push_back(parsed(text(r, 0)));
@@ -931,6 +933,10 @@ Json MusicLibrary::letters(const std::string& accountId, const std::string& kind
     std::string where = "account_id = ?";
     std::vector<Database::Param> params{accountId};
     if (params::optBool(p, "favorite", false) && table != "music_playlists") where += " AND favorite = 1";
+    if (const std::string f = params::optString(p, "family"); !f.empty() && (table == "music_songs" || table == "music_albums")) {
+        where += " AND family = ?";
+        params.emplace_back(f);
+    }
     // Counted in the same order the lists use (sort_name COLLATE NOCASE), so each start is a row number there.
     Json out = Json::array();
     int at = 0;

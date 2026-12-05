@@ -228,6 +228,7 @@ class MusicHome {
     val playlists = MusicList("music.playlists", "")
     val folders = MusicList("music.folders", "")
     var genres by mutableStateOf<List<JSONObject>?>(null)
+    val genreGrid = androidx.compose.foundation.lazy.grid.LazyGridState()
     var genresFor by mutableStateOf("")
     /** The letter scrubber's letters for each list ("albums", ...), and what they were asked for. */
     val letters = mutableStateMapOf<String, List<Pair<String, Int>>>()
@@ -358,36 +359,20 @@ fun MusicTab(model: AppModel) {
         chips.animateScrollToItem((pager.currentPage - 1).coerceAtLeast(0))
     }
     Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = home.query,
-            onValueChange = { home.query = it },
-            placeholder = { Text("Search your music") },
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = theme.textDim.toColor()) },
-            trailingIcon = {
-                if (home.query.isNotEmpty()) {
-                    IconButton(onClick = { home.query = "" }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear", tint = theme.textDim.toColor())
-                    }
-                }
-            },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = theme.accent.toColor(),
-                cursorColor = theme.accent.toColor(),
-                unfocusedBorderColor = if (theme.glass) Color.White.copy(alpha = 0.14f) else theme.textDim.toColor().copy(alpha = 0.5f),
-                // In the Glass theme the box is frosted like the bar.
-                unfocusedContainerColor = if (theme.glass) Color.White.copy(alpha = 0.06f) else Color.Transparent,
-                focusedContainerColor = if (theme.glass) Color.White.copy(alpha = 0.09f) else Color.Transparent,
-            ),
-            shape = RoundedCornerShape(if (theme.glass) 22.dp else 4.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        )
+        MusicSearchField(home.query, "Search your music") { home.query = it }
         LazyRow(state = chips, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(MUSIC_SECTIONS, key = { _, s -> s.first }) { i, (id, title) ->
                 MusicChip(title, selected = home.section == id) { scope.launch { pager.animateScrollToPage(i) } }
             }
+        }
+        // How big the library is.
+        val st = model.musicStatus
+        if (st.optInt("songs") > 0 && model.musicSync == null) {
+            val nf = java.text.NumberFormat.getIntegerInstance()
+            Text("${nf.format(st.optInt("songs"))} songs  ·  ${nf.format(st.optInt("albums"))} albums  ·  ${nf.format(st.optInt("artists"))} artists",
+                style = MaterialTheme.typography.labelMedium, color = theme.textDim.toColor(),
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 6.dp))
         }
         model.musicSync?.let { (done, total) ->
             Surface(color = theme.surfaceHigh.toColor(), shape = RoundedCornerShape(12.dp),
@@ -471,8 +456,11 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
             }
             val letters = letterKind?.let { home.letters[it] }.orEmpty()
             if (list != null && letters.size > 1) {
+                // Only the latest letter matters: dragging past ten letters doesn't queue ten jumps.
+                var jump by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
                 LetterScrubber(letters, Modifier.fillMaxSize().padding(top = 4.dp, bottom = bottomRoom)) { start ->
-                    scope.launch {
+                    jump?.cancel()
+                    jump = scope.launch {
                         val at = list.jumpTo(model.core, account, query, model.musicVersion, start)
                         if (section in listOf("albums", "artists", "songs")) list.grid.scrollToItem(at) else list.list.scrollToItem(at)
                     }
@@ -498,6 +486,36 @@ private fun emptyText(section: String, songList: String): String = when {
     section == "songs" && songList == "recentlyPlayed" -> "Nothing played yet."
     section == "songs" && songList == "mostPlayed" -> "Nothing played yet."
     else -> "Nothing here yet."
+}
+
+/** The search box at the top of the music lists (frosted in the Glass theme). */
+@Composable
+internal fun MusicSearchField(value: String, placeholder: String, onChange: (String) -> Unit) {
+    val theme = LocalTheme.current
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        placeholder = { Text(placeholder) },
+        singleLine = true,
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = theme.textDim.toColor()) },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(onClick = { onChange("") }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Clear", tint = theme.textDim.toColor())
+                }
+            }
+        },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = theme.accent.toColor(),
+            cursorColor = theme.accent.toColor(),
+            unfocusedBorderColor = if (theme.glass) Color.White.copy(alpha = 0.14f) else theme.textDim.toColor().copy(alpha = 0.5f),
+            unfocusedContainerColor = if (theme.glass) Color.White.copy(alpha = 0.06f) else Color.Transparent,
+            focusedContainerColor = if (theme.glass) Color.White.copy(alpha = 0.09f) else Color.Transparent,
+        ),
+        shape = RoundedCornerShape(if (theme.glass) 22.dp else 4.dp),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
@@ -555,7 +573,7 @@ private fun AlbumGrid(model: AppModel, list: MusicList, account: String, query: 
     }
 }
 
-/** Artists as a grid of round photos, two across, like the albums. */
+/** Artists as a grid of photos, two across, like the albums. */
 @Composable
 private fun ArtistList(model: AppModel, list: MusicList, account: String, query: String, bottomRoom: Dp) {
     val theme = LocalTheme.current
@@ -569,11 +587,10 @@ private fun ArtistList(model: AppModel, list: MusicList, account: String, query:
         modifier = Modifier.fillMaxSize(),
     ) {
         itemsIndexed(list.items, key = { i, a -> "${list.base + i}/${a.id}" }) { _, artist ->
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { model.open(ArtistPage(account, artist.id)) },
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                MusicCover(artist.primaryImage, size = null, round = true, person = true)
+            Column(Modifier.fillMaxWidth().clickable { model.open(ArtistPage(account, artist.id)) }) {
+                MusicCover(artist.primaryImage, size = null, person = true)
                 Text(artist.name, style = MaterialTheme.typography.bodyMedium, color = theme.text.toColor(), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
             }
         }
         if (list.loading) item(span = { GridItemSpan(maxLineSpan) }) { ListSpinner() }

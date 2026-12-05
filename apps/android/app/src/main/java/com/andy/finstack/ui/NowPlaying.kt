@@ -68,6 +68,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.foundation.layout.width
 import com.andy.finstack.core.FinstackCore
 import androidx.compose.ui.unit.sp
@@ -270,6 +274,23 @@ fun NowPlayingScreen(model: AppModel) {
     val account = model.musicAccount ?: song?.accountId ?: ""
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    // The other looks (the click-wheel player, the VHS tape) are whole screens of their own.
+    PlayerLook.load(context)
+    if (PlayerLook.current != "standard") {
+        var lookMenu by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxSize()) {
+            if (PlayerLook.current == "ipod") IpodPlayer(model) { lookMenu = true } else VhsPlayer(model) { lookMenu = true }
+            if (lookMenu) GlassMenu(onDismiss = { lookMenu = false }, alignment = Alignment.TopEnd,
+                modifier = Modifier.statusBarsPadding().padding(end = 16.dp, top = 56.dp)) {
+                for ((id, name) in PLAYER_LOOKS) GlassMenuItem("Look: $name", Icons.Filled.Palette, chosen = PlayerLook.current == id) {
+                    lookMenu = false
+                    PlayerLook.set(context, id)
+                }
+                GlassMenuItem("Close the player", Icons.Filled.KeyboardArrowDown) { lookMenu = false; model.back() }
+            }
+        }
+        return
+    }
     var position by remember { mutableLongStateOf(0L) }
     var showLyrics by remember { mutableStateOf(false) }
     var speedOpen by remember { mutableStateOf(false) }
@@ -325,17 +346,6 @@ fun NowPlayingScreen(model: AppModel) {
             }
             Box {
                 GlassIcon(Icons.Filled.MoreVert, "More", size = 42.dp, iconSize = 22.dp) { menu = true }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (song != null) {
-                        if (song.albumId.isNotBlank()) DropdownMenuItem(text = { Text("Go to album") }, onClick = {
-                            menu = false; model.open(AlbumPage(account, song.albumId)) })
-                        if (song.albumArtistId.isNotBlank()) DropdownMenuItem(text = { Text("Go to artist") }, onClick = {
-                            menu = false; model.open(ArtistPage(account, song.albumArtistId)) })
-                        DropdownMenuItem(text = { Text("Song radio") }, onClick = { menu = false; model.openRadio(account, song, instant = false) })
-                        DropdownMenuItem(text = { Text("Instant mix") }, onClick = { menu = false; model.openRadio(account, song, instant = true) })
-                    }
-                    DropdownMenuItem(text = { Text("Sound settings") }, onClick = { menu = false; model.open(SoundPage()) })
-                }
             }
         }
         if (song == null) {
@@ -513,6 +523,19 @@ fun NowPlayingScreen(model: AppModel) {
         }
         music.optString("singStatus").takeIf { it.isNotBlank() && singing }?.let {
             Text(it, style = MaterialTheme.typography.labelSmall, color = main, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    // The ⋮ menu, in glass over the player.
+    if (menu && song != null) GlassMenu(onDismiss = { menu = false }, alignment = Alignment.TopEnd,
+        modifier = Modifier.statusBarsPadding().padding(end = 16.dp, top = 56.dp)) {
+        if (song.albumId.isNotBlank()) GlassMenuItem("Go to album", Icons.Filled.Album) { menu = false; model.open(AlbumPage(account, song.albumId)) }
+        if (song.albumArtistId.isNotBlank()) GlassMenuItem("Go to artist", Icons.Filled.Person) { menu = false; model.open(ArtistPage(account, song.albumArtistId)) }
+        GlassMenuItem("Song radio", Icons.Filled.Radio) { menu = false; model.openRadio(account, song, instant = false) }
+        GlassMenuItem("Instant mix", Icons.Filled.AutoAwesome) { menu = false; model.openRadio(account, song, instant = true) }
+        GlassMenuItem("Sound settings", Icons.Filled.Equalizer) { menu = false; model.open(SoundPage()) }
+        for ((id, name) in PLAYER_LOOKS) GlassMenuItem("Look: $name", Icons.Filled.Palette, chosen = PlayerLook.current == id) {
+            menu = false
+            PlayerLook.set(context, id)
         }
     }
     }
