@@ -7,9 +7,7 @@
 
 #include "audio.hpp"
 
-#ifdef SIDECAR_HAS_ONNX
-#include <onnxruntime_cxx_api.h>
-#endif
+#include "onnx.hpp"
 
 namespace sidecar {
 namespace fs = std::filesystem;
@@ -28,7 +26,6 @@ const std::vector<Voice>& kokoroVoices() {
 
 #ifdef SIDECAR_HAS_ONNX
 struct VoiceEngine::Model {
-    Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "finstack-sidecar"};
     std::unique_ptr<Ort::Session> session;
 };
 #else
@@ -107,11 +104,7 @@ bool VoiceEngine::loadLocked() {
             gb_.load((fs::path(dir_) / "lexicon-gb-en.txt").string());
         }
         auto m = std::make_unique<Model>();
-        Ort::SessionOptions so;
-        so.SetIntraOpNumThreads(threads_);
-        so.SetInterOpNumThreads(1);
-        so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        m->session = std::make_unique<Ort::Session>(m->env, modelFile(dir_).c_str(), so);
+        m->session = openSession(modelFile(dir_), threads_);
         model_ = std::move(m);
         problem_.clear();
         return true;

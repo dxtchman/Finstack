@@ -34,6 +34,13 @@ int main(int argc, char** argv) {
             cfg.writerServer = j.value("writer", cfg.writerServer);
             cfg.writerModel = j.value("writer-model", cfg.writerModel);
             cfg.threads = j.value("threads", cfg.threads);
+            cfg.clapDir = j.value("clap", cfg.clapDir);
+            cfg.separatorDir = j.value("separator", cfg.separatorDir);
+            cfg.karaokeDir = j.value("karaoke", cfg.karaokeDir);
+            cfg.jellyfinDb = j.value("jellyfin-db", cfg.jellyfinDb);
+            cfg.mediaFrom = j.value("media-from", cfg.mediaFrom);
+            cfg.mediaTo = j.value("media-to", cfg.mediaTo);
+            cfg.indexAt = j.value("index-at", cfg.indexAt);
         } catch (const std::exception& e) {
             std::cerr << settings << ": " << e.what() << "\n";
         }
@@ -48,6 +55,10 @@ int main(int argc, char** argv) {
         else if (k == "--writer") cfg.writerServer = v;
         else if (k == "--writer-model") cfg.writerModel = v;
         else if (k == "--threads") cfg.threads = std::stoi(v);
+        else if (k == "--karaoke") cfg.karaokeDir = v;
+        else if (k == "--jellyfin-db") cfg.jellyfinDb = v;
+        else if (k == "--media-to") cfg.mediaTo = v;
+        else if (k == "--index-at") cfg.indexAt = v;
         else {
             std::cerr << "Unknown option " << k << "\n";
             return 2;
@@ -55,5 +66,9 @@ int main(int argc, char** argv) {
     }
     if (cfg.voiceModelDir.empty()) cfg.voiceModelDir = cfg.dataDir + "/models/kokoro";
     if (cfg.soundDir.empty()) cfg.soundDir = cfg.dataDir + "/sound";
+    if (cfg.clapDir.empty()) cfg.clapDir = cfg.dataDir + "/models/clap2";
+    if (cfg.separatorDir.empty()) cfg.separatorDir = cfg.dataDir + "/models/roformer";
+    if (cfg.karaokeDir.empty()) cfg.karaokeDir = cfg.dataDir + "/karaoke";
+    if (cfg.jellyfinDb.empty()) cfg.jellyfinDb = h + "/jellyfin/config/data/jellyfin.db";
     return sidecar::serve(cfg);
 }

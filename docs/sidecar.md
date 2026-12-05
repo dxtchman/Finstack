@@ -48,9 +48,11 @@ lyric timing and credits. The first Sidecar is a Linux PC (Andy's). It replaces 
 | `POST /speak` `{text, voice}` | yes | WAV; at most 900 characters |
 | `POST /warm` | yes | loads the voice (and the writer when the DJ is on) |
 | `POST /dj/write` | yes | `{line, ai}` exactly as before (`ai` stays the field's name for the phone's sake) |
-| `GET /sound/vectors`, `POST /sound/text`, `GET /sound/status` | yes | same format |
-| `/taste/events` | yes | same |
-| `/karaoke/*`, `/lyrics/*`, `/credits/*` | later | |
+| `GET /sound/vectors`, `POST /sound/text`, `GET /sound/status` | yes | same format; sentence vectors identical to the old ones (cosine 1.0000) |
+| `POST /sound/index` | new | maps new songs now (it also runs every night at `index-at`) |
+| `POST /karaoke/stems` `{item, soon}`, `GET /karaoke/file/<id>.ogg` | yes | same replies and the same 4-channel Ogg Opus files (the old stems folder is used as it is), byte ranges for seeking |
+| `GET /karaoke/status` | yes | what it's working on |
+| `/taste/*`, `/lyrics/*`, `/credits/*`, `/karaoke/lyrics` | no | Sonica-only: the Finstack phone doesn't use them |
 
 The old companion's `/docs` and `/openapi.json` pages aren't kept, and every address checks the Jellyfin sign-in
 itself as well as the proxy doing so.
@@ -91,3 +93,48 @@ delivery (pace and loudness), which costs nothing extra. No second voice model i
 A first line, model load included: 5 s of speech in 3.1 s. Warm: 9 to 11 s of speech in 2.3 to 2.8 s (about four times
 faster than it plays). About 450 MB of memory while the voice is loaded; nothing after ten quiet minutes. Lines said
 before come from the disk cache at once.
+
+## The models (made once from the old companion's)
+
+`sidecar/tools/export_models.py`, run with the old companion's Python environment, turns its models into ONNX files
+in `~/.local/share/finstack-sidecar/models/`:
+
+- `clap2/text.onnx`, `clap2/audio.onnx`, `clap2/r50k_base.tiktoken`: CLAP2's two halves. The Sidecar has its own
+  byte-pair tokenizer and the same log-mel front end (periodic Hann 1024, hop 320, HTK mel 128 bins 50–16000 Hz, dB)
+  and 16 × 16 patches. The audio half takes exactly 20 s clips (8 × 126 patches), as the indexer always cuts them.
+- `roformer/vocals.onnx`: Mel-Band RoFormer between its STFT and inverse STFT (the Sidecar does those: n_fft 2048,
+  hop 441). Its attention runs a few bands and a slice of time at a time, which halves the memory it needs.
+
+`sidecar-check <models dir>` compares the C++ side with the reference outputs the export saved (tokens, sentence and
+song vectors, patches, one separated chunk); `sidecar-check --library <models> <sound dir copy> <jellyfin.db>
+<media folder>` recomputes three songs against the index and writes vectors.bin again into the copy.
+
+## Replacing the old companion
+
+The Sidecar runs as `finstack-sidecar.service` on 127.0.0.1:8097, where the old `jellywave-voice.service` was (the
+tunnel and the server's `/jellywave/voice/` path stay as they are). Its settings are in
+`~/.config/finstack-sidecar/config.json`: `writer` and `writer-model` (llama-server and its GGUF), `karaoke` (the
+stems folder), `jellyfin-db`, `media-from` / `media-to` (Jellyfin's paths and where they are on this PC),
+`index-at`. The sound map's files were copied from the old companion; its nightly `jellywave-sound.timer` is off
+because the Sidecar maps new songs itself.
+
+Back to the old companion:
+
+```
+systemctl --user disable --now finstack-sidecar.service
+systemctl --user enable --now jellywave-voice.service jellywave-sound.timer
+```
+
+## Measured for the swap (Andy's PC, 6 threads, 2026-12-05)
+
+| | time | memory |
+|---|---|---|
+| Sentence vectors (`/sound/text`) | 4.3 s the first time (loading), 0.7 s after | about 0.9 GB while loaded, gone after 10 quiet minutes |
+| Mapping a song (two 20 s clips) | about 4 s | about 0.7 GB while mapping |
+| Rewriting vectors.bin (43,758 songs) | 2.6 s | |
+| Separating a song's vocals | about 2 × the song's length (a 3:08 song in 388 s) | about 2.5 GB at the top for one chunk; the model unloads after 5 quiet minutes |
+| A DJ line from the writer (Qwen 7B on the graphics card) | 35 s the first time, about 5 s after | llama-server stops after 8 quiet minutes |
+
+The old companion separated vocals on the graphics card in well under a minute. On the CPU new songs take about
+twice their length, so the song coming up is asked for early (`soon`), and the about 8,000 songs already separated
+are served as they are.

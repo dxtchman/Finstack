@@ -17,11 +17,21 @@
 #include <thread>
 
 #include <csignal>
+#include <pthread.h>
 #include <spawn.h>
 #include <sys/wait.h>
 
 #include "audio.hpp"
+#include "clap.hpp"
+#include "karaoke.hpp"
+#include "separator.hpp"
+#include "soundmap.hpp"
 #include "voices.hpp"
+
+#include <ctime>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 extern char** environ;
 
@@ -274,10 +284,33 @@ private:
 } // namespace
 
 int serve(const Config& cfg) {
+    // SIGTERM / SIGINT (systemd stopping it, Ctrl+C) end the server cleanly, so the writer's llama-server goes too.
+    // Blocked in every thread; one thread waits for them.
+    sigset_t stopSignals;
+    sigemptyset(&stopSignals);
+    sigaddset(&stopSignals, SIGTERM);
+    sigaddset(&stopSignals, SIGINT);
+    pthread_sigmask(SIG_BLOCK, &stopSignals, nullptr);
     const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
     const int threads = cfg.threads > 0 ? cfg.threads : static_cast<int>(std::max(1u, cores / 2));
     VoiceEngine voice(cfg.voiceModelDir, threads);
     Writer writer(cfg.writerServer, cfg.writerModel);
+    const LibraryConfig lib{cfg.jellyfinDb, cfg.mediaFrom, cfg.mediaTo};
+    Clap clap(cfg.clapDir, threads);
+    SoundMap sound(cfg.soundDir, lib, clap);
+    Separator separator(cfg.separatorDir, threads);
+    Karaoke karaoke(cfg.karaokeDir, lib, separator);
+    std::thread indexer;
+    // Maps new songs in the background, gently (the lowest CPU priority), then rewrites vectors.bin.
+    const auto startIndexing = [&]() {
+        if (sound.indexing() || !clap.available()) return false;
+        if (indexer.joinable()) indexer.join();
+        indexer = std::thread([&] {
+            setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 19);
+            sound.index();
+        });
+        return true;
+    };
     const fs::path cache = fs::path(cfg.dataDir) / "cache";
     std::error_code ec;
     fs::create_directories(cache, ec);
@@ -392,24 +425,109 @@ int serve(const Config& cfg) {
         res.set_header("ETag", "\"" + std::to_string(mtime) + "-" + std::to_string(size) + "\"");
         res.set_content(readFile(p), "application/octet-stream");
     });
-    http.Post("/sound/text", [&](const httplib::Request&, httplib::Response& res) {
-        res.status = 503;
-        res.set_content("the sentence model isn't installed yet", "text/plain");
+    http.Post("/sound/text", [&](const httplib::Request& req, httplib::Response& res) {
+        std::vector<std::string> texts;
+        try {
+            for (const auto& t : Json::parse(req.body).value("texts", Json::array()))
+                if (t.is_string()) texts.push_back(t.get<std::string>());
+        } catch (const std::exception&) {
+            res.status = 422;
+            return;
+        }
+        std::string problem;
+        const auto vecs = sound.text(texts, &problem);
+        if (!vecs) {
+            res.status = sound.hasProjection() ? 503 : 404;
+            res.set_content(Json{{"detail", problem}}.dump(), "application/json");
+            return;
+        }
+        res.set_content(Json{{"vectors", *vecs}}.dump(), "application/json");
+    });
+    http.Get("/sound/status", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_content(sound.status().dump(), "application/json");
+    });
+    http.Post("/sound/index", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_content(Json{{"started", startIndexing()}}.dump(), "application/json");
     });
 
-    // Quiet models go: the voice after ten minutes, the writer after eight.
+    // Sing mode's stems.
+    http.Post("/karaoke/stems", [&](const httplib::Request& req, httplib::Response& res) {
+        Json body;
+        try {
+            body = Json::parse(req.body);
+        } catch (const std::exception&) {
+            res.status = 422;
+            return;
+        }
+        int status = 200;
+        const Json r = karaoke.stems(body, status);
+        res.status = status;
+        res.set_content(r.dump(), "application/json");
+    });
+    http.Get("/karaoke/status", [&](const httplib::Request&, httplib::Response& res) {
+        res.set_content(karaoke.status().dump(), "application/json");
+    });
+    // The finished file, with byte ranges (the phone seeks in it).
+    http.Get(R"(/karaoke/file/([0-9a-fA-F]{32}\.ogg))", [&](const httplib::Request& req, httplib::Response& res) {
+        const std::string path = karaoke.file(req.matches[1]);
+        if (path.empty()) {
+            res.status = 404;
+            return;
+        }
+        const size_t size = static_cast<size_t>(fs::file_size(path, ec));
+        res.set_content_provider(size, "audio/ogg", [path](size_t offset, size_t length, httplib::DataSink& sink) {
+            std::ifstream in(path, std::ios::binary);
+            in.seekg(static_cast<std::streamoff>(offset));
+            std::vector<char> buf(std::min<size_t>(length, 256 * 1024));
+            size_t left = length;
+            while (left > 0 && in) {
+                in.read(buf.data(), static_cast<std::streamsize>(std::min(left, buf.size())));
+                const auto got = static_cast<size_t>(in.gcount());
+                if (got == 0 || !sink.write(buf.data(), got)) return false;
+                left -= got;
+            }
+            return true;
+        });
+    });
+
+    // Quiet models go: the voice and the sentence model after ten minutes, the writer after eight, the vocals model
+    // after five. New songs are mapped once a night, at indexAt (local time).
     std::atomic<bool> running{true};
     std::thread janitor([&] {
+        std::string lastNight;
         while (running) {
-            std::this_thread::sleep_for(std::chrono::seconds(30));
+            for (int i = 0; i < 30 && running; i++) std::this_thread::sleep_for(std::chrono::seconds(1));
             voice.unloadIfIdle(std::chrono::minutes(10));
             writer.stopIfIdle(std::chrono::minutes(8));
+            separator.unloadIfIdle(std::chrono::minutes(5));
+            if (!sound.indexing()) clap.unloadIfIdle(std::chrono::minutes(10));
+            if (cfg.indexAt.size() == 5) {
+                const std::time_t now = std::time(nullptr);
+                std::tm tm{};
+                localtime_r(&now, &tm);
+                char hm[6], day[11];
+                std::strftime(hm, sizeof hm, "%H:%M", &tm);
+                std::strftime(day, sizeof day, "%Y-%m-%d", &tm);
+                if (std::string(hm) >= cfg.indexAt && lastNight != day) {
+                    lastNight = day;
+                    startIndexing();
+                }
+            }
         }
     });
+    std::thread([&http, stopSignals] {
+        int sig = 0;
+        sigwait(&stopSignals, &sig);
+        std::cerr << "Stopping\n";
+        http.stop();
+    }).detach();
     std::cerr << "Finstack Sidecar on http://" << cfg.host << ":" << cfg.port << " (" << threads << " threads)\n";
     const bool ok = http.listen(cfg.host, cfg.port);
     running = false;
+    sound.stop();
     janitor.join();
+    if (indexer.joinable()) indexer.join();
+    writer.stop();
     return ok ? 0 : 1;
 }
 
