@@ -69,9 +69,23 @@ TEST_CASE("home rows: continue watching, next up, then the newest in each librar
     Json home = f.ok("home.rows");
     CHECK(home["stale"] == false);
     CHECK(home["errors"].empty());
-    REQUIRE(home["rows"].size() == 4);
+    // Each row by its kind ("resume:<account>" and so on).
+    const auto row = [&](const std::string& kind) {
+        for (const auto& r : home["rows"])
+            if (r["id"].get<std::string>().rfind(kind + ":", 0) == 0) return r;
+        for (const auto& r : home["rows"])
+            if (r["title"] == kind) return r;
+        FAIL("no row " << kind);
+        return Json();
+    };
+    // The spotlight first: films and shows with wide art.
+    REQUIRE(home["rows"].size() >= 5);
+    CHECK(home["rows"][0]["style"] == "hero");
+    REQUIRE(home["rows"][0]["items"].size() >= 1);
+    for (const auto& i : home["rows"][0]["items"]) CHECK(i["images"].contains("backdrop"));
+    CHECK(home["rows"][1]["id"] == "resume:" + f.accountId);
 
-    const Json& resume = home["rows"][0];
+    const Json resume = row("resume");
     CHECK(resume["id"] == "resume:" + f.accountId);
     CHECK(resume["title"] == "Continue watching");
     CHECK(resume["style"] == "wide");
@@ -85,13 +99,11 @@ TEST_CASE("home rows: continue watching, next up, then the newest in each librar
     CHECK(has(ozy["images"]["logo"], "/Images/Logo"));
     CHECK(has(ozy["images"]["thumb"], "/Images/Thumb"));
 
-    CHECK(home["rows"][1]["title"] == "Next up");
-    CHECK(home["rows"][1]["items"][0]["name"] == "Granite State");
-    CHECK(home["rows"][2]["title"] == "Latest in Movies");
-    CHECK(home["rows"][2]["style"] == "poster");
-    CHECK(home["rows"][2]["items"][0]["name"] == "Dune: Part Two");
-    CHECK(home["rows"][3]["title"] == "Latest in Shows");
-    CHECK(home["rows"][3]["items"][0]["userData"]["unplayedCount"] == 3);
+    CHECK(row("next_up")["title"] == "Next up");
+    CHECK(row("next_up")["items"][0]["name"] == "Granite State");
+    CHECK(row("Latest in Movies")["style"] == "poster");
+    CHECK(row("Latest in Movies")["items"][0]["name"] == "Dune: Part Two");
+    CHECK(row("Latest in Shows")["items"][0]["userData"]["unplayedCount"] == 3);
 
     CHECK(has(f.lastUrl("/UserItems/Resume"), "mediaTypes=Video"));
     CHECK(has(f.lastUrl("/Items/Latest"), "groupItems=true"));
@@ -99,7 +111,8 @@ TEST_CASE("home rows: continue watching, next up, then the newest in each librar
     // Nothing in progress: the row is left out rather than shown empty.
     f.server.nextUpEmpty = true;
     CHECK(rowIds(f.ok("home.rows")["rows"]) ==
-          std::vector<std::string>{"resume", "latest:" + std::string(kMovies), "latest:" + std::string(kShows)});
+          std::vector<std::string>{"spotlight", "resume", "picks", "favorites", "latest:" + std::string(kMovies),
+                                   "latest:" + std::string(kShows)});
 
     // The music tab has only its libraries' newest.
     Json music = f.ok("home.rows", {{"tab", "music"}});
@@ -354,7 +367,7 @@ TEST_CASE("a Jellyfin 10.8 server: the older addresses are used") {
 
     Json home = f.ok("home.rows");
     CHECK(home["errors"].empty());
-    CHECK(home["rows"].size() == 4);
+    CHECK(home["rows"].size() >= 4);
     CHECK(f.server.count(users + "/Items/Resume") == 1);
     CHECK(f.server.count(users + "/Items/Latest") == 2);
 

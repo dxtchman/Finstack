@@ -89,6 +89,23 @@ void Core::registerMediaCommands() {
                         [&o, limit] { return o.connector->resume(o.session, limit, false); });
                     ask("next_up", "Next up", "wide", true,
                         [&o, limit] { return o.connector->nextUp(o.session, limit, ""); });
+                    // Films you haven't seen, a different few each time: the spotlight's picks too.
+                    ask("picks", "Something to watch", "poster", false, [&o, limit] {
+                        ItemQuery q;
+                        q.types = {ItemType::Movie};
+                        q.played = false;
+                        q.sortBy = SortBy::Random;
+                        q.limit = limit;
+                        return o.connector->items(o.session, q).items;
+                    });
+                    ask("favorites", "Your favorites", "poster", false, [&o, limit] {
+                        ItemQuery q;
+                        q.types = {ItemType::Movie, ItemType::Series};
+                        q.favoritesOnly = true;
+                        q.sortBy = SortBy::Random;
+                        q.limit = limit;
+                        return o.connector->items(o.session, q).items;
+                    });
                 }
                 for (const Library& l : cachedLibraries(a.id)) {
                     if (tabId(l.tab) != tab) continue;
@@ -97,9 +114,19 @@ void Core::registerMediaCommands() {
                 }
                 // Wait for every one before leaving (they use o), then report the first problem that matters.
                 std::optional<Error> problem;
+                // The spotlight at the top: the picks and the newest films and shows that have wide art, taking
+                // turns, up to eight (the first server's, when there are several).
+                std::vector<std::vector<MediaItem>> spotlightFrom;
+                const size_t rowsBefore = rows.size();
                 for (auto& r : pending) {
                     try {
                         auto items = r.items.get();
+                        if (r.id == "picks" || r.id.rfind("latest:", 0) == 0) {
+                            std::vector<MediaItem> wide;
+                            for (const auto& m : items)
+                                if (!m.images.backdrop.empty() && (m.type == ItemType::Movie || m.type == ItemType::Series)) wide.push_back(m);
+                            if (!wide.empty()) spotlightFrom.push_back(std::move(wide));
+                        }
                         if (items.empty()) continue;
                         rows.push_back(Json{{"id", r.id + ":" + a.id},
                                             {"accountId", a.id},
@@ -116,6 +143,21 @@ void Core::registerMediaCommands() {
                     }
                 }
                 if (problem) throw *problem;
+                if (tab == "movies_tv" && !spotlightFrom.empty() && rowsBefore == 0) {
+                    std::vector<MediaItem> spot;
+                    std::set<std::string> seen;
+                    for (size_t i = 0; spot.size() < 8; i++) {
+                        bool any = false;
+                        for (const auto& list : spotlightFrom) {
+                            if (i >= list.size()) continue;
+                            any = true;
+                            if (spot.size() < 8 && seen.insert(list[i].id).second) spot.push_back(list[i]);
+                        }
+                        if (!any) break;
+                    }
+                    rows.insert(rows.begin(), Json{{"id", "spotlight:" + a.id}, {"accountId", a.id}, {"title", ""},
+                                                   {"style", "hero"}, {"items", listJson(spot, a.id)}});
+                }
             } catch (const Error& e) {
                 ++failed;
                 errors.push_back(errorJson(a.id, e));

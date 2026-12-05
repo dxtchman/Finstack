@@ -50,6 +50,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,7 +95,18 @@ fun MoviesTvTab(model: AppModel) {
             }
         }
         items(model.homeRows, key = { it.id }) { row ->
-            ItemRow(row.title, row.items, wide = row.wide) { model.openItem(it) }
+            if (row.style == "hero") {
+                Spotlight(model, row.items)
+                // Straight to a library.
+                if (libraries.isNotEmpty()) LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(libraries, key = { "chip/" + it.accountId + "/" + it.id }) { library ->
+                        MusicChip(library.name, selected = false) { model.open(LibraryPage(library.accountId, library.id, library.name)) }
+                    }
+                }
+            } else {
+                ItemRow(row.title, row.items, wide = row.wide) { model.openItem(it) }
+            }
         }
         if (libraries.isNotEmpty()) {
             item(key = "libraries") {
@@ -105,6 +122,83 @@ fun MoviesTvTab(model: AppModel) {
         if (model.homeLoaded && model.homeRows.isEmpty() && libraries.isEmpty()) {
             item(key = "empty") {
                 Text("Nothing here yet.", color = theme.textDim.toColor(), modifier = Modifier.padding(16.dp))
+            }
+        }
+    }
+}
+
+/**
+ * The spotlight at the top of Media: films and shows with their wide art, swiped through (or turning by themselves
+ * every seven seconds): the title's logo, what it is, a line of what it's about, Play and More.
+ */
+@Composable
+private fun Spotlight(model: AppModel, items: List<Item>) {
+    if (items.isEmpty()) return
+    val theme = LocalTheme.current
+    val pager = androidx.compose.foundation.pager.rememberPagerState { items.size }
+    LaunchedEffect(items.size) {
+        while (items.size > 1) {
+            kotlinx.coroutines.delay(7000)
+            if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % items.size)
+        }
+    }
+    Column(Modifier.padding(top = 4.dp)) {
+        androidx.compose.foundation.pager.HorizontalPager(state = pager, contentPadding = PaddingValues(horizontal = 16.dp),
+            pageSpacing = 12.dp) { i ->
+            val item = items[i]
+            val shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(16f).dp)
+            Box(Modifier.fillMaxWidth().aspectRatio(1.2f).shadow(16.dp, shape).clip(shape).background(theme.surfaceHigh.toColor())
+                .clickable { model.openItem(item) }) {
+                RemoteImage(item.backdropImage, contentDescription = item.name, modifier = Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop) {}
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0f to Color.Transparent, 0.45f to Color.Black.copy(alpha = 0.1f), 1f to Color.Black.copy(alpha = 0.85f))))
+                Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(18.dp)) {
+                    if (item.logoImage.isNotBlank()) {
+                        RemoteImage(item.logoImage, contentDescription = item.name,
+                            modifier = Modifier.height(58.dp).fillMaxWidth(0.7f),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = Alignment.BottomStart) {
+                            Text(item.name, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Text(item.name, style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.Bold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    val j = item.json
+                    val meta = listOfNotNull(
+                        j.optInt("year").takeIf { it > 0 }?.toString(),
+                        j.optString("officialRating").takeIf { it.isNotBlank() },
+                        j.optLong("runtimeMs").takeIf { it > 0 }?.let { ms -> val m = ms / 60000; if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m" },
+                        if (item.type == "series") "Series" else null,
+                        j.optDouble("communityRating", 0.0).takeIf { it > 0 }?.let { "★ " + String.format(java.util.Locale.US, "%.1f", it) },
+                    ).joinToString("  ·  ")
+                    if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(top = 8.dp))
+                    val overview = j.optString("overview")
+                    if (overview.isNotBlank()) Text(overview, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.75f),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.clip(RoundedCornerShape(50)).background(Color.White)
+                            .clickable { if (item.type == "movie") model.open(PlayerPage(item, false)) else model.openItem(item) }
+                            .padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black, modifier = Modifier.size(20.dp))
+                            Text(if (item.positionMs > 0) "Resume" else "Play", color = Color.Black, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 4.dp))
+                        }
+                        Text("More", color = Color.White, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.18f))
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
+                                .clickable { model.openItem(item) }.padding(horizontal = 20.dp, vertical = 10.dp))
+                    }
+                }
+            }
+        }
+        // Which one it's on.
+        if (items.size > 1) Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center) {
+            for (i in items.indices) {
+                val on = i == pager.currentPage
+                Box(Modifier.padding(horizontal = 3.dp).size(width = if (on) 18.dp else 6.dp, height = 6.dp).clip(RoundedCornerShape(3.dp))
+                    .background(theme.text.toColor().copy(alpha = if (on) 0.9f else 0.3f)))
             }
         }
     }

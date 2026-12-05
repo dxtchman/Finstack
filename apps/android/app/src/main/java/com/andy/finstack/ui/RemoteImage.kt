@@ -143,7 +143,9 @@ object ImageLoader {
 /** Shows the image at [url] once it has loaded; [placeholder] until then, and when there is none. */
 @Composable
 fun RemoteImage(url: String, contentDescription: String?, modifier: Modifier = Modifier,
-                contentScale: ContentScale = ContentScale.Crop, placeholder: @Composable () -> Unit) {
+                contentScale: ContentScale = ContentScale.Crop,
+                alignment: androidx.compose.ui.Alignment = androidx.compose.ui.Alignment.Center,
+                placeholder: @Composable () -> Unit) {
     val image by produceState(initialValue = if (url.isBlank()) null else ImageLoader.peek(url), url) {
         // The state outlives a change of address, so always start from this address's picture.
         value = if (url.isBlank()) null else ImageLoader.peek(url)
@@ -154,6 +156,6 @@ fun RemoteImage(url: String, contentDescription: String?, modifier: Modifier = M
         placeholder()
     } else {
         Image(bitmap = loaded, contentDescription = contentDescription, modifier = modifier,
-            contentScale = contentScale)
+            contentScale = contentScale, alignment = alignment)
     }
 }

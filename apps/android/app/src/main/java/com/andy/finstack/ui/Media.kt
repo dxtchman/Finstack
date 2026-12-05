@@ -133,7 +133,7 @@ class Item(val json: JSONObject) {
 data class Person(val id: String, val name: String, val role: String, val type: String, val image: String)
 
 /** One row of the home page. */
-data class HomeRow(val id: String, val title: String, val wide: Boolean, val items: List<Item>)
+data class HomeRow(val id: String, val title: String, val wide: Boolean, val items: List<Item>, val style: String = "")
 
 /** A track as a short line: "4K HEVC HDR10", "English - TRUEHD - 7.1 - Default". */
 data class Track(val kind: String, val index: Int, val title: String, val isDefault: Boolean, val forced: Boolean)
@@ -172,7 +172,8 @@ fun strings(array: JSONArray?): List<String> {
 }
 
 fun homeRows(result: JSONObject): List<HomeRow> = objects(result.optJSONArray("rows")).map {
-    HomeRow(it.optString("id"), it.optString("title"), it.optString("style") == "wide", items(it.optJSONArray("items")))
+    HomeRow(it.optString("id"), it.optString("title"), it.optString("style") == "wide", items(it.optJSONArray("items")),
+        it.optString("style"))
 }
 
 /** The sorts the library screen offers, in menu order, with the core's ids. */
