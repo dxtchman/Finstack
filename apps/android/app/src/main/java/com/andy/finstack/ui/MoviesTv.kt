@@ -68,6 +68,11 @@ import kotlinx.coroutines.launch
 fun MoviesTvTab(model: AppModel) {
     val theme = LocalTheme.current
     LaunchedEffect(Unit) { if (!model.homeLoaded) model.loadHome() }
+    // The spotlight arriving above where the page was (last time's rows had none): show it.
+    val first = model.homeRows.firstOrNull()?.id ?: ""
+    LaunchedEffect(first) {
+        if (first.startsWith("spotlight:") && model.homeList.firstVisibleItemIndex <= 2) model.homeList.scrollToItem(0)
+    }
     val bottomRoom = if (theme.floatingBar) 120.dp else 16.dp
     val libraries = model.librariesFor("movies_tv")
 
