@@ -149,6 +149,7 @@ class Playback(private val core: FinstackCore, private val scope: CoroutineScope
     fun stopMusic() = musicCommand("music.stop")
     fun jump(entryId: String) = musicCommand("music.jump", JSONObject().put("entryId", entryId))
     fun setShuffle(on: Boolean) = musicCommand("music.setShuffle", JSONObject().put("on", on), thenQueue = true)
+    fun setRepeat(mode: String) = musicCommand("music.setRepeat", JSONObject().put("mode", mode))
     fun cycleRepeat() {
         val next = when (music.optString("repeat")) { "off" -> "all"; "all" -> "one"; else -> "off" }
         musicCommand("music.setRepeat", JSONObject().put("mode", next))

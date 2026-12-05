@@ -13,7 +13,8 @@ cmake --build build-desktop --target finstack-desktop
 ```
 
 Needs Qt 6.4 or newer (Base, Declarative, Quick Controls, Quick Dialogs), FFmpeg, libmpv and OpenSSL. CI builds it for
-Linux (x64) and macOS (Apple Silicon, an app bundle made with macdeployqt).
+Linux (x64: `Finstack-x86_64.AppImage`, one file with its own Qt, FFmpeg and mpv that runs on any recent
+distribution; make it executable and open it) and macOS (Apple Silicon, an app bundle made with macdeployqt).
 
 Films and shows play in their own window, handed to libmpv. On Wayland the app runs through XWayland so the player
 can draw into it; set `QT_QPA_PLATFORM` to choose otherwise.

@@ -81,6 +81,9 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.ShuffleOn
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Equalizer
@@ -488,17 +491,22 @@ fun NowPlayingScreen(model: AppModel) {
                 .combinedClickable(
                     onClick = { playback.cycleRepeat() },
                     onLongClick = {
-                        val pick = { mode: String -> model.setMusicSetting("radioMode", mode) }
+                        // A radio only runs with repeat off (repeat keeps the queue going itself), so picking one turns
+                        // repeat off and the button shows the radio.
+                        val pick = { mode: String ->
+                            model.setMusicSetting("radioMode", mode)
+                            if (mode != "off" && repeat != "off") playback.setRepeat("off")
+                        }
                         model.menu = MenuRequest(radioCorner, buildList {
                             for ((id, title) in RADIO_MODES)
-                                add(MenuEntry((if (id == radioMode) "✓ " else "") + title, if (id == "off") Icons.Filled.Repeat else Icons.Filled.Radio) { pick(id) })
+                                add(MenuEntry((if (id == radioMode) "✓ " else "") + title, radioIcon(id)) { pick(id) })
                             add(MenuEntry("Song radio from this song", Icons.Filled.Radio) { model.openRadio(account, song, instant = false) })
                             add(MenuEntry("Sonic radio from this song", Icons.Filled.GraphicEq) { model.openSonicRadio(account, song) })
                         })
                     },
                 ).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val radioOn = radioMode != "off" && repeat == "off"
-                Icon(if (repeat == "one") Icons.Filled.RepeatOne else if (radioOn) Icons.Filled.Radio else Icons.Filled.Repeat,
+                Icon(if (repeat == "one") Icons.Filled.RepeatOne else if (radioOn) radioIcon(radioMode) else Icons.Filled.Repeat,
                     contentDescription = "Repeat (hold for radio)", tint = if (repeat != "off" || radioOn) main else dim,
                     modifier = Modifier.size(28.dp))
                 Text(when {
@@ -948,3 +956,14 @@ private fun Modifier.blurIfSupported(radius: androidx.compose.ui.unit.Dp): Modif
 /** Radio, as Sonicwave has it: what plays when the queue runs out (music.radioModes has the same list). */
 val RADIO_MODES = listOf("off" to "Off", "sonic" to "Sonic", "similar" to "Similar", "continuous" to "Continuous",
     "album" to "Album mix", "reshuffle" to "Reshuffle", "random" to "Random")
+
+/** Each radio's own icon (and Off is the plain repeat). */
+fun radioIcon(mode: String): androidx.compose.ui.graphics.vector.ImageVector = when (mode) {
+    "sonic" -> Icons.Filled.GraphicEq
+    "similar" -> Icons.Filled.Hub
+    "continuous" -> Icons.Filled.AllInclusive
+    "album" -> Icons.Filled.Album
+    "reshuffle" -> Icons.Filled.ShuffleOn
+    "random" -> Icons.Filled.Casino
+    else -> Icons.Filled.Repeat
+}

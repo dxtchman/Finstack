@@ -407,4 +407,13 @@ TEST_CASE("quick movie: reading what someone wants to watch") {
     CHECK(score(comedy, m, {}, 0.0) < 0);  // seen, and not asked to rewatch
     m.userData.played = false;
     CHECK(reply(comedy, m) == "How about The Mask (1994)? A 101-minute comedy you haven't seen yet, rated 6.9.");
+    // Series: later parts are spotted by name.
+    CHECK(franchise("Dune: Part Two") == "dune");
+    CHECK(franchise("Dune") == "dune");
+    CHECK(franchise("The Avengers") == "avengers");
+    CHECK(franchise("Avengers: Endgame") == "avengers");
+    CHECK(franchise("Toy Story 3") == "toy story");
+    CHECK(franchise("Rocky IV") == "rocky");
+    CHECK(franchise("Spider-Man: Across the Spider-Verse") == "spider-man");
+    CHECK(franchise("Up").empty());
 }

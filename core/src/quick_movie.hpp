@@ -31,6 +31,10 @@ Ask parse(const std::string& text, const std::vector<std::string>& serverGenres,
 // jitter (0..1) keeps the same sentence from always giving the same film.
 double score(const Ask& a, const MediaItem& m, const std::set<std::string>& liked, double jitter);
 
+// A film's series, for spotting later parts: "Dune: Part Two" and "Dune" are both "dune", "The Avengers" and
+// "Avengers: Endgame" both "avengers", "Toy Story 3" is "toy story". "" when there's nothing to go on.
+std::string franchise(const std::string& name);
+
 // The line offered with the film: "How about The Mask (1994)? A 101-minute comedy, rated 6.9."
 std::string reply(const Ask& a, const MediaItem& m);
 

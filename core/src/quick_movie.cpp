@@ -202,6 +202,29 @@ double score(const Ask& a, const MediaItem& m, const std::set<std::string>& like
     return s;
 }
 
+std::string franchise(const std::string& name) {
+    std::string n = lower(name);
+    if (n.rfind("the ", 0) == 0) n = n.substr(4);
+    if (const size_t colon = n.find(':'); colon != std::string::npos) n = n.substr(0, colon);
+    else if (const size_t dash = n.find(" - "); dash != std::string::npos) n = n.substr(0, dash);
+    // A number or "Part Two" at the end: "Toy Story 3", "Shrek 2", "Rocky IV", "Kill Bill Vol. 2".
+    static const char* kTails[] = {" part two", " part three", " part four", " part 2", " part 3", " part 4", " part ii",
+                                   " part iii", " vol. 2", " vol. 3", " volume 2", " chapter 2", " chapter 3", " chapter 4",
+                                   " ii", " iii", " iv", " vi", " 2", " 3", " 4", " 5", " 6", " 7", " 8", " 9"};
+    for (bool again = true; again;) {
+        again = false;
+        for (const char* t : kTails) {
+            const std::string tail = t;
+            if (n.size() > tail.size() + 2 && n.compare(n.size() - tail.size(), tail.size(), tail) == 0) {
+                n.erase(n.size() - tail.size());
+                again = true;
+            }
+        }
+    }
+    while (!n.empty() && !std::isalnum(static_cast<unsigned char>(n.back()))) n.pop_back();
+    return n.size() >= 3 ? n : std::string();
+}
+
 std::string reply(const Ask& a, const MediaItem& m) {
     std::string line = "How about " + m.name + (m.year > 0 ? " (" + std::to_string(m.year) + ")" : "") + "?";
     std::string what;

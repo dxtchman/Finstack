@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -195,11 +196,16 @@ internal fun QuickMovieCard(model: AppModel) {
     val turns = remember { mutableStateListOf<QuickTurn>() }
     val offered = remember { mutableStateListOf<String>() }
     var lastAsk by remember { mutableStateOf("") }
-    fun ask(t: String) {
+    // One question and its answer at a time: a new question replaces both, "Another one" only the answer.
+    fun ask(t: String, again: Boolean = false) {
         if (busy) return
         busy = true
         lastAsk = t
-        if (t.isNotBlank()) turns += QuickTurn(true, t)
+        if (again) turns.removeAll { !it.mine }
+        else {
+            turns.clear()
+            if (t.isNotBlank()) turns += QuickTurn(true, t)
+        }
         scope.launch {
             try {
                 val r = model.core.obj("media.quick", JSONObject().put("accountId", account).put("text", t).put("skip", JSONArray(offered.toList())))
@@ -209,7 +215,6 @@ internal fun QuickMovieCard(model: AppModel) {
             } catch (e: CoreException) {
                 turns += QuickTurn(false, e.message ?: "I couldn't find one.")
             }
-            while (turns.size > 6) turns.removeAt(0)
             busy = false
         }
     }
@@ -251,7 +256,10 @@ internal fun QuickMovieCard(model: AppModel) {
                                     Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Text("Play", modifier = Modifier.padding(start = 4.dp))
                                 }
-                                TextButton(onClick = { ask(lastAsk) }) { Text("Another one", color = theme.accent.toColor()) }
+                                TextButton(onClick = { ask(lastAsk, again = true) }) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = theme.accent.toColor(), modifier = Modifier.size(18.dp))
+                                    Text("Another one", color = theme.accent.toColor(), modifier = Modifier.padding(start = 6.dp))
+                                }
                             }
                         }
                         if (turn.others.isNotEmpty()) {

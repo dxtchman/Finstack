@@ -34,6 +34,8 @@ const char* kListFields =
 // Copying a music library: what its lists show and sort by, without the counts and overviews that make a big
 // page slow for the server to answer.
 const char* kLeanFields = "PrimaryImageAspectRatio,Genres,DateCreated,SortName";
+// A grid of posters: the card's own words and the poster, nothing else for the server to work out.
+const char* kGridFields = "PrimaryImageAspectRatio,SortName,ChildCount";
 // How long an ordinary request may take.
 constexpr int kTimeoutMs = 15000;
 // How long a lean page may take: thousands of songs on a NAS can take a while.
@@ -425,6 +427,7 @@ public:
             query.add("nameLessThan", "A");
         else
             query.add("nameStartsWith", q.nameStartsWith);
+        if (!q.nameLessThan.empty()) query.add("nameLessThan", q.nameLessThan);
         query.add("personIds", q.personId);
         query.add("artistIds", q.artistId);
         query.add("albumIds", q.albumId);
@@ -436,8 +439,8 @@ public:
         if (q.idsOnly) {
             query.flag("enableImages", false).flag("enableUserData", false);
         } else {
-            query.add("fields", q.details ? kDetailFields : q.lean ? kLeanFields : kListFields);
-            query.add("enableImageTypes", "Primary,Backdrop,Thumb,Logo");
+            query.add("fields", q.details ? kDetailFields : q.lean ? kLeanFields : q.grid ? kGridFields : kListFields);
+            query.add("enableImageTypes", q.grid ? "Primary" : "Primary,Backdrop,Thumb,Logo");
             query.add("imageTypeLimit", 1);
         }
         query.flag("enableTotalRecordCount", true);

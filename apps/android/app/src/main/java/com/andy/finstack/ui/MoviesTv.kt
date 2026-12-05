@@ -322,19 +322,25 @@ fun LibraryContent(model: AppModel, page: LibraryPage, bottomRoom: Dp = 24.dp) {
         if (nearEnd && page.canLoadMore && page.items.isNotEmpty()) page.load(model.core, reset = false)
     }
 
+    // The letter scrubber's marks follow the sort and filters.
+    LaunchedEffect(page, page.sort, page.descending, page.unwatched, page.favorites, page.genre, page.search) {
+        page.loadLetters(model.core)
+    }
+
     Column(Modifier.fillMaxSize()) {
         // The sort, beside the filters.
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { FilterBar(page) { reload() } }
             SortMenu(page) { reload() }
         }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyVerticalGrid(
             state = page.grid,
             columns = GridCells.Adaptive(minSize = 108.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomRoom),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.fillMaxSize(),
         ) {
             if (page.total >= 0) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -369,6 +375,14 @@ fun LibraryContent(model: AppModel, page: LibraryPage, bottomRoom: Dp = 24.dp) {
                     Text("Nothing matches.", color = theme.textDim.toColor(), modifier = Modifier.padding(8.dp))
                 }
             }
+        }
+        // The same glass letter scrubber as Music's lists: a letter jumps there (the count line is item 0).
+        if (page.letters.size > 1) LetterScrubber(page.letters, Modifier.fillMaxSize().padding(top = 4.dp, bottom = bottomRoom)) { start ->
+            scope.launch {
+                page.loadThrough(model.core, start)
+                page.grid.scrollToItem((start + if (page.total >= 0) 1 else 0).coerceAtMost(page.items.size))
+            }
+        }
         }
     }
 }
@@ -471,23 +485,6 @@ private fun FilterBar(page: LibraryPage, onChange: () -> Unit) {
                                 },
                             )
                         }
-                    }
-                }
-            }
-        }
-        if (page.sort == "name") {
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp)) {
-                items(letters) { l ->
-                    val selected = page.letter == l
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .then(if (selected) Modifier.background(theme.accentBrush(alpha = 0.3f)) else Modifier)
-                            .clickable { if (!selected) { page.letter = l; onChange() } }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(l.ifBlank { "All" }, style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) theme.text.toColor() else theme.textDim.toColor())
                     }
                 }
             }

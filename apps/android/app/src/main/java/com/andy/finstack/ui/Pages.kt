@@ -40,10 +40,14 @@ class LibraryPage(val accountId: String, val parentId: String, val title: String
 
     val canLoadMore: Boolean get() = !loading && error == null && (total < 0 || items.size < total)
 
+    /** Where each letter starts (sorted by name, no search): the letter scrubber's marks. */
+    var letters by mutableStateOf<List<Pair<String, Int>>>(emptyList())
+
     override suspend fun start(core: FinstackCore) {
+        // A first load that was cut off (the page swiped away while it loaded) is tried again.
+        if (total < 0 && !loading && items.isEmpty()) load(core, reset = true)
         if (started) return
         started = true
-        load(core, reset = true)
         genres = try {
             strings(core.obj("items.genres", JSONObject().put("accountId", accountId).put("parentId", parentId))
                 .optJSONArray("genres"))
@@ -55,7 +59,30 @@ class LibraryPage(val accountId: String, val parentId: String, val title: String
     private var generation = 0
 
     /** The next page, or the first again after the sort or a filter changed. */
-    suspend fun load(core: FinstackCore, reset: Boolean) {
+    suspend fun loadLetters(core: FinstackCore) {
+        if (sort != "name" || descending || search.isNotBlank()) {
+            letters = emptyList()
+            return
+        }
+        letters = try {
+            val p = JSONObject().put("accountId", accountId).put("parentId", parentId)
+            if (unwatched) p.put("played", false)
+            if (favorites) p.put("favorite", true)
+            if (genre.isNotBlank()) p.put("genres", JSONArray().put(genre))
+            val arr = core.obj("items.letters", p).optJSONArray("letters") ?: JSONArray()
+            (0 until arr.length()).mapNotNull { i -> arr.optJSONArray(i)?.let { it.optString(0) to it.optInt(1) } }
+        } catch (e: CoreException) {
+            emptyList()
+        }
+    }
+
+    /** Loads on (bigger pages) until item [index] is in the list. */
+    suspend fun loadThrough(core: FinstackCore, index: Int) {
+        var guard = 0
+        while (items.size <= index && canLoadMore && guard++ < 40) load(core, reset = false, limit = 500)
+    }
+
+    suspend fun load(core: FinstackCore, reset: Boolean, limit: Int = 100) {
         if (reset) {
             // Anything still loading is for the old sort or filter: its answer is dropped.
             generation++
@@ -75,7 +102,8 @@ class LibraryPage(val accountId: String, val parentId: String, val title: String
                 .put("sortBy", sort)
                 .put("descending", descending)
                 .put("start", items.size)
-                .put("limit", 100)
+                .put("limit", limit)
+                .put("grid", true)
             if (unwatched) p.put("played", false)
             if (favorites) p.put("favorite", true)
             if (genre.isNotBlank()) p.put("genres", JSONArray().put(genre))

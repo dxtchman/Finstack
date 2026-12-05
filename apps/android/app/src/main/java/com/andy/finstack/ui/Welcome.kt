@@ -49,6 +49,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -217,46 +225,100 @@ private fun ThemeChip(choice: ThemeChoice, selected: Boolean, onClick: () -> Uni
     }
 }
 
-/** A small live copy of the app in the chosen look: the backdrop, a header, cards, the mini player and the tab bar. */
+/**
+ * The Music page as it really looks in the chosen look, made of the app's own pieces (its header, search, section
+ * chips, For You cards, the floating mini player and tab bar), drawn at full phone size and scaled down to fit.
+ */
 @Composable
 private fun LookPreview(model: AppModel) {
     val theme = LocalTheme.current
-    val shape = RoundedCornerShape(24.dp)
-    Box(Modifier.fillMaxWidth().height(300.dp).clip(shape).border(1.dp, Color.White.copy(alpha = 0.15f), shape)
-        .background(theme.backgroundBrush())) {
-        if (theme.glass) GlassBackdrop(model.playback.song?.primaryImage)
-        Column(Modifier.fillMaxSize().padding(14.dp)) {
-            Text("Music", style = MaterialTheme.typography.titleLarge, color = theme.text.toColor(), fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 8.dp)) {
-                for ((i, label) in listOf("For You", "Songs", "Albums").withIndex())
-                    Box(Modifier.clip(RoundedCornerShape(999.dp)).background(if (i == 0) theme.accent.toColor() else theme.surface.toColor().copy(alpha = 0.7f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)) {
-                        Text(label, style = MaterialTheme.typography.labelMedium, color = if (i == 0) theme.onAccent.toColor() else theme.text.toColor())
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val fullW = config.screenWidthDp.dp
+    val fullH = config.screenHeightDp.dp
+    val shape = RoundedCornerShape(28.dp)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(380.dp).clip(shape)
+        .border(1.dp, Color.White.copy(alpha = 0.18f), shape)) {
+        val scale = minOf(maxWidth / fullW, maxHeight / fullH)
+        Box(Modifier.align(Alignment.Center).requiredSize(fullW, fullH)
+            .graphicsLayer { scaleX = scale; scaleY = scale }) {
+            PreviewMusicPage(model)
+        }
+        // A picture to look at: taps don't reach the copy's search box or buttons.
+        Box(Modifier.matchParentSize().pointerInput(Unit) {
+            awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+        })
+    }
+}
+
+@Composable
+private fun PreviewMusicPage(model: AppModel) {
+    val theme = LocalTheme.current
+    val backdrop = if (theme.glass) rememberBackdrop() else null
+    androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
+        Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
+            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+                if (theme.glass) GlassBackdrop(null)
+                androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides true) {
+                    Column(Modifier.fillMaxSize().padding(top = 24.dp)) {
+                        Header("Music", onMenu = {}, onSettings = {}, refreshing = false, showRefresh = true, onSearch = null, onRefresh = {})
+                        MusicSearchField("", "Search your music") {}
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((i, section) in MUSIC_SECTIONS.take(5).withIndex()) MusicChip(section.second, selected = i == 0) {}
+                        }
+                        // For You: the DJ card and a row of mixes, as the page has them.
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                            .glassCard(RoundedCornerShape(theme.cardRadius.dp), theme.surface.toColor()).padding(16.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text("DJ", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(), fontWeight = FontWeight.SemiBold)
+                                Text("A set for right now, blended on the beat, with someone talking you through it",
+                                    style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
+                            }
+                        }
+                        SectionHeader("Made for you")
+                        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            for ((title, colors) in listOf("Daily Mix" to ("#ff7b4397" to "#ffdc2430"), "Discover" to ("#ff1d976c" to "#ff93f9b9"),
+                                "Rediscover" to ("#ff4568dc" to "#ffb06ab3")))
+                                MixCard(JSONObject().put("id", title).put("title", title).put("c1", colors.first).put("c2", colors.second), 156.dp) {}
+                        }
                     }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val gradients = listOf(0xFF7B4397 to 0xFFDC2430, 0xFF1D976C to 0xFF93F9B9, 0xFF4568DC to 0xFFB06AB3)
-                for ((a, b) in gradients) Box(Modifier.weight(1f).height(86.dp).clip(RoundedCornerShape(theme.cardRadius.dp))
-                    .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(a), Color(b)))))
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().height(40.dp).glassCard(RoundedCornerShape(theme.cardRadius.dp), theme.surface.toColor())) {
-                Text("Daily Mix", color = theme.text.toColor(), modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
-            }
-            Spacer(Modifier.weight(1f))
-            // The mini player over the tab bar.
-            Box(Modifier.fillMaxWidth().height(40.dp).glassCard(RoundedCornerShape(theme.barRadius.coerceAtMost(20f).dp), theme.surfaceHigh.toColor())) {
-                Row(Modifier.align(Alignment.CenterStart).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)).background(theme.accentBrush()))
-                    Text("Now playing", style = MaterialTheme.typography.labelLarge, color = theme.text.toColor(), modifier = Modifier.padding(start = 8.dp))
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            Box(Modifier.fillMaxWidth().height(40.dp).glassCard(RoundedCornerShape(theme.barRadius.coerceAtMost(20f).dp), theme.surface.toColor())) {
-                Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                    for (label in listOf("Media", "Music", "Profile"))
-                        Text(label, style = MaterialTheme.typography.labelMedium, color = if (label == "Music") theme.accent.toColor() else theme.textDim.toColor())
-                }
+            // The floating mini player over the tab bar, as on every page while a song plays.
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                PreviewMiniPlayer()
+                PreviewTabBar()
+            }
+        }
+    }
+}
+
+/** The mini player's look (the real one only shows while something plays). */
+@Composable
+private fun PreviewMiniPlayer() {
+    val theme = LocalTheme.current
+    val glass = theme.glass
+    val floating = theme.floatingBar
+    val miniShape = if (glass) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
+    Box(Modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp).padding(top = 4.dp)
+        .then(if (floating) Modifier.height(BarHeight) else Modifier)
+        .then(if (glass) Modifier.shadow(16.dp, miniShape, ambientColor = Color.Black.copy(alpha = 0.45f),
+            spotColor = Color.Black.copy(alpha = 0.45f)) else Modifier)
+        .panel(miniShape, theme.surfaceHigh.toColor())) {
+        Row(Modifier.fillMaxSize().padding(start = if (glass) 7.dp else 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.fillMaxHeight().aspectRatio(1f).clip(if (glass) CircleShape else RoundedCornerShape(8.dp))
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFAA5CC3), Color(0xFF00A4DC)))))
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text("Midnight City", style = MaterialTheme.typography.bodyMedium, color = theme.text.toColor(), maxLines = 1,
+                    fontWeight = if (glass) FontWeight.SemiBold else null)
+                Text("M83", style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(), maxLines = 1)
+            }
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = theme.text.toColor())
+            }
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.SkipNext, contentDescription = null, tint = theme.text.toColor())
             }
         }
     }

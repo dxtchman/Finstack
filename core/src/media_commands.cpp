@@ -4,6 +4,8 @@
 #include <random>
 #include <set>
 #include <future>
+#include <map>
+#include <optional>
 #include <set>
 
 #include "finstack/core.hpp"
@@ -238,9 +240,47 @@ void Core::registerMediaCommands() {
         q.ids = optStrings(p, "ids");
         q.start = static_cast<int>(std::max<long long>(0, optInt(p, "start", 0)));
         q.limit = static_cast<int>(std::clamp<long long>(optInt(p, "limit", 100), 1, 500));
+        q.grid = optBool(p, "grid", false);
         ItemPage page = o.connector->items(o.session, q);
         for (auto& item : page.items) item.accountId = o.account.id;
         return toJson(page);
+    };
+
+    // Where each letter starts in a library sorted by name (the letter scrubber): how many come before it.
+    commands_["items.letters"] = [this](const Json& p) {
+        Open o = open(requireString(p, "accountId"));
+        ItemQuery base;
+        base.parentId = requireString(p, "parentId");
+        base.types = typesFrom(p);
+        if (base.types.empty())
+            if (auto lib = cachedLibrary(o.account.id, base.parentId)) base.types = defaultTypes(lib->collectionType);
+        base.recursive = !base.types.empty();
+        base.played = optTriState(p, "played");
+        base.favoritesOnly = optBool(p, "favorite", false);
+        base.genres = optStrings(p, "genres");
+        base.idsOnly = true;
+        base.limit = 1;  // only the count is wanted
+        std::vector<std::string> letters;
+        for (char c = 'A'; c <= 'Z'; c++) letters.emplace_back(1, c);
+        // Every letter at once: how many sort before it (the first of that letter's index).
+        std::vector<std::future<int>> before;
+        for (const auto& l : letters)
+            before.push_back(std::async(std::launch::async, [&o, base, l] {
+                ItemQuery q = base;
+                q.nameLessThan = l;
+                return o.connector->items(o.session, q).total;
+            }));
+        ItemQuery all = base;
+        const int total = o.connector->items(o.session, all).total;
+        std::vector<int> starts;
+        for (auto& f : before) starts.push_back(f.get());
+        Json out = Json::array();
+        if (!starts.empty() && starts[0] > 0) out.push_back(Json::array({"#", 0}));
+        for (size_t i = 0; i < letters.size(); i++) {
+            const int next = i + 1 < starts.size() ? starts[i + 1] : total;
+            if (next > starts[i]) out.push_back(Json::array({letters[i], starts[i]}));
+        }
+        return Json{{"letters", out}, {"total", total}};
     };
 
     commands_["items.get"] = [this](const Json& p) {
@@ -360,12 +400,63 @@ void Core::registerMediaCommands() {
             loose = true;
         }
         if (scored.empty()) throw Error(ErrorCode::NotFound, "There are no films left to suggest");
-        const MediaItem& pick = *scored.front().second;
+        // A later part of a series whose earlier films you haven't seen isn't offered: the first one you haven't
+        // seen is, when it fits what was asked; else the next film.
+        std::map<std::string, const MediaItem*> firstUnseen;  // series -> the earliest unseen film among those asked for
+        for (const auto& x : items)
+            if (!x.userData.played)
+                if (const std::string f = quick_movie::franchise(x.name); !f.empty()) {
+                    auto& slot = firstUnseen[f];
+                    if (!slot || (x.year > 0 && (slot->year == 0 || x.year < slot->year))) slot = &x;
+                }
+        const auto earlierUnseen = [&](const MediaItem& m, bool askServer) -> std::optional<MediaItem> {
+            const std::string f = quick_movie::franchise(m.name);
+            if (f.empty()) return std::nullopt;
+            std::optional<MediaItem> earliest;
+            const auto consider = [&](const MediaItem& x) {
+                if (x.id == m.id || x.userData.played || quick_movie::franchise(x.name) != f) return;
+                if (m.year <= 0 || x.year <= 0 || x.year >= m.year) return;
+                if (!earliest || x.year < earliest->year) earliest = x;
+            };
+            if (const auto it = firstUnseen.find(f); it != firstUnseen.end()) consider(*it->second);
+            if (askServer) {
+                try {
+                    ItemQuery sq;
+                    sq.types = {ItemType::Movie};
+                    sq.search = f;
+                    sq.limit = 25;
+                    for (const auto& x : o.connector->items(o.session, sq).items) consider(x);
+                } catch (const std::exception&) {
+                }
+            }
+            return earliest;
+        };
+        std::optional<MediaItem> chosen;
+        bool firstOfSeries = false;
+        for (size_t i = 0; i < scored.size() && i < 8 && !chosen; i++) {
+            const MediaItem& c = *scored[i].second;
+            const auto first = earlierUnseen(c, true);
+            if (!first) {
+                chosen = c;
+            } else if (!skip.count(first->id) && quick_movie::score(loose ? quick_movie::Ask{} : ask, *first, liked, 0.5) >= 0) {
+                chosen = *first;
+                firstOfSeries = true;
+            }
+        }
+        if (!chosen) chosen = *scored.front().second;
+        const MediaItem& pick = *chosen;
         std::vector<MediaItem> others;
-        for (size_t i = 1; i < scored.size() && others.size() < 4; i++) others.push_back(*scored[i].second);
+        for (size_t i = 0; i < scored.size() && others.size() < 4; i++) {
+            const MediaItem& c = *scored[i].second;
+            const std::string cf = quick_movie::franchise(c.name);
+            if (c.id == pick.id || (!cf.empty() && cf == quick_movie::franchise(pick.name))) continue;
+            if (earlierUnseen(c, false)) continue;
+            others.push_back(c);
+        }
         MediaItem pickCopy = pick;
         pickCopy.accountId = o.account.id;
         std::string line = quick_movie::reply(ask, pick);
+        if (firstOfSeries) line += " It's the first of its series you haven't seen.";
         if (loose) line = "Nothing matched all of that, so here's something different. " + line;
         return Json{{"pick", toJson(pickCopy)}, {"others", listJson(others, o.account.id)}, {"understood", ask.summary()},
                     {"reply", line}, {"exact", !loose}};

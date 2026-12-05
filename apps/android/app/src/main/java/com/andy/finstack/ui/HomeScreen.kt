@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
@@ -240,7 +241,7 @@ fun HomeScreen(model: AppModel) {
 
 
 @Composable
-private fun Header(title: String, onMenu: () -> Unit, onSettings: (() -> Unit)? = null, refreshing: Boolean, showRefresh: Boolean,
+internal fun Header(title: String, onMenu: () -> Unit, onSettings: (() -> Unit)? = null, refreshing: Boolean, showRefresh: Boolean,
                    onSearch: (() -> Unit)?, onRefresh: () -> Unit) {
     val theme = LocalTheme.current
     Row(
@@ -271,6 +272,30 @@ private fun Header(title: String, onMenu: () -> Unit, onSettings: (() -> Unit)? 
                 HeaderButton(Icons.Filled.Refresh, "Refresh", onRefresh)
             }
         }
+    }
+}
+
+/**
+ * A tab's settings page header: the title exactly where the tab's own title is ("Media" stays put, "Settings" follows
+ * it), and Back exactly where the settings button was, with the refresh button's room kept beside it.
+ */
+@Composable
+private fun SettingsHeader(title: String, onBack: () -> Unit) {
+    val theme = LocalTheme.current
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = if (theme.glass) MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp) else MaterialTheme.typography.headlineSmall, color = theme.text.toColor(),
+                    maxLines = 1, softWrap = false)
+            }
+        }
+        HeaderButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
+        // Where Refresh is on the tab, so Back lines up with the settings button.
+        Box(Modifier.padding(horizontal = 4.dp).size(42.dp))
     }
 }
 
@@ -331,6 +356,13 @@ private fun BottomBar(tabs: List<TabUi>, selected: String, onTuck: () -> Unit, c
             }
         }
     }
+}
+
+/** The first-run preview's tab bar: the real one, on the Music tab, doing nothing when tapped. */
+@Composable
+internal fun PreviewTabBar() {
+    val tabs = listOf(TabUi("movies_tv", "Media", 1), TabUi("music", "Music", 1), TabUi("profile", "Profile", 0))
+    BottomBar(tabs, "music", onTuck = {}, compact = false, onSelect = {}, allTabs = tabs)
 }
 
 /** The mini player and the tab bar, either of which can be tucked away, and the handle that brings them back. */
@@ -787,7 +819,7 @@ class TabSettingsPage(val kind: String) : Page() {
 fun TabSettingsScreen(model: AppModel, page: TabSettingsPage) {
     val theme = LocalTheme.current
     Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
-        BackBar(if (page.kind == "media") "Media Settings" else "Music Settings", onBack = { model.back() })
+        SettingsHeader(if (page.kind == "media") "Media Settings" else "Music Settings") { model.back() }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalPageBottom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {

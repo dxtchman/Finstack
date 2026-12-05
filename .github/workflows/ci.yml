@@ -232,10 +232,34 @@ jobs:
           if grep -E "qrc:.*(Error|error|is not a type|not installed)" start.log; then exit 1; fi
           [ "$code" = 124 ] || [ "$code" = 0 ]
 
+      # One file that runs on any recent Linux (Fedora, Arch, ...): the program with its own Qt, FFmpeg and mpv.
+      - name: AppImage
+        env:
+          QMAKE: /usr/bin/qmake6
+          QML_SOURCES_PATHS: ${{ github.workspace }}/apps/desktop/qml
+          EXTRA_QT_MODULES: svg
+          EXTRA_QT_PLUGINS: svg
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          LDAI_COMP: zstd
+        run: |
+          sudo apt-get install -y --no-install-recommends libfuse2t64 file qt6-base-dev-tools qt6-svg-plugins
+          curl -fsSL -o linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o linuxdeploy-plugin-qt https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy linuxdeploy-plugin-qt
+          mv linuxdeploy-plugin-qt linuxdeploy-plugin-qt-x86_64.AppImage
+          mkdir -p AppDir/usr/bin
+          cp build/apps/desktop/finstack AppDir/usr/bin/
+          ./linuxdeploy --appdir AppDir --plugin qt --output appimage \
+            --desktop-file apps/desktop/finstack.desktop --icon-file apps/desktop/finstack.svg
+          mv Finstack*.AppImage Finstack-x86_64.AppImage
+          ls -la Finstack-x86_64.AppImage
+
       - uses: actions/upload-artifact@v7
         with:
           name: finstack-desktop-linux-x64
-          path: build/apps/desktop/finstack
+          path: |
+            Finstack-x86_64.AppImage
+            build/apps/desktop/finstack
 
   desktop-macos:
     name: Desktop app (Mac)

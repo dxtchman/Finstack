@@ -491,7 +491,7 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
     }
 }
 
-private val MUSIC_SECTIONS = listOf(
+internal val MUSIC_SECTIONS = listOf(
     "foryou" to "For You", "songs" to "Songs", "albums" to "Albums", "artists" to "Artists", "playlists" to "Playlists",
     "genres" to "Genres", "local" to "Local", "radio" to "Radio",
 )

@@ -180,6 +180,7 @@ struct ItemQuery {
     std::vector<int> years;
     std::string search;                 // free text
     std::string nameStartsWith;         // "A": a letter of the alphabet scroller; "#" for digits and symbols
+    std::string nameLessThan;           // only what sorts before this ("M": how many come before the M's)
     std::string personId;               // films and shows a person is in
     std::string artistId;               // albums and songs of an artist
     std::string albumId;
@@ -192,6 +193,7 @@ struct ItemQuery {
     std::string changedSince;           // ISO 8601 UTC: only items saved since then (new or changed on the server)
     std::string userChangedSince;       // ISO 8601 UTC: only items whose favourite or play count changed since
     bool idsOnly = false;               // as little as the server allows (ids and names): for checking a copy
+    bool grid = false;                  // a grid of posters: only the poster and what the card shows (faster)
 };
 
 struct ItemPage {

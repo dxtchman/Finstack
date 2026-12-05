@@ -4,6 +4,6 @@ Name=Finstack
 GenericName=Media Player
 Comment=Films, shows and music from Jellyfin, Plex and Emby
 Exec=finstack
-Icon=multimedia-video-player
+Icon=finstack
 Terminal=false
 Categories=AudioVideo;Audio;Video;Player;
