@@ -248,8 +248,8 @@ jobs:
           mkdir -p AppDir/usr/bin
           cp build/apps/desktop/finstack AppDir/usr/bin/
           ./linuxdeploy --appdir AppDir --plugin qt --output appimage \
-            --desktop-file apps/desktop/finstack.desktop --icon-file apps/desktop/finstack.svg
-          mv Finstack*.AppImage Finstack-x86_64.AppImage
+            --desktop-file apps/desktop/finstack.desktop --icon-file apps/desktop/finstack.png
+          [ -f Finstack-x86_64.AppImage ] || mv Finstack*.AppImage Finstack-x86_64.AppImage
           ls -la Finstack-x86_64.AppImage
 
       - uses: actions/upload-artifact@v7
