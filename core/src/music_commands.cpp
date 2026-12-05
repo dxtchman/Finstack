@@ -10,6 +10,7 @@
 #include <fstream>
 #include <ctime>
 #include <map>
+#include <thread>
 
 #include "finstack/core.hpp"
 #include "finstack/error.hpp"
@@ -358,7 +359,7 @@ void Core::registerMusicCommands() {
         const std::string accountId = requireString(p, "accountId");
         std::vector<taste_picker::Song> songs;
         musicLibrary_->pickerInputs(accountId, songs);
-        const auto artists = taste_picker::artists(songs, musicLibrary_->fans(accountId));
+        const auto artists = taste_picker::artists(songs, musicLibrary_->fans(accountId), musicLibrary_->artistPriors());
         const auto images = musicLibrary_->artistImages(accountId);
         std::map<std::string, std::string> albumImages;
         const auto imageOf = [&](const taste_picker::Artist& a) {
@@ -398,6 +399,60 @@ void Core::registerMusicCommands() {
             }
         }
         return Json{{"genres", genresOut}, {"artists", artistsOut}};
+    };
+    // What the well-known artists play, from MusicBrainz's voted genres (files' tags are often wrong: a pop singer
+    // tagged "Electronic"). Up to `limit` artists, one request a second as MusicBrainz asks; the app calls again
+    // until `left` is 0. Only artist names are sent.
+    commands_["music.artistGenres.fetch"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const size_t limit = static_cast<size_t>(std::clamp<long long>(optInt(p, "limit", 30), 1, 200));
+        const auto todo = musicLibrary_->artistsNeedingGenres(accountId, limit + 1);
+        int fetched = 0;
+        for (size_t i = 0; i < todo.size() && i < limit; i++) {
+            const auto& [key, name] = todo[i];
+            std::string q = name;
+            for (size_t at = 0; (at = q.find('"', at)) != std::string::npos; at += 2) q.replace(at, 1, "\\\"");
+            HttpRequest req;
+            req.url = "https://musicbrainz.org/ws/2/artist/?fmt=json&limit=5&query=" + urlEncode("artist:\"" + q + "\"");
+            req.headers = {{"User-Agent", "Finstack/0.1 ( https://github.com/dxtchman/finstack )"}, {"Accept", "application/json"}};
+            req.timeoutMs = 15000;
+            const auto started = std::chrono::steady_clock::now();
+            HttpResponse r = http().send(req);
+            if (r.status == 503) {  // asked too fast: try again on the next call
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+                continue;
+            }
+            if (!r.ok()) break;  // offline or MusicBrainz down: next time
+            Json tags = Json::array();
+            try {
+                const Json j = Json::parse(r.body);
+                // The best match whose name (or an alias) is this artist.
+                const Json* best = nullptr;
+                const Json found = j.value("artists", Json::array());
+                for (const auto& a : found) {
+                    bool same = taste_picker::normName(a.value("name", "")) == key;
+                    const Json aliases = a.value("aliases", Json::array());
+                    for (const auto& al : aliases)
+                        same = same || taste_picker::normName(al.value("name", "")) == key;
+                    if (same && (!best || a.value("score", 0) > best->value("score", 0))) best = &a;
+                }
+                const Json found_tags = best ? best->value("tags", Json::array()) : Json::array();
+                if (best)
+                    for (const auto& t : found_tags)
+                        if (t.value("count", 0) > 0) tags.push_back(Json::array({t.value("name", ""), t.value("count", 0)}));
+            } catch (const std::exception&) {
+            }
+            musicLibrary_->storeArtistGenres(key, tags);
+            fetched++;
+            // MusicBrainz allows about one request a second.
+            const auto spent = std::chrono::steady_clock::now() - started;
+            if (spent < std::chrono::milliseconds(1100))
+                std::this_thread::sleep_for(std::chrono::milliseconds(1100) - spent);
+        }
+        if (fetched > 0) musicLibrary_->classifyFamilies(accountId);
+        const size_t left = musicLibrary_->artistsNeedingGenres(accountId, 100000).size();
+        log::info("music", "Looked up " + std::to_string(fetched) + " artists' genres on MusicBrainz, " + std::to_string(left) + " to go");
+        return Json{{"fetched", fetched}, {"left", static_cast<int64_t>(left)}};
     };
     commands_["music.taste.pick"] = [this](const Json& p) {
         const std::string accountId = requireString(p, "accountId");

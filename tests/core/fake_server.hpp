@@ -80,6 +80,7 @@ struct FakeJellyfin : finstack::HttpTransport {
     int spoken = 0;                    // lines the PC voice was asked to make
     int stemsAsked = 0;                // Sing mode's PC vocals asked for
     int lrclibAsks = 0;                // requests that reached LRCLIB
+    int musicbrainzAsks = 0;           // artist lookups on MusicBrainz
     std::vector<finstack::HttpRequest> seen;
     std::mutex mutex;
 
@@ -105,6 +106,13 @@ struct FakeJellyfin : finstack::HttpTransport {
             return reply(404, "");
         }
         // ---- LRCLIB (a different host, no token): timed lyrics for song-0102 only
+        if (startsWith(r.url, "https://musicbrainz.org/ws/2/artist/")) {
+            musicbrainzAsks++;
+            if (r.url.find("Artist%203") != std::string::npos)
+                return reply(200, finstack::Json{{"artists", {{{"name", "Artist 3"}, {"score", 100},
+                    {"tags", {{{"name", "hip hop"}, {"count", 10}}, {{"name", "rock"}, {"count", 1}}, {{"name", "seen live"}, {"count", 4}}}}}}}}.dump());
+            return reply(200, finstack::Json{{"artists", finstack::Json::array()}}.dump());
+        }
         if (startsWith(r.url, "https://lrclib.net/api/")) {
             lrclibAsks++;
             if (r.url.find("track_name=Song%2001-02") != std::string::npos && startsWith(r.url, "https://lrclib.net/api/get"))
@@ -386,7 +394,8 @@ struct FakeJellyfin : finstack::HttpTransport {
         }
         return {{"Id", songId(k, t)}, {"Name", "Song " + two(k) + "-" + two(t) + (songId(k, t) == renamedSong ? " (live)" : "")},
                 {"Type", "Audio"},
-                {"MediaType", "Audio"}, {"SortName", "song " + two(k) + two(t)}, {"AlbumId", albumId(k)},
+                // As Jellyfin writes it for songs: the disc and track first.
+                {"MediaType", "Audio"}, {"SortName", "0001 - 00" + two(t) + " - song " + two(k) + two(t)}, {"AlbumId", albumId(k)},
                 {"Album", "Album " + two(k)}, {"AlbumArtist", "Artist " + std::to_string(a)},
                 {"AlbumPrimaryImageTag", "tag" + two(k)}, {"ArtistItems", artists},
                 {"AlbumArtists", finstack::Json::array({{{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}}})},

@@ -172,7 +172,22 @@ std::set<std::string> ofTag(const std::string& tag) {
     return out;
 }
 
-std::unordered_map<std::string, std::vector<std::pair<std::string, double>>> classify(const std::vector<SongTags>& songs) {
+std::map<std::string, double> sharesOf(const std::vector<std::pair<std::string, double>>& tags) {
+    std::map<std::string, double> out;
+    for (const auto& [tag, weight] : tags) {
+        const auto fams = ofTag(tag);
+        if (fams.empty() || weight <= 0) continue;
+        for (const auto& f : fams) out[f] += weight / static_cast<double>(fams.size());
+    }
+    double total = 0;
+    for (const auto& [f, v] : out) total += v;
+    if (total <= 0) return {};
+    for (auto& [f, v] : out) v /= total;
+    return out;
+}
+
+std::unordered_map<std::string, std::vector<std::pair<std::string, double>>> classify(const std::vector<SongTags>& songs,
+                                                                                      const Priors& priors) {
     std::unordered_map<std::string, const std::map<std::string, double>*> own;
     std::unordered_map<std::string, std::map<std::string, double>> byField, artist;
     own.reserve(songs.size());
@@ -193,8 +208,11 @@ std::unordered_map<std::string, std::vector<std::pair<std::string, double>>> cla
     out.reserve(songs.size());
     for (const auto& s : songs) {
         std::map<std::string, double> score = *own[s.key];
-        if (auto it = artist.find(lower(s.artist)); it != artist.end())
+        if (auto p = priors.find(lower(s.artist)); p != priors.end() && !p->second.empty()) {
+            for (const auto& [f, v] : p->second) score[f] += v * 1.5;
+        } else if (auto it = artist.find(lower(s.artist)); it != artist.end()) {
             for (const auto& [f, v] : it->second) score[f] += v * 0.8;
+        }
         std::vector<std::pair<std::string, double>> ranked(score.begin(), score.end());
         std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
         out[s.key] = std::move(ranked);

@@ -3,6 +3,7 @@
 // up), or, with no number, a real amount of them in the library. The picks feed For You (music.taste.*).
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -28,12 +29,17 @@ struct Artist {
     std::optional<int> fans;  // 0: Deezer doesn't know them
     std::unordered_map<std::string, int> familySongs;
     std::string albumId;      // their biggest album, for a picture when the artist has none
+    // What they play from MusicBrainz (strongest first): when known, they're listed only under these.
+    std::vector<std::string> families;
 
     bool known() const;
     long long weight() const;
     bool plays(const std::string& family) const;
     std::string mainFamily() const;
 };
+
+// Latin letters without their accents ("Beyoncé" → "Beyonce"); letters with none to take off (Æ, ß…) dropped.
+std::string foldAccents(const std::string& s);
 
 // An artist name for matching: no accents, case, leading "the" or punctuation (the same as the analyzer's
 // popularity script, so its fan counts line up).
@@ -42,7 +48,9 @@ std::string normName(const std::string& name);
 // Whose song this is: the album artist, else the first credited artist; empty for compilations.
 std::string artistOf(const std::string& albumArtist, const std::string& artists);
 
-std::vector<Artist> artists(const std::vector<Song>& songs, const std::unordered_map<std::string, int>& fans);
+// priors: family shares by normName (from MusicBrainz), when known.
+std::vector<Artist> artists(const std::vector<Song>& songs, const std::unordered_map<std::string, int>& fans,
+                            const std::unordered_map<std::string, std::map<std::string, double>>& priors = {});
 
 struct GenreChoice {
     std::string family;

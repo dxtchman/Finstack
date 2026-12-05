@@ -2,6 +2,7 @@
 // artists, songs, 200 at a time) and replaces the copy in one transaction, so a failed sync leaves the old copy.
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <climits>
 #include <ctime>
 #include <future>
@@ -59,6 +60,24 @@ std::string escapeLike(const std::string& s) {
 std::string likeAnywhere(const std::string& s) { return "%" + escapeLike(s) + "%"; }
 
 std::string sortName(const MediaItem& m) { return m.sortName.empty() ? m.name : m.sortName; }
+
+// A song's place in the name order. Not the server's sort name: Jellyfin's starts with the disc and track ("0001 -
+// 0005 - I"), so every song would sort by its track number. Lowercase, no accents or punctuation, no leading "the".
+std::string songSortKey(const std::string& name) {
+    std::string folded = taste_picker::foldAccents(name), out;
+    bool space = false;
+    for (unsigned char c : folded) {
+        if (std::isalnum(c)) {
+            if (space && !out.empty()) out += ' ';
+            out += static_cast<char>(std::tolower(c));
+            space = false;
+        } else {
+            space = true;
+        }
+    }
+    if (out.rfind("the ", 0) == 0 && out.size() > 4) out = out.substr(4);
+    return out.empty() ? name : out;
+}
 
 /** One page, asked again once when the server didn't answer in time or stumbled (a busy server often does). */
 // A page with no answer (a phone changing networks, a server busy for a moment) is asked for again after a
@@ -221,7 +240,7 @@ void MusicLibrary::storeSong(const std::string& accountId, const std::string& li
     db_.run("INSERT OR REPLACE INTO music_songs (account_id, id, library_id, name, sort_name, album_id, "
             "album, artist, artist_ids, disc, track, runtime_ms, date_created, favorite, play_count, json, genres, "
             "date_played) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            {accountId, s.id, libraryId, s.name, sortName(s), s.albumId, s.album, artist, artistIds,
+            {accountId, s.id, libraryId, s.name, songSortKey(s.name), s.albumId, s.album, artist, artistIds,
              std::max(s.parentIndex, 0), std::max(s.index, 0), static_cast<int64_t>(s.runtimeMs), s.dateCreated,
              s.userData.favorite ? 1 : 0, s.userData.playCount, songJson(s).dump(), genreList(s.genres),
              s.userData.lastPlayed});
@@ -765,12 +784,26 @@ void MusicLibrary::classifyFamilies(const std::string& accountId) {
     const auto started = std::chrono::steady_clock::now();
     std::vector<genres::SongTags> songs;
     std::vector<std::string> albumOf;
-    for (const auto& r : db_.query("SELECT id, artist, genres, album_id FROM music_songs WHERE account_id = ?", {accountId})) {
+    std::vector<std::string> sortKeys;
+    for (const auto& r : db_.query("SELECT id, artist, genres, album_id, name FROM music_songs WHERE account_id = ?", {accountId})) {
         const std::string artists = text(r, 1);
         songs.push_back(genres::SongTags{text(r, 0), artists.substr(0, artists.find(", ")), text(r, 2)});
         albumOf.push_back(text(r, 3));
+        sortKeys.push_back(songSortKey(text(r, 4)));
     }
-    const auto ranked = genres::classify(songs);
+    // What each artist plays, from MusicBrainz, keyed as classify() looks it up (the artist name lowercased).
+    genres::Priors priors;
+    {
+        const auto byKey = artistPriors();
+        if (!byKey.empty())
+            for (const auto& s : songs) {
+                std::string lowered = s.artist;
+                for (char& c : lowered) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (priors.count(lowered)) continue;
+                if (auto it = byKey.find(taste_picker::normName(s.artist)); it != byKey.end()) priors[lowered] = it->second;
+            }
+    }
+    const auto ranked = genres::classify(songs, priors);
     std::map<std::string, std::map<std::string, int>> albumFamilies;
     db_.transaction([&] {
         for (size_t i = 0; i < songs.size(); i++) {
@@ -780,8 +813,9 @@ void MusicLibrary::classifyFamilies(const std::string& accountId) {
             for (const auto& f : fams) joined += (joined.empty() ? "" : "|") + f;
             const std::string primary = fams.empty() ? "" : fams.front();
             if (!primary.empty()) albumFamilies[albumOf[i]][primary]++;
-            db_.run("UPDATE music_songs SET family = ?, families = ? WHERE account_id = ? AND id = ?",
-                    {primary, joined, accountId, songs[i].key});
+            // The name order too (copies from before kept the server's track-number sort names).
+            db_.run("UPDATE music_songs SET family = ?, families = ?, sort_name = ? WHERE account_id = ? AND id = ?",
+                    {primary, joined, sortKeys[i], accountId, songs[i].key});
         }
         db_.run("UPDATE music_albums SET family = '' WHERE account_id = ?", {accountId});
         for (const auto& [album, fams] : albumFamilies) {
@@ -794,6 +828,42 @@ void MusicLibrary::classifyFamilies(const std::string& accountId) {
     });
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
     log::info("music", "Sorted " + std::to_string(songs.size()) + " songs into genre families in " + std::to_string(ms) + " ms");
+}
+
+std::unordered_map<std::string, std::map<std::string, double>> MusicLibrary::artistPriors() {
+    std::unordered_map<std::string, std::map<std::string, double>> out;
+    for (const auto& r : db_.query("SELECT artist_key, tags FROM music_artist_genres WHERE tags != '[]'", {})) {
+        const Json tags = parsed(text(r, 1));
+        std::vector<std::pair<std::string, double>> weighted;
+        for (const auto& t : tags)
+            if (t.is_array() && t.size() == 2 && t[0].is_string() && t[1].is_number())
+                weighted.emplace_back(t[0].get<std::string>(), t[1].get<double>());
+        auto shares = genres::sharesOf(weighted);
+        if (!shares.empty()) out[text(r, 0)] = std::move(shares);
+    }
+    return out;
+}
+
+std::vector<std::pair<std::string, std::string>> MusicLibrary::artistsNeedingGenres(const std::string& accountId, size_t limit) {
+    std::set<std::string> have;
+    const long long fresh = nowSeconds() - 180LL * 24 * 3600;
+    for (const auto& r : db_.query("SELECT artist_key FROM music_artist_genres WHERE fetched_at > ?", {static_cast<int64_t>(fresh)}))
+        have.insert(text(r, 0));
+    std::vector<taste_picker::Song> songs;
+    pickerInputs(accountId, songs);
+    auto all = taste_picker::artists(songs, fans(accountId));
+    std::vector<const taste_picker::Artist*> known;
+    for (const auto& a : all)
+        if ((a.known() || a.songs >= 5) && !have.count(a.key)) known.push_back(&a);
+    std::stable_sort(known.begin(), known.end(), [](const auto* x, const auto* y) { return x->weight() > y->weight(); });
+    std::vector<std::pair<std::string, std::string>> out;
+    for (size_t i = 0; i < known.size() && i < limit; i++) out.emplace_back(known[i]->key, known[i]->name);
+    return out;
+}
+
+void MusicLibrary::storeArtistGenres(const std::string& key, const Json& tags) {
+    db_.run("INSERT OR REPLACE INTO music_artist_genres (artist_key, tags, fetched_at) VALUES (?, ?, ?)",
+            {key, tags.dump(), static_cast<int64_t>(nowSeconds())});
 }
 
 std::unordered_map<std::string, int> MusicLibrary::fans(const std::string& accountId) {

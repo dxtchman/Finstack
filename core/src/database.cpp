@@ -189,6 +189,15 @@ const char* const kMigrations[] = {
             PRIMARY KEY (account_id, artist_key)
         );
     )sql",
+    // 7: what each artist plays, from MusicBrainz's voted genres (by taste_picker::normName; the same for every
+    // server): tags is [[name, votes], ...], empty when MusicBrainz doesn't know them.
+    R"sql(
+        CREATE TABLE music_artist_genres (
+            artist_key TEXT PRIMARY KEY,
+            tags       TEXT NOT NULL,
+            fetched_at INTEGER NOT NULL
+        );
+    )sql",
 };
 
 class Stmt {

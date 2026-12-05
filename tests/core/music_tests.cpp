@@ -591,8 +591,12 @@ TEST_CASE("For You: the mixes, song radio, the taste page and blocking") {
     f.ok("music.block", f.with({{"kind", "song"}, {"id", "song-0202"}, {"name", "Song 02-02"}}));
     CHECK(f.ok("music.blocked", f.with({}))["blocked"].size() == 2);
     f.ok("music.forYou", f.with({}));
-    for (const auto& s : f.ok("music.mix", f.with({{"id", "favorites"}}))["songs"]) CHECK(s["albumArtist"] != "Artist 1");
-    for (const auto& s : f.ok("music.radio", f.with({{"id", "song-0201"}}))["songs"]) CHECK(s["id"] != "song-0202");
+    const Json favs = f.ok("music.mix", f.with({{"id", "favorites"}}))["songs"];
+    CHECK(favs.size() > 0);
+    for (const auto& s : favs) CHECK(s["albumArtist"] != "Artist 1");
+    const Json radioSongs = f.ok("music.radio", f.with({{"id", "song-0201"}}))["songs"];
+    CHECK(radioSongs.size() > 0);
+    for (const auto& s : radioSongs) CHECK(s["id"] != "song-0202");
     Json taste = f.ok("music.taste", f.with({}));
     CHECK(taste["leftOut"].size() == 1);
     CHECK(taste["artists"].size() >= 1);
@@ -678,6 +682,38 @@ TEST_CASE("the DJ's voices from the PC: the list, a sample, lines kept on the ph
         CHECK(core.call("music.settings.get", Json::object())["result"]["djVoice"] == "ava");
     }
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("genres from MusicBrainz: an artist is listed only under what they really play") {
+    MusicFixture f;
+    REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
+    // Songs sort by their own name, not Jellyfin's disc-and-track sort name, so the letters work.
+    Json first = f.ok("music.songs", f.with({{"limit", 2}}))["items"];
+    CHECK(first[0]["id"] == "song-0101");
+    CHECK(first[1]["id"] == "song-0102");
+    Json letters = f.ok("music.letters", f.with({{"kind", "songs"}}))["letters"];
+    REQUIRE(letters.size() == 1);
+    CHECK(letters[0]["letter"] == "S");
+
+    Json before = f.ok("music.taste.picker", f.with({{"query", "artist 3"}}))["artists"];
+    REQUIRE(before.size() == 1);
+    CHECK(before[0]["genre"] == "Indie");  // from its files' tags
+    Json r = f.ok("music.artistGenres.fetch", f.with({{"limit", 3}}));
+    CHECK(r["fetched"] == 3);
+    CHECK(r["left"] == 3);
+    CHECK(f.server.musicbrainzAsks == 3);
+    // MusicBrainz says hip hop: listed there only, and its songs follow.
+    Json after = f.ok("music.taste.picker", f.with({{"query", "artist 3"}}))["artists"];
+    CHECK(after[0]["genre"] == "Hip-Hop & Rap");
+    bool hiphop = false;
+    const Json families = f.ok("music.genres", f.with({}))["genres"];
+    for (const auto& g : families) hiphop = hiphop || g["id"] == "hiphop";
+    CHECK(hiphop);
+    // Looked-up artists aren't asked about again.
+    f.ok("music.artistGenres.fetch", f.with({{"limit", 3}}));
+    CHECK(f.server.musicbrainzAsks == 6);
+    CHECK(f.ok("music.artistGenres.fetch", f.with({{"limit", 3}}))["left"] == 0);
+    CHECK(f.server.musicbrainzAsks == 6);
 }
 
 TEST_CASE("internet radio: search, popular and favourites") {

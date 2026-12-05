@@ -50,6 +50,8 @@ std::string lower(std::string s) {
 
 } // namespace
 
+std::string foldAccents(const std::string& s) { return fold(s); }
+
 std::string normName(const std::string& name) {
     std::string s = lower(fold(name));
     std::string t;
@@ -83,12 +85,14 @@ bool Artist::known() const { return fans && *fans > 0 ? *fans >= kMinFans : albu
 long long Artist::weight() const { return fans && *fans > 0 ? *fans : songs * 1500LL; }
 
 bool Artist::plays(const std::string& family) const {
+    if (!families.empty()) return std::find(families.begin(), families.end(), family) != families.end();
     auto it = familySongs.find(family);
     const int n = it == familySongs.end() ? 0 : it->second;
     return n >= 3 && n >= songs * kMinShare;
 }
 
 std::string Artist::mainFamily() const {
+    if (!families.empty()) return families.front();
     std::string best;
     int n = 0;
     for (const auto& [f, c] : familySongs)
@@ -96,7 +100,8 @@ std::string Artist::mainFamily() const {
     return best;
 }
 
-std::vector<Artist> artists(const std::vector<Song>& songs, const std::unordered_map<std::string, int>& fans) {
+std::vector<Artist> artists(const std::vector<Song>& songs, const std::unordered_map<std::string, int>& fans,
+                            const std::unordered_map<std::string, std::map<std::string, double>>& priors) {
     struct Acc {
         std::string name;
         int songs = 0;
@@ -126,6 +131,13 @@ std::vector<Artist> artists(const std::vector<Song>& songs, const std::unordered
         int most = 0;
         for (const auto& [id, n] : a.albums)
             if (n > most) most = n, r.albumId = id;
+        // Their main family, and another only when it's nearly as strong (80%).
+        if (auto p = priors.find(key); p != priors.end() && !p->second.empty()) {
+            std::vector<std::pair<std::string, double>> ranked(p->second.begin(), p->second.end());
+            std::stable_sort(ranked.begin(), ranked.end(), [](const auto& x, const auto& y) { return x.second > y.second; });
+            for (const auto& [f, v] : ranked)
+                if (r.families.empty() || v >= ranked.front().second * 0.8) r.families.push_back(f);
+        }
         out.push_back(std::move(r));
     }
     return out;

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -37,9 +38,18 @@ struct SongTags {
     std::string key, artist, field;
 };
 
+// What an artist plays, family: share (adding up to 1), from somewhere better than the files' tags (MusicBrainz's
+// voted genres). Keyed by the artist name lowercased, as SongTags::artist.
+using Priors = std::unordered_map<std::string, std::map<std::string, double>>;
+
 // Each song's families, strongest first, with how strongly: its own tags (specific ones count more than broad
-// ones like "Rock", a whole album's pasted list less), steadied by what the artist's songs are tagged overall.
-std::unordered_map<std::string, std::vector<std::pair<std::string, double>>> classify(const std::vector<SongTags>& songs);
+// ones like "Rock", a whole album's pasted list less), steadied by what the artist plays: their prior when there is
+// one (counting for more than the tags), else what the artist's songs are tagged overall.
+std::unordered_map<std::string, std::vector<std::pair<std::string, double>>> classify(const std::vector<SongTags>& songs,
+                                                                                      const Priors& priors = {});
+
+// Family shares from weighted tags (MusicBrainz's genres and their vote counts).
+std::map<std::string, double> sharesOf(const std::vector<std::pair<std::string, double>>& tags);
 
 // The main family plus up to two more nearly as strong (at least 60% of it), from classify()'s ranking.
 std::vector<std::string> familiesOf(const std::vector<std::pair<std::string, double>>& ranked);

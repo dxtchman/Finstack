@@ -118,6 +118,11 @@ public:
     // Artist pictures by taste_picker::normName, and album pictures by album id, for the picker.
     std::unordered_map<std::string, std::string> artistImages(const std::string& accountId);
     std::string albumImage(const std::string& accountId, const std::string& albumId);
+    // What each artist plays (family shares by taste_picker::normName), from MusicBrainz's genres kept here.
+    std::unordered_map<std::string, std::map<std::string, double>> artistPriors();
+    // Well-known artists whose genres haven't been looked up (or not for half a year), best known first: key, name.
+    std::vector<std::pair<std::string, std::string>> artistsNeedingGenres(const std::string& accountId, size_t limit);
+    void storeArtistGenres(const std::string& key, const Json& tags);
     // Where this song's waveform is in the analyzer's waves file (a record number), or -1.
     int waveRecord(const std::string& accountId, const std::string& songId);
     // A waveform kept from earlier (140 values, 0.04 to 1), or empty.
