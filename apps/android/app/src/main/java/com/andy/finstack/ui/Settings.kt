@@ -109,6 +109,18 @@ fun SoundSettings(model: AppModel) {
             s.optString("leveling", "track") != "off") { model.setMusicSetting("leveling", if (it) "track" else "off") }
     }
     SettingsCard {
+        SettingChoice("Stream quality on Wi-Fi", s.optInt("streamKbps", 0).toString(), QUALITIES) {
+            model.setMusicSetting("streamKbps", it.toInt())
+        }
+        SettingChoice("Stream quality on mobile data", s.optInt("mobileKbps", 192).toString(), QUALITIES) {
+            model.setMusicSetting("mobileKbps", it.toInt())
+        }
+        SettingSwitch("Skip silence", "Leaves out long quiet stretches, such as a song's silent ending",
+            s.optBoolean("skipSilence")) { model.setMusicSetting("skipSilence", it) }
+        SettingSwitch("Lyrics from LRCLIB", "When your server has none for a song",
+            s.optBoolean("onlineLyrics", true)) { model.setMusicSetting("onlineLyrics", it) }
+    }
+    SettingsCard {
         val on = eq.optBoolean("on")
         SettingSwitch("Equalizer", null, on) { model.setEq("on", it) }
         if (on) {
@@ -283,3 +295,7 @@ private fun SettingSlider(title: String, value: Float, range: ClosedFloatingPoin
         )
     }
 }
+
+/** Stream qualities: the file as it is, or converted down to this many kbit/s. */
+private val QUALITIES = listOf("0" to "Original file", "320" to "320 kbit/s", "256" to "256 kbit/s", "192" to "192 kbit/s",
+    "128" to "128 kbit/s", "96" to "96 kbit/s")

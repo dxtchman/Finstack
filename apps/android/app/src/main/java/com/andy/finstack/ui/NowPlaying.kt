@@ -33,7 +33,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -42,7 +44,11 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +62,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +81,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.andy.finstack.core.CoreException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
@@ -190,6 +202,8 @@ fun NowPlayingScreen(model: AppModel) {
     val account = model.musicAccount ?: song?.accountId ?: ""
     var position by remember { mutableLongStateOf(0L) }
     var showLyrics by remember { mutableStateOf(false) }
+    var speedOpen by remember { mutableStateOf(false) }
+    var sleepOpen by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         playback.loadMusic()
         while (true) {
@@ -326,14 +340,144 @@ fun NowPlayingScreen(model: AppModel) {
                     modifier = Modifier.padding(start = 4.dp))
             }
             Spacer(Modifier.weight(1f))
-            val format = listOf(music.optString("format"), music.optString("output")).filter { it.isNotBlank() }
-                .joinToString("  ·  ")
-            if (format.isNotBlank()) {
-                Text(format, style = MaterialTheme.typography.labelSmall, color = theme.textDim.toColor(), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+            val sleep = music.optJSONObject("sleep")
+            val sleepLabel = when {
+                sleep == null -> "Sleep"
+                sleep.optBoolean("endOfSong") -> "End of song"
+                else -> formatClock(sleep.optLong("leftMs"))
             }
+            ActionChip(Icons.Filled.Bedtime, sleepLabel, on = sleep != null, color = main) { sleepOpen = true }
+            Spacer(Modifier.weight(1f))
+            val speed = music.optDouble("speed", 1.0)
+            val pitch = music.optDouble("pitch", 1.0)
+            val changed = abs(speed - 1) > 0.001 || abs(pitch - 1) > 0.001
+            ActionChip(Icons.Filled.Speed, if (abs(speed - 1) > 0.001) String.format(Locale.US, "%.2g×", speed) else "Speed",
+                on = changed, color = main) { speedOpen = true }
+        }
+        val format = listOf(music.optString("format"), music.optString("output")).filter { it.isNotBlank() }
+            .joinToString("  ·  ")
+        if (format.isNotBlank()) {
+            Text(format, style = MaterialTheme.typography.labelSmall, color = theme.textDim.toColor(), maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
     }
+    if (speedOpen) SpeedDialog(model, main) { speedOpen = false }
+    if (sleepOpen) SleepDialog(model, main) { sleepOpen = false }
+}
+
+@Composable
+private fun ActionChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, color: Color,
+                       onClick: () -> Unit) {
+    val dim = LocalTheme.current.textDim.toColor()
+    Row(Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = if (on) color else dim)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) color else dim,
+            modifier = Modifier.padding(start = 4.dp))
+    }
+}
+
+/** Speed and pitch set apart (pitch in semitones), and skipping silence. Changes are heard straight away. */
+@Composable
+private fun SpeedDialog(model: AppModel, accent: Color, onDone: () -> Unit) {
+    val theme = LocalTheme.current
+    val s = model.musicSettings
+    var speed by remember { mutableFloatStateOf(s.optDouble("speed", 1.0).toFloat()) }
+    var semitones by remember { mutableFloatStateOf((12 * ln(s.optDouble("pitch", 1.0)) / ln(2.0)).toFloat()) }
+    val sliderColors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent,
+        inactiveTrackColor = theme.textDim.toColor().copy(alpha = 0.3f))
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Speed and pitch") },
+        text = {
+            Column {
+                Text(String.format(Locale.US, "Speed  %.2f×", speed), color = theme.text.toColor())
+                Slider(value = speed, onValueChange = { speed = (it * 20).roundToInt() / 20f },
+                    onValueChangeFinished = { model.setMusicSetting("speed", speed.toDouble()) },
+                    valueRange = 0.5f..2f, colors = sliderColors)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (v in listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) {
+                        MusicChip(if (v == 1f) "1×" else "$v×", selected = abs(speed - v) < 0.01f, small = true) {
+                            speed = v
+                            model.setMusicSetting("speed", v.toDouble())
+                        }
+                    }
+                }
+                val st = semitones.roundToInt()
+                Text(if (st == 0) "Pitch  as recorded" else "Pitch  ${if (st > 0) "+" else ""}$st semitones",
+                    color = theme.text.toColor(), modifier = Modifier.padding(top = 16.dp))
+                Slider(value = semitones, onValueChange = { semitones = it.roundToInt().toFloat() },
+                    onValueChangeFinished = { model.setMusicSetting("pitch", 2.0.pow(semitones / 12.0)) },
+                    valueRange = -6f..6f, steps = 11, colors = sliderColors)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Skip silence", color = theme.text.toColor())
+                        Text("Leaves out long quiet stretches", style = MaterialTheme.typography.bodySmall,
+                            color = theme.textDim.toColor())
+                    }
+                    Switch(checked = s.optBoolean("skipSilence"), onCheckedChange = { model.setMusicSetting("skipSilence", it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = accent))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDone) { Text("Done") } },
+        dismissButton = {
+            TextButton(onClick = {
+                speed = 1f
+                semitones = 0f
+                model.setMusicSetting("speed", 1.0)
+                model.setMusicSetting("pitch", 1.0)
+            }) { Text("Reset") }
+        },
+    )
+}
+
+/** The sleep timer: after some minutes (fading out over the last 30 seconds), or at the end of the song. */
+@Composable
+private fun SleepDialog(model: AppModel, accent: Color, onDone: () -> Unit) {
+    val theme = LocalTheme.current
+    val scope = rememberCoroutineScope()
+    val sleep = model.playback.music.optJSONObject("sleep")
+    var fade by remember { mutableStateOf(sleep?.optBoolean("fade", true) ?: true) }
+    fun set(p: JSONObject) {
+        scope.launch {
+            try {
+                model.core.obj("music.sleep", p.put("fade", fade))
+            } catch (e: CoreException) {
+                model.playback.problem = e.message
+            }
+            onDone()
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Sleep timer") },
+        text = {
+            Column {
+                if (sleep != null) {
+                    Text(if (sleep.optBoolean("endOfSong")) "Stops at the end of this song"
+                        else "Stops in ${formatClock(sleep.optLong("leftMs"))}",
+                        color = accent, modifier = Modifier.padding(bottom = 12.dp))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (m in listOf(15, 30, 45, 60, 90)) MusicChip("$m min", selected = false, small = true) {
+                        set(JSONObject().put("minutes", m))
+                    }
+                }
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MusicChip("End of song", selected = sleep?.optBoolean("endOfSong") == true, small = true) {
+                        set(JSONObject().put("endOfSong", true))
+                    }
+                    if (sleep != null) MusicChip("Turn off", selected = false, small = true) { set(JSONObject().put("minutes", 0)) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+                    Text("Fade out at the end", color = theme.text.toColor(), modifier = Modifier.weight(1f))
+                    Switch(checked = fade, onCheckedChange = { fade = it }, colors = SwitchDefaults.colors(checkedTrackColor = accent))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDone) { Text("Close") } },
+    )
 }
 
 /** The song's loudness as bars: what has played in the song's colours, the rest dim. Tap or drag to seek. */

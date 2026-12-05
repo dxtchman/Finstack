@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         started = true
+        runCatching { com.andy.finstack.core.NetworkWatch.start(applicationContext, model.core) }
         setContent { FinstackApp(model) }
     }
 
