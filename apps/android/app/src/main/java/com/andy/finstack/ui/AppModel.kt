@@ -28,6 +28,9 @@ data class LibraryUi(val accountId: String, val id: String, val name: String, va
 data class FoundServer(val json: JSONObject) {
     val name: String get() = json.optString("name")
     val kindName: String get() = json.optString("kindName")
+    val kind: String get() = json.optString("kind")
+    /** Plex signs in only with a code typed at plex.tv/link: no username or password here. */
+    val codeOnly: Boolean get() = kind == "plex"
     val version: String get() = json.optString("version")
     val url: String get() = json.optString("url")
     val supported: Boolean get() = json.optBoolean("supported")

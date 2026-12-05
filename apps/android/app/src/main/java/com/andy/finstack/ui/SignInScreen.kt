@@ -201,7 +201,23 @@ fun SignInScreen(model: AppModel) {
                     ServerCard(server)
                     val pending = request
                     if (pending != null) {
-                        QuickConnectCard(pending.code) { request = null }
+                        QuickConnectCard(pending.code, plex = server.codeOnly) { request = null }
+                    } else if (server.supported && server.codeOnly) {
+                        Text("Plex signs in with a code: you type it at plex.tv/link, where you're signed in to Plex.",
+                            style = MaterialTheme.typography.bodyMedium, color = theme.text.toColor(),
+                            modifier = Modifier.padding(top = 16.dp))
+                        Button(
+                            onClick = { startQuickConnect() },
+                            enabled = !busy,
+                            shape = buttonShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = theme.accent.toColor(),
+                                contentColor = theme.onAccent.toColor()),
+                            modifier = Modifier.fillMaxWidth().padding(top = 16.dp).height(52.dp),
+                        ) {
+                            if (busy) CircularProgressIndicator(Modifier.size(22.dp),
+                                color = theme.onAccent.toColor(), strokeWidth = 2.dp)
+                            else Text("Sign in with a code")
+                        }
                     } else if (server.supported) {
                         OutlinedTextField(
                             value = username,
@@ -286,9 +302,12 @@ private fun ServerCard(server: FoundServer) {
     }
 }
 
-/** The code to approve on a device that is already signed in, shown while the screen waits for it. */
+/**
+ * The code to approve on a device that is already signed in (or, for Plex, to type at plex.tv/link), shown while
+ * the screen waits for it.
+ */
 @Composable
-private fun QuickConnectCard(code: String, onCancel: () -> Unit) {
+private fun QuickConnectCard(code: String, plex: Boolean = false, onCancel: () -> Unit) {
     val theme = LocalTheme.current
     Surface(
         color = theme.surface.toColor(),
@@ -296,9 +315,10 @@ private fun QuickConnectCard(code: String, onCancel: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
     ) {
         Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Quick Connect code", style = MaterialTheme.typography.titleSmall, color = theme.textDim.toColor())
+            Text(if (plex) "Your Plex code" else "Quick Connect code", style = MaterialTheme.typography.titleSmall,
+                color = theme.textDim.toColor())
             Text(
-                code.chunked(3).joinToString(" "),
+                if (plex) code else code.chunked(3).joinToString(" "),
                 fontSize = 44.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 4.sp,
@@ -306,7 +326,8 @@ private fun QuickConnectCard(code: String, onCancel: () -> Unit) {
                 modifier = Modifier.padding(vertical = 12.dp),
             )
             Text(
-                "On a phone, TV or browser that's already signed in, open your profile, choose Quick Connect " +
+                if (plex) "Go to plex.tv/link on any device where you're signed in to Plex, and enter this code."
+                else "On a phone, TV or browser that's already signed in, open your profile, choose Quick Connect " +
                     "and enter this code.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = theme.text.toColor(),
@@ -318,7 +339,7 @@ private fun QuickConnectCard(code: String, onCancel: () -> Unit) {
                     color = theme.textDim.toColor())
             }
             TextButton(onClick = onCancel, modifier = Modifier.padding(top = 4.dp)) {
-                Text("Use a password instead", color = theme.textDim.toColor())
+                Text(if (plex) "Cancel" else "Use a password instead", color = theme.textDim.toColor())
             }
         }
     }
