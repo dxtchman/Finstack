@@ -9,19 +9,20 @@
 add_library(sonica_strict_fp INTERFACE)
 add_library(sonica::strict_fp ALIAS sonica_strict_fp)
 if(MSVC)
-    target_compile_options(sonica_strict_fp INTERFACE /fp:precise)
+    target_compile_options(sonica_strict_fp INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:/fp:precise>")
 else()
-    target_compile_options(sonica_strict_fp INTERFACE -ffp-contract=off -fno-fast-math)
+    # C and C++ only: a Swift app linking the engine (the Mac app) must not get them.
+    target_compile_options(sonica_strict_fp INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-ffp-contract=off;-fno-fast-math>")
     if(NOT EMSCRIPTEN AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86)$")
-        target_compile_options(sonica_strict_fp INTERFACE -msse2 -mfpmath=sse)
+        target_compile_options(sonica_strict_fp INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-msse2;-mfpmath=sse>")
     endif()
 endif()
 
 add_library(sonica_warnings INTERFACE)
 if(MSVC)
-    target_compile_options(sonica_warnings INTERFACE /W4 /permissive-)
+    target_compile_options(sonica_warnings INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:/W4;/permissive->")
 else()
-    target_compile_options(sonica_warnings INTERFACE -Wall -Wextra -Wshadow -Wno-unused-parameter)
+    target_compile_options(sonica_warnings INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall;-Wextra;-Wshadow;-Wno-unused-parameter>")
 endif()
 
 add_library(sonica_dsp STATIC
