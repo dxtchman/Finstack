@@ -227,7 +227,7 @@ jobs:
       - name: Start it without a screen
         run: |
           set +e
-          QT_QPA_PLATFORM=offscreen HOME="$RUNNER_TEMP" timeout 10 build/apps/desktop/Finstack 2>&1 | tee start.log
+          QT_QPA_PLATFORM=offscreen HOME="$RUNNER_TEMP" timeout 10 build/apps/desktop/finstack 2>&1 | tee start.log
           code=${PIPESTATUS[0]}
           if grep -E "qrc:.*(Error|error|is not a type|not installed)" start.log; then exit 1; fi
           [ "$code" = 124 ] || [ "$code" = 0 ]
@@ -235,7 +235,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: finstack-desktop-linux-x64
-          path: build/apps/desktop/Finstack
+          path: build/apps/desktop/finstack
 
   desktop-macos:
     name: Desktop app (Mac)
@@ -250,7 +250,11 @@ jobs:
           echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
           echo "QT_ROOT=$(brew --prefix qt)" >> "$GITHUB_ENV"
 
+      # Homebrew's pkg-config leaves out /opt/homebrew's -I and -L as "system" ones, which this compiler doesn't search.
       - name: Configure
+        env:
+          PKG_CONFIG_ALLOW_SYSTEM_CFLAGS: 1
+          PKG_CONFIG_ALLOW_SYSTEM_LIBS: 1
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFINSTACK_WITH_MEDIA=ON -DFINSTACK_BUILD_DESKTOP=ON \
             -DFINSTACK_BUILD_TESTS=OFF -DFINSTACK_BUILD_TOOLS=OFF -DFINSTACK_BUILD_AUDIO_TESTS=OFF \
