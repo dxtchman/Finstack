@@ -94,6 +94,9 @@ public:
     // Songs from the copy in this order (the ones missing are left out).
     Json songsById(const std::string& accountId, const std::vector<std::string>& ids);
 
+    // The music analyzer's [bpm, energy, beat ms, first beat ms] for a song, or null.
+    Json analysis(const std::string& accountId, const std::string& songId);
+
     // A song from the copy, or null.
     Json song(const std::string& accountId, const std::string& id);
 
@@ -203,6 +206,8 @@ struct MusicSettings {
     int crossfadeSec = 0;            // 0 = gapless, back to back
     bool crossfadeSameAlbum = false;  // also blend songs of the same album
     bool automix = false;            // always blend, fitted to each change
+    int automixBeats = 16;           // a beat-matched blend's length: 8, 16 or 32 beats
+    std::string automixStyle = "mix";  // "mix" (the best for each change), "blend", "bassswap", "filter", "echo"
     std::string leveling = "track";   // "off", "track" (the server's per-song gain)
     float volume = 1.f;
     // Playback: speed (0.5..3) and pitch (0.5..2) set apart, 1 = as recorded; skipping long silences.
@@ -228,6 +233,12 @@ struct MusicHost {
     // The song's file straight away, without asking the server first; nothing when it has to be asked (a bit-rate
     // cap, or a server that needs it).
     std::function<std::optional<PlaybackInfo>(const std::string& accountId, const std::string& itemId)> quickStream;
+    // A song's beat (beat length and the time of one beat in ms, energy 0–1) from the music analyzer, for
+    // beat-matched Automix blends; nothing when it hasn't been measured.
+    struct Beat {
+        float period = 0, phase = 0, energy = -1;
+    };
+    std::function<std::optional<Beat>(const std::string& accountId, const std::string& itemId)> beat;
     std::function<void(const std::string& accountId, const PlaybackReport& report)> report;
     std::function<std::unique_ptr<ByteStream>(const std::string& url, const Headers& headers)> openStream;
     std::function<void(const std::string& type, const Json& data)> emit;
@@ -276,6 +287,12 @@ public:
     void setSleep(int minutes, bool fade);
     // Sing mode: how loud the vocals stay, 0 (gone) to 1 (off). Not saved: each listen starts without it.
     void setVocals(float level);
+    // The DJ: every change blends, and as each song starts the DJ has something to say about it ("music.dj.say"
+    // events with the text, for the app to speak). Ducking turns the music down while it talks.
+    void setDj(bool on);
+    void setDuck(bool on);
+    // The visualizer: bands (40 Hz–16 kHz) of what's playing now, 0..1.
+    std::vector<float> spectrum(int bands) const;
     MusicSettings settings() const;
 
     Json state() const;

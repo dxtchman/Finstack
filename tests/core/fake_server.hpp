@@ -85,6 +85,12 @@ struct FakeJellyfin : finstack::HttpTransport {
         std::lock_guard<std::mutex> lock(mutex);
         seen.push_back(r);
         finstack::HttpResponse out;
+        // ---- the radio directory: one plain station, one HLS-only
+        if (startsWith(r.url, "https://all.api.radio-browser.info/json/stations/")) {
+            return reply(200, R"([{"stationuuid":"u1","name":"Jazz FM","url":"http://jazz/stream","url_resolved":"http://jazz/stream.mp3",)"
+                              R"("favicon":"http://jazz/logo.png","tags":"jazz,smooth","country":"Norway","codec":"MP3","bitrate":128,"hls":0},)"
+                              R"({"stationuuid":"u2","name":"HLS Only","url_resolved":"http://x/live.m3u8","hls":1}])");
+        }
         // ---- AutoEQ's files on GitHub: two headphones in the index, one correction
         if (startsWith(r.url, "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/")) {
             const std::string file = r.url.substr(std::string("https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/").size());

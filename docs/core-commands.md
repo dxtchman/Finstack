@@ -177,6 +177,13 @@ queue survives a restart (setting `music.queue`); the player picks it up paused 
 | `music.taste` | `accountId` | `listens`, `liked`, `leftOut` (`id`, `name`), `artists` and `genres` (`name`, `share` of the top one): what the taste model has learned. Plays add, skips (left within 30 seconds and 40% of the song) take away, halved every 90 days; favourites count; songs skipped twice in 30 days are left out |
 | `music.block` / `music.unblock` | `accountId`, `kind` (`song` or `artist`), `id` (a song's id, an artist's name), `name` | `blocked` (`kind`, `id`, `name`, `at`): left out of every mix and song radio |
 | `music.blocked` | `accountId` | `blocked` |
+| `music.spectrum` | `bands` (default 48, up to 128) | `bands`: what the speakers are playing now, 40 Hz to 16 kHz, 0–1 against the loudest band of the moment (for the visualizer; asked many times a second) |
+| `music.dj` | `accountId`, `on` (default true) | The state. On: a set from today's daylist, every change blended, and a `music.dj.say` event (`text`) as each song starts, for the app to speak |
+| `music.duck` | `on` | `{}`: the music turned down while the DJ talks |
+| `radio.search` | `query` (empty: the most listened to), `limit` (default 50) | `stations`: from radio-browser.info, as songs the player can queue (`id` "radio:…", `name`, `albumArtist`, `images.primary`, `streamUrl`, `radio`, `codec`, `bitrate`); HLS-only stations are left out |
+| `radio.favorites` | none | `stations` you starred |
+| `radio.favorite` | `station`, `on` (default true) | `stations` |
+| `radio.play` | `station` | The state: the station plays live (no seeking, no plays reported) |
 | `music.settings.get` | none | The audio settings (below) |
 | `music.settings.set` | any of the audio settings | The audio settings. Only what's given changes; applied straight away |
 
@@ -189,7 +196,7 @@ The queue: `entries` (`entryId`, `song`) in play order (the shuffled order while
 `index`, `shuffle`, `repeat`. The same song can be in it more than once; entries are told apart by `entryId`.
 
 The audio settings (setting `music.settings`): `crossfadeSec` (0–12, 0 = gapless), `crossfadeSameAlbum` (default
-false: songs from one album always play gapless), `automix` (beat-matched blends), `leveling` (`track` or `off`),
+false: songs from one album always play gapless), `automix` (beat-matched blends, with the analyzer's beats: the new song comes in at the old one's tempo and eases back to its own), `automixBeats` (8, 16, 32), `automixStyle` (`mix`, `blend`, `bassswap`, `filter`, `echo`), `leveling` (`track` or `off`),
 `volume` (0–1), `sound`: `eq` (`on`, `bands`: 10, 15 or 31 gains in dB, −12 to 12, at the standard frequencies, `preamp`, `bass`,
 `treble`), `preventClipping` (default true), `correction` (from `music.autoeq.get`, or `null`), `mono`, `balance` (−1 to 1), `width` (0–2, 1 = as recorded), `crossfeed`; `speed` (0.5–3) and `pitch`
 (0.5–2, 1 = as recorded), set apart: a time stretch in the engine, then the resampler (both 1: the sound is

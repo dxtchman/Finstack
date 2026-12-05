@@ -804,6 +804,11 @@ void MusicLibrary::played(const std::string& accountId, const std::string& songI
 
 // ---------------------------------------------------------------- lyrics, analysis and waveforms
 
+Json MusicLibrary::analysis(const std::string& accountId, const std::string& songId) {
+    const auto rows = db_.query("SELECT json FROM music_analysis WHERE account_id = ? AND song_id = ?", {accountId, songId});
+    return rows.empty() ? Json(nullptr) : parsed(text(rows[0], 0));
+}
+
 Json MusicLibrary::song(const std::string& accountId, const std::string& id) {
     const auto rows = db_.query("SELECT json FROM music_songs WHERE account_id = ? AND id = ?", {accountId, id});
     return rows.empty() ? Json(nullptr) : parsed(text(rows[0], 0));

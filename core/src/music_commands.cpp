@@ -12,6 +12,7 @@
 #include "autoeq.hpp"
 #include "lyrics.hpp"
 #include "mixes.hpp"
+#include "radio.hpp"
 #include "sonica/dsp/eq_math.hpp"
 #include "sound.hpp"
 #include "palette.hpp"
@@ -54,6 +55,11 @@ MusicPlayer& Core::musicPlayer() {
             if ((metered_.load() ? s.mobileKbps : s.streamKbps) > 0) return std::nullopt;  // the server converts it
             Open o = open(accountId);
             return o.connector->directAudio(o.session, itemId);
+        };
+        host.beat = [this](const std::string& accountId, const std::string& itemId) -> std::optional<MusicHost::Beat> {
+            const Json a = musicLibrary_->analysis(accountId, itemId);
+            if (!a.is_array() || a.size() < 4 || !a[2].is_number() || !a[3].is_number()) return std::nullopt;
+            return MusicHost::Beat{a[2].get<float>(), a[3].get<float>(), a[1].is_number() ? a[1].get<float>() : -1.f};
         };
         host.report = [this](const std::string& accountId, const PlaybackReport& r) {
             Open o = open(accountId);
@@ -552,6 +558,72 @@ void Core::registerMusicCommands() {
         Json j = autoeq::toJson(*profile);
         j["on"] = true;
         return j;
+    };
+    // ---- the DJ: a set from today's daylist, every change blended, a line said as each song starts
+    commands_["music.dj"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        if (!optBool(p, "on", true)) {
+            musicPlayer().setDj(false);
+            return musicPlayer().state();
+        }
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        const auto clock = mixes::Clock::now();
+        const auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        const auto all = mixes::forYou(in.songs, taste, in.listens, in.recent, clock);
+        if (all.empty()) throw Error(ErrorCode::NotFound, "There's nothing for the DJ to play yet");
+        // The daylist when there is one, else the first mix.
+        const mixes::Mix* set = &all.front();
+        for (const auto& m : all)
+            if (m.kind == "daylist") set = &m;
+        std::vector<Json> songs;
+        for (const auto& s : musicLibrary_->songsById(accountId, set->songIds)) songs.push_back(s);
+        if (songs.empty()) throw Error(ErrorCode::NotFound, "There's nothing for the DJ to play yet");
+        pauseVideo();
+        musicPlayer().setDj(true);
+        musicPlayer().play(std::move(songs), 0, false);
+        const int h = clock.hour;
+        const std::string hello = h < 5 ? "Up late? Let's keep it going." : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : "Good evening.";
+        // "daylist • mellow indie Friday evening" → "mellow indie Friday evening".
+        const std::string mark = "• ";
+        const size_t at = set->title.find(mark);
+        const std::string what = at == std::string::npos ? set->title : set->title.substr(at + mark.size());
+        emit("music.dj.say", Json{{"text", hello + " Here's a set for your " + what + "."}});
+        return musicPlayer().state();
+    };
+    commands_["music.duck"] = [this](const Json& p) {
+        musicPlayer().setDuck(optBool(p, "on", true));
+        return Json::object();
+    };
+    // ---- internet radio (radio-browser.info): search, popular, favourites, playing a station
+    commands_["radio.search"] = [this](const Json& p) {
+        return Json{{"stations", radio::search(http(), optString(p, "query"),
+                                               static_cast<int>(std::clamp<long long>(optInt(p, "limit", 50), 1, 200)))}};
+    };
+    commands_["radio.favorites"] = [this](const Json&) { return Json{{"stations", getSetting("radio.favorites", Json::array())}}; };
+    commands_["radio.favorite"] = [this](const Json& p) {
+        if (!p.contains("station") || !p["station"].is_object()) throw Error(ErrorCode::InvalidArgument, "Which station?");
+        const Json station = p["station"];
+        const std::string id = station.value("id", std::string());
+        Json list = Json::array();
+        for (const auto& s : getSetting("radio.favorites", Json::array()))
+            if (s.value("id", std::string()) != id) list.push_back(s);
+        if (optBool(p, "on", true)) list.insert(list.begin(), station);
+        setSetting("radio.favorites", list);
+        return Json{{"stations", list}};
+    };
+    commands_["radio.play"] = [this](const Json& p) {
+        if (!p.contains("station") || !p["station"].is_object()) throw Error(ErrorCode::InvalidArgument, "Which station?");
+        Json station = p["station"];
+        if (station.value("streamUrl", std::string()).empty()) throw Error(ErrorCode::InvalidArgument, "That station has no address");
+        station["radio"] = true;
+        pauseVideo();
+        musicPlayer().play({station}, 0, false);
+        return musicPlayer().state();
+    };
+    // The visualizer: called many times a second while now playing shows.
+    commands_["music.spectrum"] = [this](const Json& p) {
+        return Json{{"bands", musicPlayer().spectrum(static_cast<int>(std::clamp<long long>(optInt(p, "bands", 48), 1, 128)))}};
     };
     // Sing mode: the vocals turned down (to vocals, default 0, which is remembered) or back.
     commands_["music.sing"] = [this](const Json& p) {

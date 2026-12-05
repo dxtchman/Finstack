@@ -588,6 +588,23 @@ TEST_CASE("For You: the mixes, song radio, the taste page and blocking") {
     CHECK(f.ok("music.blocked", f.with({}))["blocked"].size() == 1);
 }
 
+TEST_CASE("internet radio: search, popular and favourites") {
+    MusicFixture f;
+    Json found = f.ok("radio.search", {{"query", "jazz"}})["stations"];
+    REQUIRE(found.size() == 1);  // the HLS-only station is left out
+    CHECK(found[0]["id"] == "radio:u1");
+    CHECK(found[0]["name"] == "Jazz FM");
+    CHECK(found[0]["streamUrl"] == "http://jazz/stream.mp3");
+    CHECK(found[0]["albumArtist"] == "Norway · jazz,smooth");
+    CHECK(found[0]["images"]["primary"] == "http://jazz/logo.png");
+    CHECK(f.ok("radio.search", {})["stations"].size() == 1);
+    CHECK(f.ok("radio.favorites")["stations"].empty());
+    CHECK(f.ok("radio.favorite", {{"station", found[0]}})["stations"].size() == 1);
+    CHECK(f.ok("radio.favorite", {{"station", found[0]}})["stations"].size() == 1);  // once only
+    CHECK(f.ok("radio.favorite", {{"station", found[0]}, {"on", false}})["stations"].empty());
+    CHECK(f.fail("radio.play", {{"station", {{"name", "x"}}}})["code"] == "invalid_argument");
+}
+
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
 
 namespace {

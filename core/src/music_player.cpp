@@ -49,6 +49,11 @@ MusicSettings MusicSettings::fromJson(const Json& j) {
     s.crossfadeSec = std::clamp(static_cast<int>(num(j, "crossfadeSec", 0)), 0, 12);
     s.crossfadeSameAlbum = flagOf(j, "crossfadeSameAlbum", false);
     s.automix = flagOf(j, "automix", false);
+    s.automixBeats = static_cast<int>(num(j, "automixBeats", 16));
+    if (s.automixBeats != 8 && s.automixBeats != 32) s.automixBeats = 16;
+    s.automixStyle = str(j, "automixStyle");
+    if (s.automixStyle != "blend" && s.automixStyle != "bassswap" && s.automixStyle != "filter" && s.automixStyle != "echo")
+        s.automixStyle = "mix";
     s.leveling = str(j, "leveling");
     if (s.leveling != "off" && s.leveling != "track") s.leveling = "track";
     s.volume = std::clamp(num(j, "volume", 1.f), 0.f, 1.f);
@@ -66,6 +71,8 @@ Json MusicSettings::toJson() const {
     return Json{{"crossfadeSec", crossfadeSec},
                 {"crossfadeSameAlbum", crossfadeSameAlbum},
                 {"automix", automix},
+                {"automixBeats", automixBeats},
+                {"automixStyle", automixStyle},
                 {"leveling", leveling},
                 {"volume", volume},
                 {"sound", sound},
@@ -193,6 +200,11 @@ struct MusicPlayer::Impl {
     bool sleepFade = true;
     int sleepMinutes = 0;
     float vocals = 1.f;  // sing mode
+    bool dj = false;
+    bool ducked = false;
+    int djSaid = 0;  // lines so far this set, to vary what's said
+    std::optional<Clock::time_point> seekStarted;  // until the sound comes back (for the log)
+    bool seekSawBuffering = false;
     static constexpr int kFadeMs = 30000;
 
     bool stopping = false;
@@ -212,9 +224,23 @@ struct MusicPlayer::Impl {
         const std::string accountId = str(e.song, "accountId");
         const std::string itemId = str(e.song, "id");
         const int64_t runtime = it.durationMs;
-        it.open = [this, entryId, accountId, itemId, runtime](int64_t startMs, std::string* error)
+        std::optional<std::string> radioUrl;
+        if (auto u = e.song.find("streamUrl"); u != e.song.end() && u->is_string() && !u->get<std::string>().empty())
+            radioUrl = u->get<std::string>();
+        it.open = [this, entryId, accountId, itemId, runtime, radioUrl](int64_t startMs, std::string* error)
             -> std::unique_ptr<sonica::Decoder> {
             try {
+                // An internet radio station: its own address, live (no server to ask, nothing to report).
+                if (radioUrl) {
+                    auto stream = host.openStream(*radioUrl, {});
+                    if (!stream->open()) {
+                        if (error) *error = stream->error();
+                        return nullptr;
+                    }
+                    sonica::Decoder::Options o;
+                    o.quickProbe = true;
+                    return sonica::Decoder::open(std::make_unique<StreamReader>(std::move(stream)), o, error);
+                }
                 const auto t0 = Clock::now();
                 std::optional<PlaybackInfo> quick = host.quickStream ? host.quickStream(accountId, itemId) : std::nullopt;
                 PlaybackInfo info = quick ? *quick : host.playbackInfo(accountId, itemId, 0);
@@ -232,6 +258,11 @@ struct MusicPlayer::Impl {
                 const auto t2 = Clock::now();
                 sonica::Decoder::Options o;
                 o.startMs = startMs;
+                // Over the network: seek by the file's index rather than reading through it (an MP3 resumed at
+                // 1:37 would otherwise download everything before it first), and don't read megabytes to be sure
+                // of the format.
+                o.fastSeek = true;
+                o.quickProbe = true;
                 auto decoder = sonica::Decoder::open(std::make_unique<StreamReader>(std::move(stream)), o, error);
                 const auto ms = [](Clock::time_point a, Clock::time_point b) {
                     return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count());
@@ -260,12 +291,21 @@ struct MusicPlayer::Impl {
         o.automix = settings.automix;
         o.crossfadeSec = settings.crossfadeSec;
         o.crossfadeSameAlbum = settings.crossfadeSameAlbum;
-        o.style = "blend";
+        o.style = settings.automixStyle;
+        o.dj = dj;
+        o.beats = settings.automixBeats;
         const bool sameAlbum = !str(cur->song, "albumId").empty() && str(cur->song, "albumId") == str(next->song, "albumId");
         const sonica::PlayerStatus s = player->status();
         const int64_t pos = s.key == cur->id ? s.positionMs : 0;
         const int64_t dur = runtimeOf(cur->song);
-        auto plan = sonica::automix::plan(o, std::nullopt, std::nullopt, pos, dur, sameAlbum, false, picker,
+        // The analyzer's beats, for blends on the beat.
+        const auto beatOf = [&](const MusicQueue::Entry& e) -> std::optional<sonica::automix::Beat> {
+            if (!host.beat || !settings.automix) return std::nullopt;
+            auto b = host.beat(str(e.song, "accountId"), str(e.song, "id"));
+            if (!b || b->period <= 0) return std::nullopt;
+            return sonica::automix::Beat{b->period, b->phase, b->energy};
+        };
+        auto plan = sonica::automix::plan(o, beatOf(*cur), beatOf(*next), pos, dur, sameAlbum, false, picker,
                                           runtimeOf(next->song));
         player->setNext(itemFor(*next), plan);
     }
@@ -322,6 +362,7 @@ struct MusicPlayer::Impl {
             j["sleep"] = nullptr;
         }
         j["vocals"] = vocals;
+        j["dj"] = dj;
         j["speed"] = settings.speed;
         j["pitch"] = settings.pitch;
         j["entryId"] = cur ? cur->id : std::string();
@@ -352,6 +393,12 @@ struct MusicPlayer::Impl {
         if (stopping) return;
         switch (e.type) {
         case sonica::PlayerEvent::Type::Advanced: {
+            // The DJ introduces the song that's starting (and names the one that just played).
+            if (dj && host.emit) {
+                const MusicQueue::Entry* before = queue.current();
+                const MusicQueue::Entry* now = queue.find(e.key);
+                if (now) host.emit("music.dj.say", Json{{"text", djLine(before, *now)}});
+            }
             // The one before played to its end.
             if (!reportedEntry.empty() && reportedEntry != e.key) finished[reportedEntry] = true;
             queue.jump(e.key);
@@ -406,6 +453,26 @@ struct MusicPlayer::Impl {
         };
     }
 
+    /** What the DJ says as a song starts: varied, short, naming the song and who it's by. */
+    std::string djLine(const MusicQueue::Entry* before, const MusicQueue::Entry& now) {
+        const auto artistOf = [](const Json& s) {
+            std::string a = str(s, "albumArtist");
+            if (a.empty())
+                for (const auto& x : s.value("artists", Json::array())) {
+                    a = x.value("name", std::string());
+                    break;
+                }
+            return a;
+        };
+        const std::string title = str(now.song, "name"), artist = artistOf(now.song);
+        const std::string prevTitle = before ? str(before->song, "name") : "", prevArtist = before ? artistOf(before->song) : "";
+        const int n = djSaid++;
+        if (!prevTitle.empty() && n % 3 == 1)
+            return "That was " + prevTitle + " by " + prevArtist + ". Here's " + title + " by " + artist + ".";
+        if (n % 3 == 2) return "Next up, " + artist + ", with " + title + ".";
+        return "This is " + title + ", by " + artist + ".";
+    }
+
     /** The sleep timer's fade and pause. */
     void sleepTickLocked() {
         if (!sleepAt) return;
@@ -425,6 +492,15 @@ struct MusicPlayer::Impl {
 
     std::vector<Job> tickLocked() {
         sleepTickLocked();
+        if (seekStarted) {
+            const sonica::PlayerStatus st = player->status();
+            if (st.buffering) seekSawBuffering = true;
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - *seekStarted).count();
+            if ((!st.buffering && (seekSawBuffering || ms >= 100)) || ms > 20000 || !st.playing) {
+                if (st.playing) log::info("music", "Seek: sound again after " + std::to_string(ms) + " ms");
+                seekStarted.reset();
+            }
+        }
         std::vector<Job> jobs;
         const sonica::PlayerStatus s = player->status();
         const std::string audible = loaded ? s.key : std::string();
@@ -507,7 +583,7 @@ struct MusicPlayer::Impl {
     void tickLoop() {
         std::unique_lock<std::mutex> lk(m);
         while (!stopping) {
-            tickCv.wait_for(lk, std::chrono::milliseconds(sleepAt ? 200 : 500));
+            tickCv.wait_for(lk, std::chrono::milliseconds(seekStarted ? 50 : sleepAt ? 200 : 500));
             if (stopping) break;
             std::vector<Job> jobs = tickLocked();
             if (jobs.empty()) continue;
@@ -607,6 +683,12 @@ void MusicPlayer::previous() {
 }
 
 void MusicPlayer::seek(int64_t ms) {
+    {
+        std::lock_guard<std::mutex> g(impl_->m);
+        impl_->seekStarted = Clock::now();
+        impl_->seekSawBuffering = false;
+        impl_->tickCv.notify_all();
+    }
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
     if (i.loaded) {
@@ -737,6 +819,24 @@ void MusicPlayer::setSettings(const MusicSettings& settings) {
     i.emitState();
 }
 
+std::vector<float> MusicPlayer::spectrum(int bands) const { return impl_->player->spectrum(bands); }
+
+void MusicPlayer::setDj(bool on) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    i.dj = on;
+    i.djSaid = 0;
+    i.setNextLocked();
+    i.emitState();
+}
+
+void MusicPlayer::setDuck(bool on) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    i.ducked = on;
+    i.player->setVolume(i.settings.volume * (on ? 0.3f : 1.f));
+}
+
 void MusicPlayer::setVocals(float level) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
@@ -806,6 +906,9 @@ void MusicPlayer::setRepeat(MusicQueue::Repeat) {}
 void MusicPlayer::setSettings(const MusicSettings&) {}
 void MusicPlayer::setSleep(int, bool) {}
 void MusicPlayer::setVocals(float) {}
+void MusicPlayer::setDj(bool) {}
+void MusicPlayer::setDuck(bool) {}
+std::vector<float> MusicPlayer::spectrum(int bands) const { return std::vector<float>(static_cast<size_t>(std::max(bands, 1)), 0.f); }
 MusicSettings MusicPlayer::settings() const { return {}; }
 Json MusicPlayer::state() const { return Json::object(); }
 Json MusicPlayer::queue() const { return Json::object(); }

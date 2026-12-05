@@ -54,7 +54,9 @@ Rules for the port:
    - The listening log and taste model.
    - The daylist, mood mixes, song radio, Instant mix and the taste page.
    - Block and dislike, honoured by every mix.
-7. **Automix and the DJ.**
+7. **Automix and the DJ** (built: blends on the analyzer's beats with the new song at the old one's tempo, styles
+   and lengths; the DJ plays a daylist set and talks between songs with the phone's own speech. Sidecar's DJ voices
+   still to come).
    - Beat analysis (read from the analyzer, else measured on the phone) and beat-matched blends in the player.
    - The DJ Deck and DJ voices through Sidecar.
 8. **The rest of Sonica.** Stats and Wrapped; importing history, liked songs and playlists from other apps;
@@ -71,12 +73,14 @@ Rules for the port:
 
 From trying it on the phone (December 2026), to fit in between the steps above:
 
-- Songs are slow to start and slower to seek: measure each part (asking the server, opening the stream, the
-  decoder's first sound) and cut it down.
-- Swipe the player up and down to open and close it; the mini player's cover is missing.
-- The spinning disc and the visualizers on now playing, as Sonica has them.
-- Internet radio (part of step 8).
-- In the Glass theme, Movies/TV, Music, Profile and the player should look more like Apple's frosted glass.
+- Songs were slow to start (11.8 s on the phone, 10.7 s of it FFmpeg reading megabytes to identify the file and
+  reading through an MP3 to its resume point) and to seek: now about 1.3 s to start, 0.1 s to seek forward and
+  1.1 s back (December 2026).
+- Swipe the player up and down to open and close it (done).
+- The spinning disc and the visualizer on now playing (done: tap the cover).
+- Internet radio (done: radio-browser.info, in the Music tab).
+- In the Glass theme, Movies/TV, Music, Profile and the player should look more like Apple's frosted glass (first pass
+  done: frosted bar and mini player, translucent cards and chips, the player over its blurred cover).
 
 Phase 2 is done when one phone plays from Jellyfin, Plex and Navidrome in one session and the Music tab does
 everything the Sonica app does.
