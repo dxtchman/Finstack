@@ -201,6 +201,10 @@ private:
     int positionOf(const std::string& id) const;
     std::string newId();
     void reshuffle();
+public:
+    // Puts the shuffled order in an order that mixes (Automix's "pick songs that mix"): the song playing first, then
+    // neighbours with close tempos. bpm: a song's tempo, or nothing when unmeasured (those go last).
+    void arrange(const std::function<std::optional<double>(const Json& song)>& bpm);
 
     std::map<std::string, Entry> entries_;
     std::vector<std::string> original_;
@@ -221,11 +225,15 @@ std::optional<MusicQueue::Repeat> repeatFromId(const std::string& id);
 struct MusicSettings {
     int crossfadeSec = 0;            // 0 = gapless, back to back
     bool crossfadeSameAlbum = false;  // also blend songs of the same album
-    bool automix = false;            // always blend, fitted to each change
+    bool automix = true;             // always blend, fitted to each change
+    bool automixOrder = true;        // shuffles put songs in an order that mixes (close tempos side by side)
     int automixBeats = 16;           // a beat-matched blend's length: 8, 16 or 32 beats
     std::string automixStyle = "mix";  // "mix" (the best for each change), "blend", "bassswap", "filter", "echo"
     std::string djVoice;             // the PC voice the DJ speaks with (the companion's voice id); "" = the phone's
-    std::string djMood = "normal";   // how the DJ talks: "normal", "hype", "chill", "sassy", "angry", "sad", "funny"
+    std::string djMood = "normal";
+    // What happens when the queue runs out (hold the repeat button): "off", "sonic", "similar", "continuous",
+    // "album", "reshuffle", "random".
+    std::string radioMode = "off";   // how the DJ talks: "normal", "hype", "chill", "sassy", "angry", "sad", "funny"
     std::string leveling = "track";   // "off", "track" (the server's per-song gain)
     float volume = 1.f;
     // Playback: speed (0.5..3) and pitch (0.5..2) set apart, 1 = as recorded; skipping long silences.
@@ -272,6 +280,10 @@ struct MusicHost {
     // The DJ's line said better by the PC's writer (the companion's /dj/write), from the phone's own line and the facts
     // behind it. The phone's line back when there's no writer or it wouldn't vouch for its own. Blocking, off the lock.
     std::function<std::string(const std::string& accountId, const std::string& draft, const Json& facts)> djWrite;
+    // Radio: the songs to add as the queue runs out, in the mode (MusicSettings::radioMode). original: the song ids
+    // the listener queued (not radio's own), inQueue: every id queued, current: the one playing. Blocking, off the lock.
+    std::function<std::vector<Json>(const std::string& accountId, const std::string& mode, const std::vector<std::string>& original,
+                                    const std::vector<std::string>& inQueue, const std::string& current)> radioMore;
     // Sing mode's PC vocals: asks the PC companion to split a song into music and vocals (one 4-channel file).
     // Answers {"state": "working", "progress": 0–1} while it works, {"state": "done", "url", "headers"} when ready,
     // or {"state": "error"} (not on the server, the PC off, failed). One quick request: the player asks again.

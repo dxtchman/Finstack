@@ -10,6 +10,7 @@
 #include <fstream>
 #include <ctime>
 #include <map>
+#include <set>
 #include <thread>
 
 #include "finstack/core.hpp"
@@ -21,6 +22,8 @@
 #include "mixes.hpp"
 #include "genre_families.hpp"
 #include "taste_picker.hpp"
+#include "prompt_mix.hpp"
+#include "sonic.hpp"
 #include "room_tune.hpp"
 #include "base64.hpp"
 #include "radio.hpp"
@@ -47,6 +50,67 @@ void applyPicks(mixes::Taste& taste, const Json& picks) {
     for (const auto& a : picks.value("artists", Json::array()))
         if (a.is_string())
             if (std::string k = taste_picker::normName(a.get<std::string>()); !k.empty()) taste.pickedArtists.insert(k);
+}
+
+// "2024-05-01T12:30:00..." as seconds since 1970 (UTC), 0 when it isn't a date.
+long long isoSeconds(const std::string& iso) {
+    if (iso.size() < 10 || iso[4] != '-' || iso[7] != '-') return 0;
+    const auto num = [&](size_t at, size_t n) {
+        int v = 0;
+        for (size_t i = at; i < at + n && i < iso.size(); i++) {
+            if (iso[i] < '0' || iso[i] > '9') return -1;
+            v = v * 10 + (iso[i] - '0');
+        }
+        return v;
+    };
+    int y = num(0, 4), m = num(5, 2), d = num(8, 2);
+    if (y < 0 || m < 1 || m > 12 || d < 1) return 0;
+    const int hh = iso.size() >= 19 ? std::max(0, num(11, 2)) : 0, mi = iso.size() >= 19 ? std::max(0, num(14, 2)) : 0,
+              ss = iso.size() >= 19 ? std::max(0, num(17, 2)) : 0;
+    // Days from 1970-01-01 (Howard Hinnant's days_from_civil).
+    y -= m <= 2;
+    const long long era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = static_cast<unsigned>((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1);
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    const long long days = era * 146097 + static_cast<long long>(doe) - 719468;
+    return days * 86400 + hh * 3600 + mi * 60 + ss;
+}
+
+// The library's songs as the sound map's mixes see them, with how much the listener likes each.
+std::vector<sonic::Song> sonicSongs(const mixes::Inputs& in, const mixes::Taste& taste) {
+    std::unordered_map<std::string, long long> last;
+    for (const auto& l : in.listens) {
+        auto& v = last[l.songId];
+        v = std::max(v, l.at);
+    }
+    std::vector<sonic::Song> out;
+    out.reserve(in.songs.size());
+    for (const auto& s : in.songs) {
+        sonic::Song x;
+        x.id = s.id;
+        x.title = s.name;
+        x.artist = s.artist;
+        x.genres = s.genres;
+        x.genres.insert(x.genres.end(), s.families.begin(), s.families.end());
+        x.year = s.year;
+        x.addedAt = isoSeconds(s.added);
+        x.bpm = s.bpm > 0 ? static_cast<int>(std::lround(s.bpm)) : 0;
+        x.energy = s.energy >= 0 ? static_cast<float>(s.energy) : -1.f;
+        x.plays = s.plays;
+        x.favorite = s.favorite;
+        if (const auto it = last.find(s.id); it != last.end()) x.lastPlayedAt = it->second;
+        x.taste = taste.avoided(s) ? -100.f : static_cast<float>(taste.score(s));
+        out.push_back(std::move(x));
+    }
+    return out;
+}
+
+std::vector<Json> asList(const Json& arr) {
+    std::vector<Json> out;
+    if (arr.is_array())
+        for (const auto& x : arr) out.push_back(x);
+    return out;
 }
 
 // The DJ's moods, as the app shows them.
@@ -144,6 +208,42 @@ MusicPlayer& Core::musicPlayer() {
             if (s.djVoice.empty()) return std::string();
             return pcVoiceLine(accountId, s.djVoice, text, 75000, s.djMood);
         };
+        host.radioMore = [this](const std::string& accountId, const std::string& mode, const std::vector<std::string>& original,
+                                const std::vector<std::string>& inQueue, const std::string& current) -> std::vector<Json> {
+            mixes::Inputs in;
+            musicLibrary_->mixInputs(accountId, in);
+            auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+            applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
+            const auto map = mode == "sonic" ? soundMap(accountId) : nullptr;
+            const std::vector<sonic::Song> songs = map ? sonicSongs(in, taste) : std::vector<sonic::Song>{};
+            std::unordered_map<std::string, std::string> albumOf;
+            for (const auto& s : in.songs) albumOf[s.id] = s.albumId;
+            std::mt19937 rnd(std::random_device{}());
+            sonic::RadioInputs ri;
+            ri.original = original;
+            ri.current = current;
+            ri.inQueue = std::set<std::string>(inQueue.begin(), inQueue.end());
+            ri.avoid = taste.avoid;
+            ri.avoid.insert(in.disliked.begin(), in.disliked.end());
+            ri.songRadio = [&](const std::string& seed) { return mixes::radio(in.songs, taste, seed, rnd()); };
+            ri.sonicRadio = [&](const std::vector<std::string>& seeds, const std::set<std::string>& avoid, int size) {
+                return map ? sonic::radio(*map, songs, seeds, avoid, size, rnd()) : std::vector<std::string>{};
+            };
+            ri.albumOf = [&](const std::string& id) {
+                const auto it = albumOf.find(id);
+                return it == albumOf.end() ? std::string() : it->second;
+            };
+            ri.albumSongs = [&](const std::string& album) {
+                std::vector<std::string> ids;
+                try {
+                    for (const auto& s : musicLibrary_->album(accountId, album).value("songs", Json::array()))
+                        ids.push_back(s.value("id", std::string()));
+                } catch (const std::exception&) {
+                }
+                return ids;
+            };
+            return asList(musicLibrary_->songsById(accountId, sonic::radioMore(mode, ri, rnd())));
+        };
         host.djWrite = [this](const std::string& accountId, const std::string& draft, const Json& factsIn) {
             Json facts = factsIn;
             const Json name = getSetting("profile.name", Json(""));
@@ -171,6 +271,17 @@ MusicPlayer& Core::musicPlayer() {
             }
         };
         musicPlayer_ = std::make_unique<MusicPlayer>(std::move(host), config_.audioOutput);
+        // Automix ("Mix it up") became the default: switched on once for settings saved before, then left alone.
+        if (getSetting("music.automixDefault", Json(false)) != Json(true)) {
+            Json saved = getSetting(kSettingsKey, Json::object());
+            if (saved.is_object() && !saved.empty()) {
+                saved["automix"] = true;
+                saved["automixOrder"] = true;
+                saved["automixStyle"] = "mix";
+                setSetting(kSettingsKey, saved);
+            }
+            setSetting("music.automixDefault", true);
+        }
         musicPlayer_->setSettings(MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())));
         musicPlayer_->restore(getSetting(kQueueKey, Json()));
     }
@@ -849,6 +960,179 @@ void Core::registerMusicCommands() {
         const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
         return Json{{"voices", out}, {"chosen", s.djVoice}, {"mood", s.djMood}, {"moods", djMoods()}};
     };
+    // ---- the sound map from the PC (vectors.bin): Sonic radio, Sonic Adventure, playlists from a sentence
+    commands_["music.sound.sync"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string etagKey = "music.sound.etag." + accountId;
+        Headers extra;
+        const Json etag = getSetting(etagKey, Json(""));
+        if (etag.is_string() && !etag.get<std::string>().empty() && soundMap(accountId)) extra.emplace_back("If-None-Match", etag.get<std::string>());
+        Open o = open(accountId);
+        HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/sound/vectors", extra, "GET", "", 90000);
+        if (r.status == 304) {
+            const auto m = soundMap(accountId);
+            return Json{{"songs", m ? m->size() : 0}, {"changed", false}};
+        }
+        if (!r.ok())
+            throw Error(r.status == 404 ? ErrorCode::NotFound : ErrorCode::Network,
+                        r.status == 404 ? "Your PC hasn't made a sound map yet" : "Can't reach your PC's sound map (HTTP " + std::to_string(r.status) + ")");
+        auto parsed = sonic::SoundMap::parse(r.body);
+        if (!parsed) throw Error(ErrorCode::Parse, "Your PC's sound map couldn't be read");
+        auto map = std::make_shared<const sonic::SoundMap>(std::move(*parsed));
+        if (!config_.dataDir.empty() && config_.dataDir != ":memory:") {
+            namespace fs = std::filesystem;
+            std::error_code ec;
+            const fs::path dir = fs::path(config_.dataDir) / "sound";
+            fs::create_directories(dir, ec);
+            std::ofstream out(dir / (fnvHex(accountId) + ".bin"), std::ios::binary);
+            out.write(r.body.data(), static_cast<std::streamsize>(r.body.size()));
+        }
+        setSetting(etagKey, r.header("ETag"));
+        const size_t n = map->size();
+        {
+            std::lock_guard<std::mutex> g(soundMutex_);
+            soundMaps_[accountId] = std::move(map);
+        }
+        return Json{{"songs", n}, {"changed", true}};
+    };
+    commands_["music.radioModes"] = [this](const Json&) {
+        Json modes = Json::array();
+        for (const auto& m : sonic::radioModes()) modes.push_back(Json{{"id", m.id}, {"title", m.title}, {"subtitle", m.subtitle}});
+        return Json{{"modes", modes}, {"mode", MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())).radioMode}};
+    };
+    commands_["music.sonicRadio"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string id = requireString(p, "id");
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
+        std::vector<std::string> ids;
+        bool sonicOk = false;
+        if (const auto map = soundMap(accountId)) {
+            std::set<std::string> avoid = taste.avoid;
+            avoid.insert(in.disliked.begin(), in.disliked.end());
+            ids = sonic::radio(*map, sonicSongs(in, taste), {id}, avoid, 50, std::random_device{}());
+            if (!ids.empty()) {
+                ids.insert(ids.begin(), id);
+                sonicOk = true;
+            }
+        }
+        // Not on the map (or no map yet): song radio.
+        if (!sonicOk) ids = mixes::radio(in.songs, taste, id, std::random_device{}());
+        return Json{{"songs", musicLibrary_->songsById(accountId, ids)}, {"sonic", sonicOk}};
+    };
+    commands_["music.adventure"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const auto map = soundMap(accountId);
+        if (!map) throw Error(ErrorCode::NotFound, "Sonic Adventure needs your PC's sound map");
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        const int steps = static_cast<int>(p.value("steps", 0));
+        const auto ids = sonic::adventure(*map, sonicSongs(in, taste), requireString(p, "from"), requireString(p, "to"), steps,
+                                          std::set<std::string>(in.disliked.begin(), in.disliked.end()));
+        if (ids.empty()) throw Error(ErrorCode::NotFound, "One of those songs isn't on your PC's sound map yet");
+        return Json{{"songs", musicLibrary_->songsById(accountId, ids)}};
+    };
+    commands_["music.prompt"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string text = requireString(p, "text");
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
+        std::vector<sonic::Song> songs = sonicSongs(in, taste);
+        std::set<std::string> genreSet, artistSet;
+        for (const auto& s : songs) {
+            genreSet.insert(s.genres.begin(), s.genres.end());
+            artistSet.insert(s.mainArtist());
+            size_t at = 0;
+            while (at <= s.artist.size()) {
+                const size_t comma = s.artist.find(", ", at);
+                const std::string part = s.artist.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+                if (!part.empty()) artistSet.insert(part);
+                if (comma == std::string::npos) break;
+                at = comma + 2;
+            }
+        }
+        prompt_mix::Query q = prompt_mix::parse(text, {genreSet.begin(), genreSet.end()}, {artistSet.begin(), artistSet.end()});
+        // How the sentence sounds, from the PC (its sentence model), when there's a sound map to match it on.
+        const auto map = soundMap(accountId);
+        prompt_mix::Heard heard;
+        if (map) {
+            const prompt_mix::Captions caps = prompt_mix::captions(text, q);
+            Json texts = Json::array();
+            for (const auto& t : caps.main) texts.push_back(t);
+            for (const auto& t : caps.excludes) texts.push_back(t);
+            try {
+                Open o = open(accountId);
+                HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/sound/text", {}, "POST",
+                                                        Json{{"texts", texts}}.dump(), 30000);
+                if (r.ok()) {
+                    std::vector<std::vector<float>> vectors;
+                    for (const auto& v : Json::parse(r.body).value("vectors", Json::array())) vectors.push_back(v.get<std::vector<float>>());
+                    heard = prompt_mix::heard(caps, vectors);
+                }
+            } catch (const std::exception& e) {
+                log::info("music", std::string("The PC couldn't hear the sentence: ") + e.what());
+            }
+        }
+        const auto result = prompt_mix::make(q, songs, mixes::Clock::now().nowSec, std::random_device{}(), map.get(),
+                                             heard.text ? &*heard.text : nullptr, heard.excludes);
+        q.closest = !result.exact;
+        q.heard = result.heard;
+        std::vector<std::string> ids;
+        for (const auto& id : result.ids)
+            if (!in.disliked.count(id)) ids.push_back(id);
+        const std::string title = prompt_mix::title(text);
+        const std::string summary = q.summary();
+        // Kept, newest first, 30 of them: the playlists the DJ made.
+        const std::string key = "music.prompts." + accountId;
+        Json history = getSetting(key, Json::array());
+        if (!history.is_array()) history = Json::array();
+        const std::string id = "p" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                        std::chrono::system_clock::now().time_since_epoch()).count());
+        Json entry{{"id", id}, {"text", text}, {"title", title}, {"summary", summary}, {"ids", ids},
+                   {"at", mixes::Clock::now().nowSec}};
+        Json kept = Json::array({entry});
+        for (const auto& h : history)
+            if (kept.size() < 30 && h.value("text", std::string()) != text) kept.push_back(h);
+        setSetting(key, kept);
+        return Json{{"id", id}, {"title", title}, {"summary", summary}, {"exact", result.exact}, {"heard", result.heard},
+                    {"songs", musicLibrary_->songsById(accountId, ids)}};
+    };
+    commands_["music.prompts"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        Json out = Json::array();
+        for (const auto& h : getSetting("music.prompts." + accountId, Json::array()))
+            if (h.is_object())
+                out.push_back(Json{{"id", h.value("id", "")}, {"text", h.value("text", "")}, {"title", h.value("title", "")},
+                                   {"summary", h.value("summary", "")}, {"count", h.value("ids", Json::array()).size()},
+                                   {"at", h.value("at", 0LL)}});
+        return Json{{"prompts", out}};
+    };
+    commands_["music.prompt.songs"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string id = requireString(p, "id");
+        for (const auto& h : getSetting("music.prompts." + accountId, Json::array()))
+            if (h.is_object() && h.value("id", "") == id) {
+                std::vector<std::string> ids;
+                for (const auto& x : h.value("ids", Json::array())) ids.push_back(x.get<std::string>());
+                return Json{{"title", h.value("title", "")}, {"summary", h.value("summary", "")}, {"songs", musicLibrary_->songsById(accountId, ids)}};
+            }
+        throw Error(ErrorCode::NotFound, "That playlist is gone");
+    };
+    commands_["music.prompt.delete"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string id = requireString(p, "id");
+        const std::string key = "music.prompts." + accountId;
+        Json kept = Json::array();
+        for (const auto& h : getSetting(key, Json::array()))
+            if (h.is_object() && h.value("id", "") != id) kept.push_back(h);
+        setSetting(key, kept);
+        return Json{{"ok", true}};
+    };
     commands_["music.dj.moods"] = [this](const Json&) {
         return Json{{"moods", djMoods()}, {"mood", MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())).djMood}};
     };
@@ -1174,6 +1458,21 @@ std::string Core::pcVoiceLine(const std::string& accountId, const std::string& v
         if (total > 40ull * 1024 * 1024) fs::remove(f, ec);
     }
     return file.string();
+}
+
+std::shared_ptr<const sonic::SoundMap> Core::soundMap(const std::string& accountId) {
+    std::lock_guard<std::mutex> g(soundMutex_);
+    if (const auto it = soundMaps_.find(accountId); it != soundMaps_.end()) return it->second;
+    std::shared_ptr<const sonic::SoundMap> map;
+    if (!config_.dataDir.empty() && config_.dataDir != ":memory:") {
+        std::ifstream in(std::filesystem::path(config_.dataDir) / "sound" / (fnvHex(accountId) + ".bin"), std::ios::binary);
+        if (in) {
+            const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (auto m = sonic::SoundMap::parse(bytes)) map = std::make_shared<const sonic::SoundMap>(std::move(*m));
+        }
+    }
+    soundMaps_[accountId] = map;
+    return map;
 }
 
 } // namespace finstack

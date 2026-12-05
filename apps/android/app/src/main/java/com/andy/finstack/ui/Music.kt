@@ -88,6 +88,7 @@ import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Album
@@ -746,6 +747,7 @@ internal fun SongMenu(model: AppModel, account: String, song: Item, showAlbum: B
                 if (song.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) { model.setFavorite(account, song) })
             add(MenuEntry("Add to playlist…", Icons.AutoMirrored.Filled.PlaylistAdd) { picking = true })
             add(MenuEntry("Song radio", Icons.Filled.Radio) { model.openRadio(account, song, instant = false) })
+            add(MenuEntry("Sonic radio", Icons.Filled.GraphicEq) { model.openSonicRadio(account, song) })
             add(MenuEntry("Instant mix", Icons.Filled.AutoAwesome) { model.openRadio(account, song, instant = true) })
             add(MenuEntry("Don't play this song", Icons.Filled.Block) { model.blockSong(account, song, artist = false) })
             add(MenuEntry("Don't play this artist", Icons.Filled.PersonOff) { model.blockSong(account, song, artist = true) })

@@ -51,6 +51,7 @@ std::string str(const Json& j, const char* key) {
 
 } // namespace
 
+const std::array<std::string, 7> kRadioModes = {"off", "sonic", "similar", "continuous", "album", "reshuffle", "random"};
 const std::array<std::string, 7> kDjMoods = {"normal", "hype", "chill", "sassy", "angry", "sad", "funny"};
 
 MusicSettings MusicSettings::fromJson(const Json& j) {
@@ -58,7 +59,10 @@ MusicSettings MusicSettings::fromJson(const Json& j) {
     if (!j.is_object()) return s;
     s.crossfadeSec = std::clamp(static_cast<int>(num(j, "crossfadeSec", 0)), 0, 12);
     s.crossfadeSameAlbum = flagOf(j, "crossfadeSameAlbum", false);
-    s.automix = flagOf(j, "automix", false);
+    s.automix = flagOf(j, "automix", true);
+    s.automixOrder = flagOf(j, "automixOrder", true);
+    s.radioMode = str(j, "radioMode");
+    if (std::find(kRadioModes.begin(), kRadioModes.end(), s.radioMode) == kRadioModes.end()) s.radioMode = "off";
     s.automixBeats = static_cast<int>(num(j, "automixBeats", 16));
     if (s.automixBeats != 8 && s.automixBeats != 32) s.automixBeats = 16;
     s.automixStyle = str(j, "automixStyle");
@@ -84,6 +88,8 @@ Json MusicSettings::toJson() const {
     return Json{{"crossfadeSec", crossfadeSec},
                 {"crossfadeSameAlbum", crossfadeSameAlbum},
                 {"automix", automix},
+                {"automixOrder", automixOrder},
+                {"radioMode", radioMode},
                 {"automixBeats", automixBeats},
                 {"automixStyle", automixStyle},
                 {"djVoice", djVoice},
@@ -226,6 +232,9 @@ struct MusicPlayer::Impl {
         std::string wav;
     };
     std::shared_ptr<DjLine> djNext;
+    // Radio: asked once per song that's last in the queue.
+    std::string radioFor;
+    bool radioBusy = false;
 
     // Sing mode's vocals split on the PC (4-channel stems), by song id; asked for while singing.
     struct Stems {
@@ -669,6 +678,50 @@ struct MusicPlayer::Impl {
         if (sleepFade && left < kFadeMs) player->setVolume(settings.volume * static_cast<float>(left) / kFadeMs);
     }
 
+    /** Shuffled songs in an order that mixes, when Automix picks the songs (the analyzer's tempos). */
+    void arrangeLocked() {
+        if (!settings.automix || !settings.automixOrder || !queue.shuffle() || !host.beat || queue.size() > 5000) return;
+        queue.arrange([this](const Json& song) -> std::optional<double> {
+            const auto b = host.beat(str(song, "accountId"), str(song, "id"));
+            if (!b || b->period <= 200.f) return std::nullopt;
+            return 60000.0 / b->period;
+        });
+    }
+
+    /** Radio: as the last song in the queue plays, more songs in the chosen mode (off the lock). */
+    Job radioTickLocked() {
+        if (settings.radioMode == "off" || !host.radioMore || radioBusy || !loaded || dj) return {};
+        if (queue.repeat() != MusicQueue::Repeat::Off) return {};
+        const MusicQueue::Entry* cur = queue.current();
+        if (!cur || queue.peekNext() || radioFor == cur->id) return {};
+        radioFor = cur->id;
+        radioBusy = true;
+        std::vector<std::string> original, inQueue;
+        for (const auto* e : queue.order()) {
+            inQueue.push_back(str(e->song, "id"));
+            if (!flagOf(e->song, "fromRadio", false)) original.push_back(inQueue.back());
+        }
+        const std::string accountId = str(cur->song, "accountId"), current = str(cur->song, "id"), mode = settings.radioMode;
+        auto more = host.radioMore;
+        return [this, more, accountId, mode, original, inQueue, current] {
+            std::vector<Json> songs;
+            try {
+                songs = more(accountId, mode, original, inQueue, current);
+                for (auto& s : songs) s["fromRadio"] = true;
+            } catch (const std::exception& e) {
+                log::warn("music", std::string("Radio couldn't find more songs: ") + e.what());
+            }
+            std::lock_guard<std::mutex> g(m);
+            radioBusy = false;
+            if (songs.empty()) return;
+            queue.add(std::move(songs), false);
+            setNextLocked();
+            saveLocked(positionLocked());
+            emitQueue();
+            emitState();
+        };
+    }
+
     std::vector<Job> tickLocked() {
         sleepTickLocked();
         if (seekStarted) {
@@ -757,6 +810,7 @@ struct MusicPlayer::Impl {
             emitState();
         }
         if (auto j = stemsTickLocked(now)) jobs.push_back(std::move(j));
+        if (auto j = radioTickLocked()) jobs.push_back(std::move(j));
         return jobs;
     }
 
@@ -869,6 +923,8 @@ void MusicPlayer::play(std::vector<Json> songs, int start, bool shuffle) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
     i.queue.set(std::move(songs), start, shuffle);
+    i.arrangeLocked();
+    i.radioFor.clear();
     i.startCurrentLocked(0);
     i.saveLocked(0);
     i.emitQueue();
@@ -1051,6 +1107,7 @@ void MusicPlayer::setShuffle(bool on) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
     i.queue.setShuffle(on);
+    if (on) i.arrangeLocked();
     i.setNextLocked();
     i.saveLocked(i.positionLocked());
     i.emitQueue();

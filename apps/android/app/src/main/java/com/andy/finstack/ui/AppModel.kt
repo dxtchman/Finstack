@@ -355,6 +355,8 @@ class AppModel(val core: FinstackCore) {
             musicStatus = core.obj("music.sync", JSONObject().put("accountId", account).put("full", full))
             musicVersion++
             lookUpArtistGenres(account)
+            // The PC's sound map (Sonic radio, Sonic Adventure, playlists from a sentence), quietly: only what changed.
+            scope.launch { runCatching { core.obj("music.sound.sync", JSONObject().put("accountId", account)) } }
         } catch (e: CoreException) {
             musicSyncError = e.message ?: "The music library couldn't be copied"
         } finally {

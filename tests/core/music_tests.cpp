@@ -993,3 +993,37 @@ TEST_CASE("builds without the players say so") {
 }
 
 #endif
+
+TEST_CASE("radio modes, Automix on by default, Sonic radio without a map, and playlists from a sentence") {
+    MusicFixture f;
+    REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
+    Json modes = f.ok("music.radioModes", Json::object());
+    CHECK(modes["modes"].size() == 6);
+    CHECK(modes["mode"] == "off");
+    const Json s = f.ok("music.settings.get", Json::object());
+    CHECK(s["automix"] == true);
+    CHECK(s["automixOrder"] == true);
+    CHECK(s["automixStyle"] == "mix");
+    f.ok("music.settings.set", Json{{"radioMode", "similar"}});
+    CHECK(f.ok("music.radioModes", Json::object())["mode"] == "similar");
+    f.ok("music.settings.set", Json{{"radioMode", "nonsense"}});
+    CHECK(f.ok("music.radioModes", Json::object())["mode"] == "off");
+    // No sound map from the PC yet: Sonic radio is song radio, and says so.
+    const Json radio = f.ok("music.sonicRadio", f.with({{"id", "song-0101"}}));
+    CHECK(radio["sonic"] == false);
+    CHECK(radio["songs"].size() > 1);
+    CHECK(radio["songs"][0]["id"] == "song-0101");
+    // A sentence makes a playlist, kept with the others the DJ made.
+    const Json made = f.ok("music.prompt", f.with({{"text", "20 songs to dance to"}}));
+    CHECK_FALSE(made["title"].get<std::string>().empty());
+    CHECK(made["songs"].size() <= 20);
+    const Json list = f.ok("music.prompts", f.with({}))["prompts"];
+    REQUIRE(list.size() == 1);
+    CHECK(list[0]["count"] == made["songs"].size());
+    const Json again = f.ok("music.prompt.songs", f.with({{"id", list[0]["id"]}}));
+    CHECK(again["songs"].size() == made["songs"].size());
+    f.ok("music.prompt.delete", f.with({{"id", list[0]["id"]}}));
+    CHECK(f.ok("music.prompts", f.with({}))["prompts"].empty());
+    // Sonic Adventure needs the map.
+    f.fail("music.adventure", f.with({{"from", "song-0101"}, {"to", "song-0102"}}));
+}

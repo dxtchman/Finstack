@@ -94,9 +94,11 @@ internal fun ForYouList(model: AppModel, state: ForYouState, account: String, bo
                 }
             }
         }
+        item(key = "prompt") { PromptCard(model, account) }
         if (made.isNotEmpty()) item(key = "made") { MixRow(model, account, "Made for you", made) }
         if (moods.isNotEmpty()) item(key = "moods") { MixRow(model, account, "Moods", moods) }
         if (decades.isNotEmpty()) item(key = "decades") { MixRow(model, account, "Decades", decades) }
+        item(key = "adventure") { AdventureCard(model, account) }
         item(key = "taste") {
             TextButton(onClick = { model.open(TastePage(account)) }, modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text("What Finstack has learned of your taste", color = theme.accent.toColor())

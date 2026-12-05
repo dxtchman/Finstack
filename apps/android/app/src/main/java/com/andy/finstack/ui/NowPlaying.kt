@@ -59,6 +59,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -475,24 +477,36 @@ fun NowPlayingScreen(model: AppModel) {
             IconButton(onClick = { playback.nextSong() }, enabled = music.optBoolean("hasNext"), modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = text, modifier = Modifier.size(44.dp))
             }
-            // Song radio from this song; hold to repeat.
-            Column(Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(
-                onClick = {
-                    scope.launch {
-                        try {
-                            val songs = items(model.core.obj("music.radio", JSONObject().put("accountId", account).put("id", song.id))
-                                .optJSONArray("songs"))
-                            if (songs.isNotEmpty()) model.playSongs(account, songs)
-                        } catch (e: CoreException) {
-                            playback.problem = e.message
-                        }
-                    }
-                },
-                onLongClick = { playback.cycleRepeat() },
-            ).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(if (repeat == "one") Icons.Filled.RepeatOne else if (repeat == "all") Icons.Filled.Repeat else Icons.Filled.Radio,
-                    contentDescription = "Song radio (hold to repeat)", tint = main, modifier = Modifier.size(28.dp))
-                Text(when (repeat) { "one" -> "repeat 1"; "all" -> "repeat"; else -> "hold" }, style = MaterialTheme.typography.labelSmall, color = dim)
+            // Repeat; hold for radio, as Sonicwave has it: what plays when the queue runs out.
+            val radioMode = model.musicSettings.optString("radioMode").ifBlank { "off" }
+            var radioCorner by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+            Column(Modifier.clip(RoundedCornerShape(12.dp))
+                .onGloballyPositioned { c ->
+                    val p = c.positionInRoot()
+                    radioCorner = androidx.compose.ui.geometry.Offset(p.x + c.size.width, p.y)
+                }
+                .combinedClickable(
+                    onClick = { playback.cycleRepeat() },
+                    onLongClick = {
+                        val pick = { mode: String -> model.setMusicSetting("radioMode", mode) }
+                        model.menu = MenuRequest(radioCorner, buildList {
+                            for ((id, title) in RADIO_MODES)
+                                add(MenuEntry((if (id == radioMode) "✓ " else "") + title, if (id == "off") Icons.Filled.Repeat else Icons.Filled.Radio) { pick(id) })
+                            add(MenuEntry("Song radio from this song", Icons.Filled.Radio) { model.openRadio(account, song, instant = false) })
+                            add(MenuEntry("Sonic radio from this song", Icons.Filled.GraphicEq) { model.openSonicRadio(account, song) })
+                        })
+                    },
+                ).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                val radioOn = radioMode != "off" && repeat == "off"
+                Icon(if (repeat == "one") Icons.Filled.RepeatOne else if (radioOn) Icons.Filled.Radio else Icons.Filled.Repeat,
+                    contentDescription = "Repeat (hold for radio)", tint = if (repeat != "off" || radioOn) main else dim,
+                    modifier = Modifier.size(28.dp))
+                Text(when {
+                    repeat == "one" -> "repeat 1"
+                    repeat == "all" -> "repeat"
+                    radioOn -> RADIO_MODES.firstOrNull { it.first == radioMode }?.second ?: "radio"
+                    else -> "hold"
+                }, style = MaterialTheme.typography.labelSmall, color = dim)
             }
         }
 
@@ -930,3 +944,7 @@ private fun rememberSpectrum(model: AppModel, playing: Boolean): List<Float> {
 /** A blur on Android 12 and later (earlier ones can't blur a view; the dimming over it is enough there). */
 private fun Modifier.blurIfSupported(radius: androidx.compose.ui.unit.Dp): Modifier =
     if (android.os.Build.VERSION.SDK_INT >= 31) this.then(Modifier.blur(radius)) else this
+
+/** Radio, as Sonicwave has it: what plays when the queue runs out (music.radioModes has the same list). */
+val RADIO_MODES = listOf("off" to "Off", "sonic" to "Sonic", "similar" to "Similar", "continuous" to "Continuous",
+    "album" to "Album mix", "reshuffle" to "Reshuffle", "random" to "Random")

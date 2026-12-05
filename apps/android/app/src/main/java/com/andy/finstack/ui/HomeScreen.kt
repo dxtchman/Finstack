@@ -137,6 +137,7 @@ fun HomeScreen(model: AppModel) {
                         is TastePage -> TasteScreen(model, top)
                         is TastePickerPage -> TastePickerScreen(model, top)
                         is DjSetupPage -> DjSetupScreen(model, top)
+                        is AdventurePage -> AdventureScreen(model, top)
                         is SoundPage -> SoundPageScreen(model)
                         is TabSettingsPage -> TabSettingsScreen(model, top)
                         is NowPlayingPage -> NowPlayingScreen(model)

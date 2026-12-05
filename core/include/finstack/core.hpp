@@ -20,6 +20,10 @@
 
 namespace finstack {
 
+namespace sonic {
+class SoundMap;
+}
+
 struct CoreConfig {
     std::string dataDir;      // ":memory:" for an in-memory database
     std::string platform;     // "android", "linux", ...
@@ -123,6 +127,11 @@ private:
     std::mutex setupMutex_;
     std::map<std::string, Handler> commands_;
     std::unique_ptr<MusicLibrary> musicLibrary_;
+    // The PC's sound map (vectors.bin) by account: read from the phone's copy on first use, refreshed by
+    // music.sound.sync. Shared and never changed once made, so readers need no lock.
+    std::map<std::string, std::shared_ptr<const sonic::SoundMap>> soundMaps_;
+    std::mutex soundMutex_;
+    std::shared_ptr<const sonic::SoundMap> soundMap(const std::string& accountId);
     std::mutex musicMutex_;
     std::mutex videoMutex_;
     int64_t videoWindow_ = 0;
