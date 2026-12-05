@@ -27,6 +27,7 @@ option(FINSTACK_BUILD_TESTS "Build the tests" ${_fs_desktop})
 option(FINSTACK_BUILD_TOOLS "Build finstack-cli" ${_fs_desktop})
 option(FINSTACK_BUILD_AUDIO_TESTS "Also build Sonica's sound tests" ${_fs_desktop})
 option(FINSTACK_BUILD_SIDECAR "Build finstack-sidecar, the PC companion (Linux)" OFF)
+option(FINSTACK_BUILD_DESKTOP "Build the Linux and macOS app (Qt 6)" OFF)
 option(FINSTACK_BUILD_JNI_HOSTTEST "Build the Android JNI layer for this computer's JVM (apps/android/hosttest)" OFF)
 # The players: Sonica decodes and plays music (FFmpeg + miniaudio), libmpv plays video. Desktops find FFmpeg and
 # libmpv with pkg-config; Android passes -DFINSTACK_MEDIA_ROOT=<core/video/cmake/build-libmpv.sh's install dir>,
@@ -60,6 +61,10 @@ if(ANDROID)
     add_subdirectory(apps/android/native)
 elseif(FINSTACK_BUILD_JNI_HOSTTEST)
     add_subdirectory(apps/android/hosttest)
+endif()
+
+if(FINSTACK_BUILD_DESKTOP AND NOT ANDROID)
+    add_subdirectory(apps/desktop)
 endif()
 
 if(FINSTACK_BUILD_TOOLS)

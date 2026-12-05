@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Finstack
+GenericName=Media Player
+Comment=Films, shows and music from Jellyfin, Plex and Emby
+Exec=Finstack
+Icon=multimedia-video-player
+Terminal=false
+Categories=AudioVideo;Audio;Video;Player;
