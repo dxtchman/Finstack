@@ -1,6 +1,12 @@
 # The C++ sound code against the Kotlin original's results (tests/golden).
 add_executable(sonica_dsp_golden_test dsp_golden_test.cpp)
 target_link_libraries(sonica_dsp_golden_test PRIVATE sonica::dsp)
+# The time stretch keeps the pitch and gets the length right.
+add_executable(sonica_stretch_test stretch_test.cpp)
+target_link_libraries(sonica_stretch_test PRIVATE sonica::dsp)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME stretch COMMAND sonica_stretch_test)
+endif()
 # The chain recovers from broken samples and settings.
 add_executable(sonica_chain_robustness_test chain_robustness_test.cpp)
 target_link_libraries(sonica_chain_robustness_test PRIVATE sonica::dsp)

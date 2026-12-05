@@ -456,6 +456,36 @@ TEST_CASE("now playing: lyrics from the server or LRCLIB, the analyzer's wavefor
     CHECK(f.ok("music.waveform", f.with({{"id", "song-0102"}}))["bars"].size() == 140);
 }
 
+TEST_CASE("playback settings: speed, pitch, skip silence, stream quality, kept within limits") {
+    MusicFixture f;
+    Json s = f.ok("music.settings.set", {{"speed", 1.25}, {"pitch", 0.9}, {"skipSilence", true}, {"mobileKbps", 128},
+                                         {"onlineLyrics", false}});
+    CHECK(s["speed"] == doctest::Approx(1.25));
+    CHECK(s["pitch"] == doctest::Approx(0.9));
+    CHECK(s["skipSilence"] == true);
+    CHECK(s["mobileKbps"] == 128);
+    CHECK(s["streamKbps"] == 0);
+    CHECK(s["onlineLyrics"] == false);
+    // Out of range: kept at the nearest limit.
+    Json limited = f.ok("music.settings.set", {{"speed", 9}, {"pitch", 0.1}});
+    CHECK(limited["speed"] == doctest::Approx(3.0));
+    CHECK(limited["pitch"] == doctest::Approx(0.5));
+    CHECK(limited["mobileKbps"] == 128);  // what wasn't given stays
+    CHECK(f.ok("music.settings.get")["skipSilence"] == true);
+    CHECK(f.ok("music.network", {{"metered", true}})["metered"] == true);
+    CHECK(f.ok("music.network", {})["metered"] == false);
+}
+
+TEST_CASE("lyrics stay on the server when online lyrics are off") {
+    MusicFixture f;
+    REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);
+    f.ok("music.settings.set", {{"onlineLyrics", false}});
+    const int before = f.server.lrclibAsks;
+    CHECK(f.ok("music.lyrics", f.with({{"id", "song-0102"}}))["lines"].empty());
+    CHECK(f.server.lrclibAsks == before);
+    CHECK(f.ok("music.lyrics", f.with({{"id", "song-0101"}}))["source"] == "server");
+}
+
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
 
 namespace {

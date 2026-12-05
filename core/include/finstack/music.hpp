@@ -187,6 +187,15 @@ struct MusicSettings {
     bool automix = false;            // always blend, fitted to each change
     std::string leveling = "track";   // "off", "track" (the server's per-song gain)
     float volume = 1.f;
+    // Playback: speed (0.5..3) and pitch (0.5..2) set apart, 1 = as recorded; skipping long silences.
+    float speed = 1.f;
+    float pitch = 1.f;
+    bool skipSilence = false;
+    // The most a song is streamed at, in kbit/s (0 = the file as it is): on Wi-Fi and on mobile data.
+    int streamKbps = 0;
+    int mobileKbps = 192;
+    // Lyrics may be looked for on LRCLIB when the server has none.
+    bool onlineLyrics = true;
     // The sound chain, as Sonica's SoundSettings: eq {on, bands[10], preamp, bass, treble}, mono, balance, width,
     // crossfeed.
     Json sound = Json::object();
@@ -238,6 +247,9 @@ public:
     void setRepeat(MusicQueue::Repeat repeat);
 
     void setSettings(const MusicSettings& settings);
+    // The sleep timer: pause after minutes (fading out over the last 30 seconds when fade), or at the end of the
+    // song playing (minutes < 0). minutes 0 turns it off. state() says what's set ("sleep").
+    void setSleep(int minutes, bool fade);
     MusicSettings settings() const;
 
     Json state() const;

@@ -9,7 +9,8 @@
 // so the position and the "next song started" event follow the sound, not the decoding.
 //
 // Translated from desktop/src/main/kotlin/com/andy/jellywave/desktop/DesktopEngine.kt (its mixer and lanes).
-// Not here yet: the beat-matched tempo stretch (a blend plays both songs at their own tempo), speed and pitch,
+// Speed and pitch are a time stretch (dsp/stretch.hpp) and the resampler; skipping silence leaves out the rest of a
+// long quiet stretch. Not here yet: the beat-matched tempo stretch (a blend plays both songs at their own tempo),
 // the DJ's voice and the spectrum.
 #pragma once
 
@@ -117,6 +118,9 @@ public:
     void setVolume(float volume);
     /** The sound chain's settings, for every song from the next block on. */
     void setSound(const SoundSettings& sound);
+    /** Speed (0.5..3, the song's time per real time) and pitch (0.5..2, 1 = as recorded) set apart, and skipping
+     *  long silences; for every song from the next block on. Speed 1 and pitch 1 leave the sound untouched. */
+    void setPlayback(float speed, float pitch, bool skipSilence);
     /** Cuts a blend short: the new song plays on its own. */
     void endBlend();
 

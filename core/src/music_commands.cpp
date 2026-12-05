@@ -32,6 +32,10 @@ MusicPlayer& Core::musicPlayer() {
             req.itemId = itemId;
             req.startMs = startMs;
             req.video = false;
+            // A separate stream quality on mobile data (the app says which network it's on).
+            const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+            const int kbps = metered_.load() ? s.mobileKbps : s.streamKbps;
+            if (kbps > 0) req.maxBitrate = static_cast<int64_t>(kbps) * 1000;
             return o.connector->playbackInfo(o.session, req);
         };
         host.report = [this](const std::string& accountId, const PlaybackReport& r) {
@@ -339,6 +343,17 @@ void Core::registerMusicCommands() {
     // ---- the audio settings (Profile)
     commands_["music.settings.get"] = [this](const Json&) {
         return MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())).toJson();
+    };
+    // The sleep timer: minutes (0 = off), or endOfSong; fade out over the last 30 seconds (default on).
+    commands_["music.sleep"] = [this](const Json& p) {
+        const int minutes = optBool(p, "endOfSong", false) ? -1 : static_cast<int>(std::clamp<long long>(optInt(p, "minutes", 0), 0, 24 * 60));
+        musicPlayer().setSleep(minutes, optBool(p, "fade", true));
+        return musicPlayer().state();
+    };
+    // Which network the phone is on: metered (mobile data) streams at mobileKbps from the next song.
+    commands_["music.network"] = [this](const Json& p) {
+        metered_.store(optBool(p, "metered", false));
+        return Json{{"metered", metered_.load()}};
     };
     commands_["music.settings.set"] = [this](const Json& p) {
         // Only what's given changes.

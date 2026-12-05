@@ -159,13 +159,15 @@ queue survives a restart (setting `music.queue`); the player picks it up paused 
 | `music.queue.clear` | none | The queue: only the song playing is left |
 | `music.setShuffle` | `on` | The state. On: the song playing stays, everything else is mixed up after it. Off: back to the order it was added in, carrying on from the song playing |
 | `music.setRepeat` | `mode`: `off`, `all`, `one` | The state |
+| `music.sleep` | `minutes` (0 = off, up to a day) or `endOfSong: true`; `fade` (default true: the last 30 seconds fade out) | The state. When the time is up the music pauses; at the end of the song it stops there, and Play carries on with the next |
+| `music.network` | `metered` (the phone is on mobile data) | `metered`. From the next song, streams at `mobileKbps` instead of `streamKbps` |
 | `music.settings.get` | none | The audio settings (below) |
 | `music.settings.set` | any of the audio settings | The audio settings. Only what's given changes; applied straight away |
 
 The state: `playing`, `buffering`, `positionMs` (now: screens move it on themselves while `playing`), `durationMs`,
 `entryId`, `song` (or `null`), `index` (in the queue's order), `count`, `hasNext`, `shuffle`, `repeat`, `volume`,
 `format` (the song as decoded, e.g. "FLAC 24-bit 96 kHz" or "MP3 320 kbps"), `output` (the device), and `blend` while two songs
-overlap (`fromEntryId`, `toEntryId`, `progress` 0–1, `style`), else `null`.
+overlap (`fromEntryId`, `toEntryId`, `progress` 0–1, `style`), else `null`; `speed`, `pitch`; `sleep`: `{minutes, leftMs, fade}`, `{endOfSong: true}` or `null`.
 
 The queue: `entries` (`entryId`, `song`) in play order (the shuffled order while shuffled), `current` (entry id),
 `index`, `shuffle`, `repeat`. The same song can be in it more than once; entries are told apart by `entryId`.
@@ -173,7 +175,11 @@ The queue: `entries` (`entryId`, `song`) in play order (the shuffled order while
 The audio settings (setting `music.settings`): `crossfadeSec` (0–12, 0 = gapless), `crossfadeSameAlbum` (default
 false: songs from one album always play gapless), `automix` (beat-matched blends), `leveling` (`track` or `off`),
 `volume` (0–1), `sound`: `eq` (`on`, `bands`: 10 gains in dB, −12 to 12, at 31 Hz to 16 kHz, `preamp`, `bass`,
-`treble`), `mono`, `balance` (−1 to 1), `width` (0–2, 1 = as recorded), `crossfeed`.
+`treble`), `mono`, `balance` (−1 to 1), `width` (0–2, 1 = as recorded), `crossfeed`; `speed` (0.5–3) and `pitch`
+(0.5–2, 1 = as recorded), set apart: a time stretch in the engine, then the resampler (both 1: the sound is
+untouched); `skipSilence` (after 300 ms below −55 dB the rest of a quiet stretch is left out); `streamKbps` and
+`mobileKbps` (the most a song streams at on Wi-Fi and on mobile data, kbit/s, 0 = the file as it is; default 0 and
+192; the server converts above it); `onlineLyrics` (default true: lyrics may come from LRCLIB).
 
 Songs that play through to the end, are skipped, paused or stopped are reported to the server (started, every 10
 seconds, paused, resumed, stopped) so play counts, "recently played" and resume points stay right everywhere. A

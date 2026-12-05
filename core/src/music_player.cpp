@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <optional>
 
 #include "finstack/error.hpp"
 #include "finstack/log.hpp"
@@ -49,6 +50,12 @@ MusicSettings MusicSettings::fromJson(const Json& j) {
     if (s.leveling != "off" && s.leveling != "track") s.leveling = "track";
     s.volume = std::clamp(num(j, "volume", 1.f), 0.f, 1.f);
     if (auto it = j.find("sound"); it != j.end() && it->is_object()) s.sound = *it;
+    s.speed = std::clamp(num(j, "speed", 1.f), 0.5f, 3.f);
+    s.pitch = std::clamp(num(j, "pitch", 1.f), 0.5f, 2.f);
+    s.skipSilence = flagOf(j, "skipSilence", false);
+    s.streamKbps = std::clamp(static_cast<int>(num(j, "streamKbps", 0)), 0, 10000);
+    s.mobileKbps = std::clamp(static_cast<int>(num(j, "mobileKbps", 192)), 0, 10000);
+    s.onlineLyrics = flagOf(j, "onlineLyrics", true);
     return s;
 }
 
@@ -58,7 +65,13 @@ Json MusicSettings::toJson() const {
                 {"automix", automix},
                 {"leveling", leveling},
                 {"volume", volume},
-                {"sound", sound}};
+                {"sound", sound},
+                {"speed", speed},
+                {"pitch", pitch},
+                {"skipSilence", skipSilence},
+                {"streamKbps", streamKbps},
+                {"mobileKbps", mobileKbps},
+                {"onlineLyrics", onlineLyrics}};
 }
 
 #ifdef FINSTACK_MUSIC_PLAYER
@@ -160,6 +173,13 @@ struct MusicPlayer::Impl {
     std::string lastStateKey;
     bool lastBuffering = false;
 
+    // The sleep timer: when to pause (or at the end of the song), and whether to fade out first.
+    std::optional<Clock::time_point> sleepAt;
+    bool sleepAtEnd = false;
+    bool sleepFade = true;
+    int sleepMinutes = 0;
+    static constexpr int kFadeMs = 30000;
+
     bool stopping = false;
     std::condition_variable tickCv;
     std::thread ticker;
@@ -206,7 +226,7 @@ struct MusicPlayer::Impl {
     void setNextLocked() {
         const MusicQueue::Entry* cur = queue.current();
         const MusicQueue::Entry* next = queue.peekNext();
-        if (!cur || !next || !loaded) {
+        if (!cur || !next || !loaded || sleepAtEnd) {
             player->setNext(std::nullopt);
             return;
         }
@@ -267,6 +287,16 @@ struct MusicPlayer::Impl {
                {"hasNext", queue.peekNext() != nullptr},
                {"format", s.format},
                {"output", s.output}};
+        if (sleepAtEnd) {
+            j["sleep"] = Json{{"endOfSong", true}};
+        } else if (sleepAt) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(*sleepAt - Clock::now()).count();
+            j["sleep"] = Json{{"minutes", sleepMinutes}, {"leftMs", std::max<int64_t>(0, left)}, {"fade", sleepFade}};
+        } else {
+            j["sleep"] = nullptr;
+        }
+        j["speed"] = settings.speed;
+        j["pitch"] = settings.pitch;
         j["entryId"] = cur ? cur->id : std::string();
         j["song"] = cur ? cur->song : Json(nullptr);
         if (s.blend) {
@@ -308,6 +338,12 @@ struct MusicPlayer::Impl {
             if (!reportedEntry.empty()) finished[reportedEntry] = true;
             loaded = false;
             resumeAt = 0;
+            if (sleepAtEnd) {
+                // The sleep timer stopped it after this song: Play carries on with the next one.
+                sleepAtEnd = false;
+                if (queue.peekNext()) queue.advance();
+                emitQueue();
+            }
             saveLocked(0);
             emitState();
             break;
@@ -343,7 +379,25 @@ struct MusicPlayer::Impl {
         };
     }
 
+    /** The sleep timer's fade and pause. */
+    void sleepTickLocked() {
+        if (!sleepAt) return;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(*sleepAt - Clock::now()).count();
+        if (left <= 0) {
+            sleepAt.reset();
+            if (loaded) {
+                player->pause();
+                saveLocked(player->positionMs());
+            }
+            player->setVolume(settings.volume);
+            emitState();
+            return;
+        }
+        if (sleepFade && left < kFadeMs) player->setVolume(settings.volume * static_cast<float>(left) / kFadeMs);
+    }
+
     std::vector<Job> tickLocked() {
+        sleepTickLocked();
         std::vector<Job> jobs;
         const sonica::PlayerStatus s = player->status();
         const std::string audible = loaded ? s.key : std::string();
@@ -414,7 +468,7 @@ struct MusicPlayer::Impl {
     void tickLoop() {
         std::unique_lock<std::mutex> lk(m);
         while (!stopping) {
-            tickCv.wait_for(lk, std::chrono::milliseconds(500));
+            tickCv.wait_for(lk, std::chrono::milliseconds(sleepAt ? 200 : 500));
             if (stopping) break;
             std::vector<Job> jobs = tickLocked();
             if (jobs.empty()) continue;
@@ -639,7 +693,27 @@ void MusicPlayer::setSettings(const MusicSettings& settings) {
     i.settings = settings;
     i.player->setVolume(settings.volume);
     i.player->setSound(soundFrom(settings.sound));
+    i.player->setPlayback(settings.speed, settings.pitch, settings.skipSilence);
     i.setNextLocked();
+    i.emitState();
+}
+
+void MusicPlayer::setSleep(int minutes, bool fade) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    i.sleepAt.reset();
+    i.sleepAtEnd = false;
+    i.player->setVolume(i.settings.volume);
+    if (minutes < 0) {
+        i.sleepAtEnd = true;
+    } else if (minutes > 0) {
+        i.sleepAt = Clock::now() + std::chrono::minutes(std::min(minutes, 24 * 60));
+        i.sleepMinutes = minutes;
+        i.sleepFade = fade;
+    }
+    i.setNextLocked();
+    i.emitState();
+    i.tickCv.notify_all();
 }
 
 MusicSettings MusicPlayer::settings() const {
@@ -683,6 +757,7 @@ void MusicPlayer::clearQueue() {}
 void MusicPlayer::setShuffle(bool) {}
 void MusicPlayer::setRepeat(MusicQueue::Repeat) {}
 void MusicPlayer::setSettings(const MusicSettings&) {}
+void MusicPlayer::setSleep(int, bool) {}
 MusicSettings MusicPlayer::settings() const { return {}; }
 Json MusicPlayer::state() const { return Json::object(); }
 Json MusicPlayer::queue() const { return Json::object(); }

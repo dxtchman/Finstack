@@ -17,6 +17,7 @@
 #include "sonica/audio_output.hpp"
 #include "sonica/dsp/resampler.hpp"
 #include "sonica/dsp/sound_chain.hpp"
+#include "sonica/dsp/stretch.hpp"
 #include "sonica/ring_buffer.hpp"
 
 namespace sonica {
@@ -242,7 +243,17 @@ private:
     std::string error_;
 };
 
-/** One song's path to the mixer: its sound chain, the resampler to the output's rate, what's ready to mix. */
+/** Speed and pitch (1 = as recorded) and skipping silence, for every song from the next block on. */
+struct Playback {
+    float speed = 1.f;
+    float pitch = 1.f;
+    bool skipSilence = false;
+};
+
+/**
+ * One song's path to the mixer: its sound chain, then (when asked) silence skipping and the time stretch, the
+ * resampler to the output's rate (which also does the pitch), what's ready to mix.
+ */
 class Lane {
 public:
     explicit Lane(std::unique_ptr<Source> src) : src_(std::move(src)) {}
@@ -272,20 +283,25 @@ public:
     void reset() {
         fifo_.clear();
         if (resampler_) resampler_->reset();
+        stretch_.reset();
+        quietRun_ = 0;
         chain.flush();
         drained_ = false;
     }
+
+    /** Song time per output time: the speed it plays at (for the position). */
+    double speed() const { return speed_; }
 
     /**
      * Renders up to frames frames at outR into dst. Returns frames made (0 while loading), or -1 when the song
      * is over. onEnd is asked for the next song when this one runs out (null = none); old sources go to bury.
      */
     template <typename OnEnd, typename Bury>
-    int render(float* dst, int frames, int outR, const SoundSettings& sound, int soundVersion, OnEnd&& onEnd,
-               Bury&& bury) {
+    int render(float* dst, int frames, int outR, const SoundSettings& sound, int soundVersion, const Playback& pb,
+               OnEnd&& onEnd, Bury&& bury) {
         if (!src_->opened()) return src_->failed() ? -1 : 0;
-        stages(outR);
-        altered = resampler_ != nullptr;
+        stages(outR, pb);
+        altered = resampler_ != nullptr || stretching_;
         int made = 0;
         while (made < frames) {
             const int got = pullOut(dst, made, frames - made);
@@ -313,7 +329,9 @@ public:
                 proc_.resize(static_cast<size_t>(n) * std::max(ch, 2));
             chain.process(inBuf_.data(), ch, n, proc_.data());
             if (chain.altered()) altered = true;
-            feed(proc_.data(), n);
+            const int kept = pb.skipSilence ? skipQuiet(proc_.data(), n) : n;
+            if (kept < n) altered = true;
+            feed(proc_.data(), kept);
         }
         if (made == 0 && drained_) return -1;
         return made;
@@ -322,7 +340,8 @@ public:
     /** The song position of the last frame made, in ms. */
     double songMs() const {
         double pos = src_->positionMs();
-        if (outRate_ > 0) pos -= fifo_.available() * 1000.0 / outRate_;
+        if (stretching_ && rate_ > 0) pos -= stretch_.pendingInput() * 1000.0 / rate_;
+        if (outRate_ > 0) pos -= fifo_.available() * 1000.0 / outRate_ * speed_;
         return pos;
     }
 
@@ -336,13 +355,34 @@ private:
         chain.configure(s, static_cast<double>(src_->rate()));
     }
 
-    /** Sets the resampler up for the song's rate and the output's. */
-    void stages(int outR) {
+    /**
+     * Sets the stretch and the resampler up for the song's rate, the output's, the speed and the pitch. Pitch p
+     * with speed s: stretched by s / p, then resampled as if the song's rate were p times its own (which makes it
+     * p times faster and higher). Both at 1: neither is used, and the sound stays untouched.
+     */
+    void stages(int outR, const Playback& pb) {
+        if (src_->rate() != rate_ || !stretchReady_) {
+            stretch_.configure(src_->rate());
+            stretchReady_ = true;
+        }
         rate_ = src_->rate();
         outRate_ = outR;
-        if (rate_ != outR) {
+        const double pitch = std::clamp(static_cast<double>(pb.pitch), 0.5, 2.0);
+        const double speed = std::clamp(static_cast<double>(pb.speed), 0.5, 3.0);
+        const double tempo = speed / pitch;
+        const bool stretch = std::fabs(tempo - 1.0) > 1e-3;
+        if (stretching_ && !stretch) {
+            // Back to normal speed: what the stretch holds goes on first.
+            stretch_.drain();
+            moveStretched();
+        }
+        stretching_ = stretch;
+        if (stretch) stretch_.setTempo(tempo);
+        speed_ = speed;
+        const double inRate = rate_ * pitch;
+        if (std::fabs(inRate - outR) > 0.5) {
             if (!resampler_) resampler_ = std::make_unique<Resampler>(2);
-            resampler_->setRates(static_cast<double>(rate_), static_cast<double>(outR));
+            resampler_->setRates(inRate, static_cast<double>(outR));
         } else if (resampler_) {
             // No longer needed (back at the song's own rate): let what it holds out, then go straight through.
             resampler_->drain();
@@ -363,6 +403,16 @@ private:
     }
 
     void feed(const float* src, int n) {
+        if (stretching_) {
+            stretch_.push(src, n);
+            moveStretched();
+            return;
+        }
+        toOutput(src, n);
+    }
+
+    void toOutput(const float* src, int n) {
+        if (n <= 0) return;
         if (resampler_) {
             resampler_->push(src, n);
         } else {
@@ -370,13 +420,55 @@ private:
         }
     }
 
+    /** What the stretch has made, on to the resampler (or straight out). */
+    void moveStretched() {
+        if (tmp_.size() < static_cast<size_t>(kRead) * 2) tmp_.resize(static_cast<size_t>(kRead) * 2);
+        while (true) {
+            const int k = stretch_.pull(tmp_.data(), kRead, 0);
+            if (k <= 0) break;
+            toOutput(tmp_.data(), k);
+        }
+    }
+
+    /**
+     * Skip silence: after 300 ms below -55 dB, the rest of a quiet stretch is left out until the sound comes back
+     * (so a song's ending, a long gap or a hidden track's wait goes by quickly). Works in place; returns how many
+     * frames are kept.
+     */
+    int skipQuiet(float* buf, int n) {
+        constexpr float kQuiet = 0.0018f;  // -55 dBFS
+        const int keep = std::max(1, rate_ * 300 / 1000);
+        int w = 0;
+        for (int i = 0; i < n; i++) {
+            const float l = buf[i * 2], r = buf[i * 2 + 1];
+            if (std::fabs(l) < kQuiet && std::fabs(r) < kQuiet) {
+                if (++quietRun_ > keep) continue;
+            } else {
+                quietRun_ = 0;
+            }
+            buf[w * 2] = l;
+            buf[w * 2 + 1] = r;
+            w++;
+        }
+        return w;
+    }
+
     void drainStages() {
+        if (stretching_) {
+            stretch_.drain();
+            moveStretched();
+        }
         if (resampler_) resampler_->drain();
     }
 
     std::unique_ptr<Source> src_;
     Fifo fifo_;
     std::unique_ptr<Resampler> resampler_;
+    Stretch stretch_;
+    bool stretchReady_ = false;
+    bool stretching_ = false;
+    double speed_ = 1.0;
+    int quietRun_ = 0;
     int rate_ = 0;
     int outRate_ = 0;
     int seen_ = -1;
@@ -392,6 +484,7 @@ struct Mark {
     std::string key;
     double songMs = 0;
     int64_t durationMs = 0;
+    double speed = 1.0;  // song time per output time
 };
 
 struct Blend {
@@ -458,6 +551,7 @@ struct Player::Impl {
     float volNow = 1.f;  // the card's side only
     SoundSettings sound;
     int soundVersion = 0;
+    Playback playback;
     bool starved = false;
 
     // The output. The ring is the only thing the card's callback (or pull()) touches besides two atomics.
@@ -735,7 +829,7 @@ struct Player::Impl {
         if (m && outRate > 0) {
             const int64_t behind = std::max<int64_t>(0, m->frame - played);
             audibleKey = m->key;
-            audiblePos = m->songMs - static_cast<double>(behind) * 1000.0 / outRate;
+            audiblePos = m->songMs - static_cast<double>(behind) * 1000.0 / outRate * m->speed;
             audibleDur = m->durationMs;
         }
         return fire;
@@ -815,12 +909,13 @@ struct Player::Impl {
         float* a = mixA.data();
         std::fill(mixA.begin(), mixA.end(), 0.f);
         auto bury = [this](std::unique_ptr<Source> s) { this->bury(std::move(s)); };
-        int got = c->render(a, kBlock, outR, sound, soundVersion,
+        int got = c->render(a, kBlock, outR, sound, soundVersion, playback,
                             [this](int rate, int channels) -> std::unique_ptr<Source> {
                                 return nextPlan ? nullptr : takeNextIfReady(rate, channels);
                             },
                             bury);
         double songMs = c->songMs();
+        double speed = c->speed();
         std::string key = c->key();
         int64_t dur = c->src().durationMs();
         bool exact = true;
@@ -840,7 +935,7 @@ struct Player::Impl {
             c->chain.fxDry = b.mix.outDry;
             inc.chain.fxLowCut = b.mix.inLowCut;
             std::fill(mixB.begin(), mixB.end(), 0.f);
-            const int gotIn = inc.render(mixB.data(), kBlock, outR, sound, soundVersion,
+            const int gotIn = inc.render(mixB.data(), kBlock, outR, sound, soundVersion, playback,
                                          [](int, int) -> std::unique_ptr<Source> { return nullptr; }, bury);
             for (int f = 0; f < kBlock; f++) {
                 const float t = static_cast<float>(f) / kBlock;
@@ -887,7 +982,7 @@ struct Player::Impl {
         }
         ring.write(a, static_cast<size_t>(frames) * 2);
         written += frames;
-        marks.push_back(Mark{written, key, songMs, dur});
+        marks.push_back(Mark{written, key, songMs, dur, speed});
         while (marks.size() > 400) marks.pop_front();
         info = describe(cur ? *cur : *c);
     }
@@ -1038,6 +1133,11 @@ void Player::setSound(const SoundSettings& sound) {
     std::lock_guard<std::mutex> g(impl_->lock);
     impl_->sound = sound;
     impl_->soundVersion++;
+}
+
+void Player::setPlayback(float speed, float pitch, bool skipSilence) {
+    std::lock_guard<std::mutex> g(impl_->lock);
+    impl_->playback = Playback{speed, pitch, skipSilence};
 }
 
 void Player::endBlend() {

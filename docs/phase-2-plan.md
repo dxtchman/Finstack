@@ -39,7 +39,7 @@ Rules for the port:
    - Swipe to change songs.
    - Synced lyrics: the server's first, then LRCLIB, with tap-to-seek.
    - The waveform seek bar, read from the analyzer's `analysis.json` and waves file, else measured on the phone.
-4. **Playback.** Speed and pitch, skip silence, the sleep timer (fade out, or stop at the end of the song), a
+4. **Playback** (built: speed and pitch, skip silence, the sleep timer, mobile data quality; not tried on the phone yet). Speed and pitch, skip silence, the sleep timer (fade out, or stop at the end of the song), a
    separate stream quality on mobile data.
 5. **Sound.**
    - EQ with 10, 15 and 31 bands, presets and your own (the DSP is already in `core/audio`; this is settings and

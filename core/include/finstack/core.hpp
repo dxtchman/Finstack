@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <atomic>
 #include <optional>
 #include <string>
 
@@ -75,6 +76,7 @@ private:
     void registerMusicCommands();
     void registerVideoCommands();
     MusicPlayer& musicPlayer();
+    std::atomic<bool> metered_{false};  // the phone is on mobile data
     VideoPlayer& videoPlayer();
     void pauseMusic();
     void pauseVideo();
