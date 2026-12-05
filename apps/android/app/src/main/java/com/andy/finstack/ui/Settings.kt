@@ -336,6 +336,25 @@ private fun DjVoiceCard(model: AppModel) {
         }
         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp))
+        Text("DJ mood", style = MaterialTheme.typography.titleSmall, color = theme.text.toColor(),
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp))
+        Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+            DjMoodChips(model.musicSettings.optString("djMood").ifBlank { "normal" }) { m ->
+                model.setMusicSetting("djMood", m)
+                scope.launch {
+                    try {
+                        val r = model.core.obj("music.dj.sample", JSONObject().put("accountId", account).put("voice", chosen)
+                            .put("name", voices.orEmpty().firstOrNull { it.optString("id") == chosen }?.optString("name") ?: "your DJ")
+                            .put("mood", m))
+                        val wav = r.optString("wav")
+                        if (wav.isNotBlank()) com.andy.finstack.core.DjVoice.playFile(context, model.core, wav, duck = false)
+                        else com.andy.finstack.core.DjVoice.preview(context, model.core, r.optString("text"), m)
+                    } catch (e: com.andy.finstack.core.CoreException) {
+                        status = "Couldn't play the sample: ${e.message}"
+                    }
+                }
+            }
+        }
     }
 }
 

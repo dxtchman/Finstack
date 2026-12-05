@@ -369,14 +369,7 @@ fun NowPlayingScreen(model: AppModel) {
                 }
                 SideButton(Icons.Filled.GraphicEq, if (djOn) "DJ on" else "Start DJ", on = djOn, color = main,
                     modifier = Modifier.align(Alignment.BottomEnd)) {
-                    scope.launch {
-                        try {
-                            model.core.obj("music.dj", JSONObject().put("accountId", account).put("on", !djOn))
-                            playback.loadMusic()
-                        } catch (e: CoreException) {
-                            playback.problem = e.message
-                        }
-                    }
+                    scope.launch { DjSetup.toggle(model, context, account, !djOn) }
                 }
             }
         }

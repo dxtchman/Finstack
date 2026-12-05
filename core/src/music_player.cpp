@@ -3,6 +3,8 @@
 // when a crossfade is on), and a ticker tells the server what's playing: started, every 10 seconds, paused, and
 // stopped (with the whole length when a song played to its end, so it counts as played).
 #include <algorithm>
+#include <map>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -49,6 +51,8 @@ std::string str(const Json& j, const char* key) {
 
 } // namespace
 
+const std::array<std::string, 7> kDjMoods = {"normal", "hype", "chill", "sassy", "angry", "sad", "funny"};
+
 MusicSettings MusicSettings::fromJson(const Json& j) {
     MusicSettings s;
     if (!j.is_object()) return s;
@@ -59,6 +63,8 @@ MusicSettings MusicSettings::fromJson(const Json& j) {
     if (s.automixBeats != 8 && s.automixBeats != 32) s.automixBeats = 16;
     s.automixStyle = str(j, "automixStyle");
     s.djVoice = str(j, "djVoice");
+    s.djMood = str(j, "djMood");
+    if (std::find(kDjMoods.begin(), kDjMoods.end(), s.djMood) == kDjMoods.end()) s.djMood = "normal";
     if (s.automixStyle != "blend" && s.automixStyle != "bassswap" && s.automixStyle != "filter" && s.automixStyle != "echo")
         s.automixStyle = "mix";
     s.leveling = str(j, "leveling");
@@ -81,6 +87,7 @@ Json MusicSettings::toJson() const {
                 {"automixBeats", automixBeats},
                 {"automixStyle", automixStyle},
                 {"djVoice", djVoice},
+                {"djMood", djMood},
                 {"leveling", leveling},
                 {"volume", volume},
                 {"sound", sound},
@@ -394,10 +401,25 @@ struct MusicPlayer::Impl {
         }
         const std::string accountId = str(next.song, "accountId");
         auto make = host.djVoice;
-        std::thread([line, make, accountId] {
+        auto write = host.djWrite;
+        const std::string draft = line->text;
+        const Json facts = djFacts(&cur, next);
+        std::thread([line, make, write, accountId, draft, facts] {
+            // The PC's writer says it better when it can (and vouches for every fact); then the PC voice says it.
+            std::string text = draft;
+            if (write) {
+                try {
+                    text = write(accountId, draft, facts);
+                    if (text.empty()) text = draft;
+                } catch (const std::exception& e) {
+                    log::warn("music", std::string("The PC couldn't write the DJ's line: ") + e.what());
+                }
+                std::lock_guard<std::mutex> g(line->m);
+                line->text = text;
+            }
             std::string wav;
             try {
-                wav = make(accountId, line->text);
+                wav = make(accountId, text);
             } catch (const std::exception& e) {
                 log::warn("music", std::string("The PC voice couldn't make the DJ's line: ") + e.what());
             }
@@ -497,7 +519,7 @@ struct MusicPlayer::Impl {
                 const MusicQueue::Entry* now = queue.find(e.key);
                 if (now) {
                     // The line made ahead in the PC voice when it's ready; else the phone says it.
-                    Json say{{"text", ""}};
+                    Json say{{"text", ""}, {"mood", settings.djMood}};
                     if (djNext && djNext->entryId == e.key) {
                         std::lock_guard<std::mutex> lg(djNext->m);
                         say["text"] = djNext->text;
@@ -578,10 +600,56 @@ struct MusicPlayer::Impl {
         const std::string title = str(now.song, "name"), artist = artistOf(now.song);
         const std::string prevTitle = before ? str(before->song, "name") : "", prevArtist = before ? artistOf(before->song) : "";
         const int n = djSaid++;
-        if (!prevTitle.empty() && n % 3 == 1)
-            return "That was " + prevTitle + " by " + prevArtist + ". Here's " + title + " by " + artist + ".";
-        if (n % 3 == 2) return "Next up, " + artist + ", with " + title + ".";
-        return "This is " + title + ", by " + artist + ".";
+        // Three ways to say it in each mood: an intro, after the one before, and a quick one. {T} the song, {A} who
+        // it's by, {P} the one before.
+        static const std::map<std::string, std::array<const char*, 3>> kLines = {
+            {"normal", {"This is {T}, by {A}.", "That was {P}. Here's {T} by {A}.", "Next up, {A}, with {T}."}},
+            {"hype", {"Turn it up! This is {T} by {A}!", "That was {P}! Keep that energy going, here's {T} by {A}!",
+                      "Let's go! {A}, with {T}!"}},
+            {"chill", {"Easy does it. This is {T}, by {A}.", "That was {P}. Stay comfy, here's {T} by {A}.",
+                       "Nice and slow now. {A}, with {T}."}},
+            {"sassy", {"Oh, you're going to thank me for this one. {T}, by {A}.",
+                       "That was {P}. You're welcome. Now, {T} by {A}.", "Try to keep up. {A}, with {T}."}},
+            {"angry", {"Fine. Here's {T} by {A}. Happy now?", "That was {P}. Moving on. {T}, by {A}.",
+                       "Don't make me say it twice. {A}. {T}. Go."}},
+            {"sad", {"This one hits a little close to home. {T}, by {A}.", "That was {P}. Here's {T} by {A}. Sigh.",
+                     "Grab a blanket. {A}, with {T}."}},
+            {"funny", {"Warning: this next song may cause sudden dancing. {T}, by {A}.",
+                       "That was {P}. Somehow it gets better. {T} by {A}.",
+                       "Next up, {A}, with {T}. Stretch first, I'm serious."}},
+        };
+        const auto it = kLines.find(settings.djMood);
+        const auto& set = it == kLines.end() ? kLines.at("normal") : it->second;
+        std::string line = !prevTitle.empty() && n % 3 == 1 ? set[1] : n % 3 == 2 ? set[2] : set[0];
+        const auto put = [&line](const std::string& key, const std::string& value) {
+            for (size_t at = line.find(key); at != std::string::npos; at = line.find(key, at + value.size()))
+                line.replace(at, key.size(), value);
+        };
+        put("{P}", prevTitle + " by " + prevArtist);
+        put("{T}", title);
+        put("{A}", artist);
+        return line;
+    }
+
+    /** What the PC's writer may use to say the line better: only facts, so it can't make anything up. */
+    Json djFacts(const MusicQueue::Entry* before, const MusicQueue::Entry& now) const {
+        const auto artistOf = [](const Json& s) {
+            std::string a = str(s, "albumArtist");
+            if (a.empty())
+                for (const auto& x : s.value("artists", Json::array())) {
+                    a = x.value("name", std::string());
+                    break;
+                }
+            return a;
+        };
+        Json next{{"title", str(now.song, "name")}, {"artist", artistOf(now.song)}};
+        if (const auto y = now.song.find("year"); y != now.song.end() && y->is_number() && y->get<int>() > 0)
+            next["released_in"] = y->get<int>();
+        Json facts{{"this_line_is", before ? "a quick comment between two songs in a set" : "the opening line of a new set"},
+                   {"mood", settings.djMood},
+                   {"next", next}};
+        if (before) facts["just_played"] = Json{{"title", str(before->song, "name")}, {"artist", artistOf(before->song)}};
+        return facts;
     }
 
     /** The sleep timer's fade and pause. */

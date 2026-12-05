@@ -683,6 +683,24 @@ TEST_CASE("the DJ's voices from the PC: the list, a sample, lines kept on the ph
         CHECK(server.spoken == 1);
         REQUIRE(core.call("music.settings.set", {{"djVoice", "ava"}})["ok"] == true);
         CHECK(core.call("music.settings.get", Json::object())["result"]["djVoice"] == "ava");
+        // Moods: kept as a setting (an unknown one is normal), and the hello says it the mood's way.
+        CHECK(core.call("music.settings.get", Json::object())["result"]["djMood"] == "normal");
+        REQUIRE(core.call("music.settings.set", {{"djMood", "sassy"}})["ok"] == true);
+        CHECK(core.call("music.settings.get", Json::object())["result"]["djMood"] == "sassy");
+        REQUIRE(core.call("music.settings.set", {{"djMood", "furious"}})["ok"] == true);
+        CHECK(core.call("music.settings.get", Json::object())["result"]["djMood"] == "normal");
+        Json moods = core.call("music.dj.moods", Json::object())["result"];
+        CHECK(moods["moods"].size() == 7);
+        // The phone's own voice: just the words, nothing asked of the PC.
+        Json phone = core.call("music.dj.sample", {{"accountId", accountId}, {"voice", ""}, {"name", "Max"}, {"mood", "angry"}});
+        REQUIRE(phone["ok"] == true);
+        CHECK(phone["result"]["text"].get<std::string>().find("I'm Max") != std::string::npos);
+        CHECK(phone["result"]["text"].get<std::string>().find("not happy") != std::string::npos);
+        CHECK_FALSE(phone["result"].contains("wav"));
+        CHECK(server.spoken == 1);
+        // The same voice in another mood is another line.
+        core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "hype"}});
+        CHECK(server.spoken == 2);
     }
     std::filesystem::remove_all(dir);
 }

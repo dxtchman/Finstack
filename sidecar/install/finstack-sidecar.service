@@ -1,0 +1,15 @@
+[Unit]
+Description=Finstack Sidecar (DJ voices and lines, the sound map)
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/finstack-sidecar
+Restart=on-failure
+RestartSec=5
+# Keep it light next to everything else on the PC.
+Nice=5
+MemoryHigh=1500M
+MemoryMax=2500M
+
+[Install]
+WantedBy=default.target

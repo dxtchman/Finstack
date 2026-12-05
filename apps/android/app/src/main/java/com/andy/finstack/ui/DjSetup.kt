@@ -1,0 +1,229 @@
+package com.andy.finstack.ui
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.andy.finstack.core.CoreException
+import com.andy.finstack.core.DjVoice
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+// Meeting the DJ: the first time the DJ starts, pick its voice (the phone's own, or a natural one from Finstack Sidecar
+// on your PC) and its mood, hearing each one first. Music Settings has the same choices afterwards.
+
+class DjSetupPage(val accountId: String) : Page() {
+    var voices by mutableStateOf<List<JSONObject>?>(null)
+    var voiceNote by mutableStateOf("")
+    var voice by mutableStateOf("")
+    var mood by mutableStateOf("normal")
+    var playing by mutableStateOf<String?>(null)  // what's making its preview
+    var problem by mutableStateOf("")
+}
+
+/** The DJ's moods: the core says how each sounds; the names are what the picker shows. */
+val DJ_MOODS = listOf("normal" to "Normal", "hype" to "Hype", "chill" to "Chill", "sassy" to "Sassy",
+    "angry" to "Angry", "sad" to "Sad", "funny" to "Funny")
+
+private val MOOD_NOTES = mapOf(
+    "normal" to "Warm and easy, like your favorite radio host",
+    "hype" to "Loud, fast, and very excited about your music",
+    "chill" to "Slow and relaxed, late-night radio",
+    "sassy" to "Cheeky, and a little smug about your taste",
+    "angry" to "Grumpy, blunt, would rather be anywhere else",
+    "sad" to "Soft and wistful, sighs a lot",
+    "funny" to "Jokes between songs (they don't make things up)",
+)
+
+object DjSetup {
+    private fun prefs(context: Context) = context.getSharedPreferences("finstack.ui", Context.MODE_PRIVATE)
+    fun done(context: Context) = prefs(context).getBoolean("djSetUp", false)
+    fun markDone(context: Context) = prefs(context).edit().putBoolean("djSetUp", true).apply()
+
+    /** Starts or stops the DJ; the first start opens the picker instead. */
+    suspend fun toggle(model: AppModel, context: Context, account: String, on: Boolean) {
+        if (on && !done(context)) {
+            model.open(DjSetupPage(account))
+            return
+        }
+        try {
+            model.core.obj("music.dj", JSONObject().put("accountId", account).put("on", on))
+            model.playback.loadMusic()
+        } catch (e: CoreException) {
+            model.playback.problem = e.message
+        }
+    }
+}
+
+/** Plays a voice saying hello in a mood: made on the PC for its voices, said by the phone for the phone's. */
+private suspend fun preview(model: AppModel, context: Context, page: DjSetupPage, voiceId: String, voiceName: String, mood: String) {
+    page.playing = "$voiceId/$mood"
+    page.problem = ""
+    try {
+        val r = model.core.obj("music.dj.sample", JSONObject().put("accountId", page.accountId).put("voice", voiceId)
+            .put("name", voiceName).put("mood", mood))
+        val wav = r.optString("wav")
+        if (wav.isNotBlank()) DjVoice.playFile(context, model.core, wav, duck = false)
+        else DjVoice.preview(context, model.core, r.optString("text"), mood)
+    } catch (e: CoreException) {
+        page.problem = "Couldn't play that one: ${e.message}"
+    }
+    page.playing = null
+}
+
+@Composable
+fun DjSetupScreen(model: AppModel, page: DjSetupPage) {
+    val theme = LocalTheme.current
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    LaunchedEffect(page) {
+        page.voice = model.musicSettings.optString("djVoice")
+        page.mood = model.musicSettings.optString("djMood").ifBlank { "normal" }
+        try {
+            val r = model.core.obj("music.dj.voices", JSONObject().put("accountId", page.accountId))
+            page.voices = objects(r.optJSONArray("voices"))
+        } catch (e: CoreException) {
+            page.voices = emptyList()
+            page.voiceNote = "Natural voices come from Finstack Sidecar on your PC. ${e.message ?: ""}".trim()
+        }
+    }
+    val voiceName = page.voices.orEmpty().firstOrNull { it.optString("id") == page.voice }?.optString("name") ?: "your DJ"
+    fun start() {
+        scope.launch {
+            model.setMusicSetting("djVoice", page.voice)
+            model.setMusicSetting("djMood", page.mood)
+            DjSetup.markDone(context)
+            model.back()
+            DjSetup.toggle(model, context, page.accountId, on = true)
+        }
+    }
+    androidx.activity.compose.BackHandler {
+        DjSetup.markDone(context)
+        model.back()
+    }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            Spacer(Modifier.height(16.dp))
+            Text("Meet your DJ", style = MaterialTheme.typography.headlineSmall, color = theme.text.toColor(), fontWeight = FontWeight.Bold)
+            Text("Pick a voice and a mood. Tap one to hear it.", style = MaterialTheme.typography.bodyMedium,
+                color = theme.textDim.toColor(), modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+
+            Text("Voice", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(), fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            DjVoiceOption("The phone's voice", "Works anywhere, no PC needed", page.voice.isEmpty(), page.playing == "/${page.mood}") {
+                page.voice = ""
+                scope.launch { preview(model, context, page, "", "your DJ", page.mood) }
+            }
+            val voices = page.voices
+            if (voices == null) {
+                Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(22.dp), color = theme.accent.toColor(), strokeWidth = 2.dp)
+                }
+            }
+            for (v in voices.orEmpty()) {
+                val id = v.optString("id")
+                DjVoiceOption(v.optString("name"), "A natural voice from your PC", page.voice == id, page.playing == "$id/${page.mood}") {
+                    page.voice = id
+                    scope.launch { preview(model, context, page, id, v.optString("name"), page.mood) }
+                }
+            }
+            if (page.voiceNote.isNotBlank()) Text(page.voiceNote, style = MaterialTheme.typography.bodySmall,
+                color = theme.textDim.toColor(), modifier = Modifier.padding(vertical = 6.dp))
+
+            Spacer(Modifier.height(18.dp))
+            Text("Mood", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(), fontWeight = FontWeight.SemiBold)
+            Text(MOOD_NOTES[page.mood].orEmpty(), style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
+                modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+            DjMoodChips(page.mood) { m ->
+                page.mood = m
+                scope.launch { preview(model, context, page, page.voice, voiceName, m) }
+            }
+            if (page.problem.isNotBlank()) Text(page.problem, style = MaterialTheme.typography.bodySmall,
+                color = theme.error.toColor(), modifier = Modifier.padding(top = 10.dp))
+            Spacer(Modifier.height(24.dp))
+        }
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = {
+                DjSetup.markDone(context)
+                model.back()
+            }) { Text("Not now", color = theme.textDim.toColor()) }
+            Box(Modifier.weight(1f))
+            Button(onClick = { start() },
+                colors = ButtonDefaults.buttonColors(containerColor = theme.accent.toColor(), contentColor = theme.onAccent.toColor())) {
+                Text("Start the DJ")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DjVoiceOption(name: String, note: String, selected: Boolean, busy: Boolean, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    val shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(14f).dp)
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).glassCard(shape, theme.surface.toColor())
+        .then(if (selected) Modifier.border(2.dp, theme.accent.toColor(), shape) else Modifier)
+        .clip(shape).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(theme.accent.toColor().copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center) {
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = theme.accent.toColor(), strokeWidth = 2.dp)
+            else Icon(Icons.Filled.PlayArrow, contentDescription = "Hear it", tint = theme.accent.toColor())
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(name, color = theme.text.toColor(), fontWeight = FontWeight.SemiBold)
+            Text(note, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
+        }
+        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "Chosen", tint = theme.accent.toColor())
+    }
+}
+
+/** The moods as chips, four to a row. */
+@Composable
+fun DjMoodChips(chosen: String, onPick: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (row in DJ_MOODS.chunked(4)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((id, name) in row) MusicChip(name, selected = chosen == id, small = false) { onPick(id) }
+            }
+        }
+    }
+}

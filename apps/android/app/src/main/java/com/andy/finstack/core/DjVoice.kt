@@ -29,7 +29,7 @@ object DjVoice {
                 if (e.type == "music.dj.say") {
                     val wav = e.data.optString("wav")
                     if (wav.isNotBlank() && java.io.File(wav).exists()) playFile(context, core, wav, duck = true)
-                    else say(context, core, e.data.optString("text"))
+                    else say(context, core, e.data.optString("text"), e.data.optString("mood"), duck = true)
                 }
             }
         }
@@ -70,10 +70,32 @@ object DjVoice {
         runCatching { core.callBlocking("music.duck", JSONObject().put("on", on)) }
     }
 
-    private fun say(context: Context, core: FinstackCore, text: String) {
+    /** The phone's voice in a mood: how fast and how high it talks (the words carry most of the mood). */
+    private fun moodVoice(mood: String): Pair<Float, Float> = when (mood) {
+        "hype" -> 1.15f to 1.12f
+        "angry" -> 1.1f to 0.88f
+        "sassy" -> 1.05f to 1.08f
+        "funny" -> 1.08f to 1.15f
+        "chill" -> 0.9f to 0.95f
+        "sad" -> 0.85f to 0.88f
+        else -> 1f to 1f
+    }
+
+    /** Says a line in the phone's voice without turning the music down: the DJ picker's previews. */
+    fun preview(context: Context, core: FinstackCore, text: String, mood: String) {
+        player?.let { runCatching { it.stop(); it.release() } }
+        player = null
+        tts?.stop()
+        say(context, core, text, mood, duck = false)
+    }
+
+    private fun say(context: Context, core: FinstackCore, text: String, mood: String, duck: Boolean) {
         if (text.isBlank()) return
         val speak = {
-            duck(core, true)
+            if (duck) duck(core, true)
+            val (rate, pitch) = moodVoice(mood)
+            tts?.setSpeechRate(rate)
+            tts?.setPitch(pitch)
             tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "dj-${System.nanoTime()}")
         }
         if (tts == null) {

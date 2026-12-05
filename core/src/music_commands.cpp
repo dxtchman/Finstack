@@ -48,6 +48,14 @@ void applyPicks(mixes::Taste& taste, const Json& picks) {
         if (a.is_string())
             if (std::string k = taste_picker::normName(a.get<std::string>()); !k.empty()) taste.pickedArtists.insert(k);
 }
+
+// The DJ's moods, as the app shows them.
+Json djMoods() {
+    return Json::array({Json{{"id", "normal"}, {"name", "Normal"}}, Json{{"id", "hype"}, {"name", "Hype"}},
+                        Json{{"id", "chill"}, {"name", "Chill"}}, Json{{"id", "sassy"}, {"name", "Sassy"}},
+                        Json{{"id", "angry"}, {"name", "Angry"}}, Json{{"id", "sad"}, {"name", "Sad"}},
+                        Json{{"id", "funny"}, {"name", "Funny"}}});
+}
 } // namespace
 
 
@@ -134,7 +142,26 @@ MusicPlayer& Core::musicPlayer() {
         host.djVoice = [this](const std::string& accountId, const std::string& text) {
             const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
             if (s.djVoice.empty()) return std::string();
-            return pcVoiceLine(accountId, s.djVoice, text, 75000);
+            return pcVoiceLine(accountId, s.djVoice, text, 75000, s.djMood);
+        };
+        host.djWrite = [this](const std::string& accountId, const std::string& draft, const Json& factsIn) {
+            Json facts = factsIn;
+            const Json name = getSetting("profile.name", Json(""));
+            if (name.is_string() && !name.get<std::string>().empty()) facts["listener"] = name;
+            Json body{{"draft", draft}, {"facts", facts}, {"max_chars", 180}, {"mood", facts.value("mood", std::string("normal"))}};
+            if (const auto n = facts.find("next"); n != facts.end() && n->is_object()) {
+                body["next_title"] = n->value("title", std::string());
+                body["next_artist"] = n->value("artist", std::string());
+            }
+            Open o = open(accountId);
+            HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/dj/write", {}, "POST", body.dump(), 25000);
+            if (!r.ok()) return draft;
+            try {
+                const std::string line = Json::parse(r.body).value("line", std::string());
+                return line.empty() ? draft : line;
+            } catch (const std::exception&) {
+                return draft;
+            }
         };
         host.saveQueue = [this](const Json& saved) {
             try {
@@ -819,15 +846,34 @@ void Core::registerMusicCommands() {
         }
         // Each voice's version: lines saved from before a voice was remade aren't used.
         setSetting("music.djVoice.versions", versions);
-        return Json{{"voices", out}, {"chosen", MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())).djVoice}};
+        const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+        return Json{{"voices", out}, {"chosen", s.djVoice}, {"mood", s.djMood}, {"moods", djMoods()}};
+    };
+    commands_["music.dj.moods"] = [this](const Json&) {
+        return Json{{"moods", djMoods()}, {"mood", MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())).djMood}};
     };
     commands_["music.dj.sample"] = [this](const Json& p) {
         const std::string accountId = requireString(p, "accountId");
-        const std::string voice = requireString(p, "voice");
+        const std::string voice = optString(p, "voice", "");
         const std::string name = optString(p, "name", "your DJ");
-        const std::string wav = pcVoiceLine(accountId, voice, "Hey, I'm " + name + ". I'll be your DJ. Let's get into it.", 150000);
+        const std::string mood = optString(p, "mood", "normal");
+        static const std::map<std::string, std::string> kHello = {
+            {"normal", "Hey, I'm {N}. I'll be your DJ. Let's get into it."},
+            {"hype", "Hey hey! I'm {N}, your DJ, and we are about to have the best time. Let's go!"},
+            {"chill", "Hey, I'm {N}. I'll be your DJ tonight. Kick back, I've got the music."},
+            {"sassy", "Hi, I'm {N}. I'll be your DJ, and honestly? Your playlist needed me."},
+            {"angry", "I'm {N}. I'm your DJ. Yes, I'm doing this. No, I'm not happy about it."},
+            {"sad", "Hi. I'm {N}. I'll be your DJ. I picked some songs. I hope they help."},
+            {"funny", "Hi, I'm {N}, your DJ. I have no idea what I'm doing, but the music is great."},
+        };
+        const auto it = kHello.find(mood);
+        std::string text = it == kHello.end() ? kHello.at("normal") : it->second;
+        text.replace(text.find("{N}"), 3, name);
+        // The phone's own voice: just the words, for the phone to say.
+        if (voice.empty()) return Json{{"text", text}, {"mood", mood}};
+        const std::string wav = pcVoiceLine(accountId, voice, text, 150000, mood);
         if (wav.empty()) throw Error(ErrorCode::Network, "Couldn't make the sample on your PC");
-        return Json{{"wav", wav}};
+        return Json{{"wav", wav}, {"text", text}, {"mood", mood}};
     };
     // ---- Room Tune: the phone plays the sweep and records it; the core works out the speaker's correction
     commands_["music.roomTune.sweep"] = [this](const Json&) {
@@ -1094,17 +1140,19 @@ void Core::syncAnalysis(Open& o) {
 
 // One line in a PC voice, made by the companion on the server (Chatterbox on the PC's graphics card) and kept on the
 // phone (the DJ's openers come back often; up to 40 MB). "" when it can't be made.
-std::string Core::pcVoiceLine(const std::string& accountId, const std::string& voice, const std::string& text, int timeoutMs) {
+std::string Core::pcVoiceLine(const std::string& accountId, const std::string& voice, const std::string& text, int timeoutMs,
+                              const std::string& mood) {
     if (config_.dataDir.empty() || config_.dataDir == ":memory:" || text.empty()) return {};
     namespace fs = std::filesystem;
     const fs::path dir = fs::path(config_.dataDir) / "djvoice";
     const long long version = getSetting("music.djVoice.versions", Json::object()).value(voice, 0LL);
-    const fs::path file = dir / (fnvHex(voice + "@" + std::to_string(version) + "|" + text) + ".wav");
+    const std::string moodKey = mood.empty() || mood == "normal" ? "" : "~" + mood;
+    const fs::path file = dir / (fnvHex(voice + moodKey + "@" + std::to_string(version) + "|" + text) + ".wav");
     std::error_code ec;
     if (fs::exists(file, ec)) return file.string();
     Open o = open(accountId);
     HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/speak", {}, "POST",
-                                            Json{{"text", text}, {"voice", voice}}.dump(), timeoutMs);
+                                            Json{{"text", text}, {"voice", voice}, {"mood", mood.empty() ? "normal" : mood}}.dump(), timeoutMs);
     if (!r.ok() || r.body.size() < 44 || r.body.compare(0, 4, "RIFF") != 0) {
         log::warn("music", "The PC voice didn't make a line (HTTP " + std::to_string(r.status) + ")");
         return {};

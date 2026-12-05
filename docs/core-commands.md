@@ -184,9 +184,10 @@ queue survives a restart (setting `music.queue`); the player picks it up paused 
 | `music.block` / `music.unblock` | `accountId`, `kind` (`song` or `artist`), `id` (a song's id, an artist's name), `name` | `blocked` (`kind`, `id`, `name`, `at`): left out of every mix and song radio |
 | `music.blocked` | `accountId` | `blocked` |
 | `music.spectrum` | `bands` (default 48, up to 128) | `bands`: what the speakers are playing now, 40 Hz to 16 kHz, 0–1 against the loudest band of the moment (for the visualizer; asked many times a second) |
-| `music.dj` | `accountId`, `on` (default true) | The state. On: a set from today's daylist, every change blended, and a `music.dj.say` event (`text`, and `wav`: a file on the phone when the PC voice made the line in time) as each song starts, for the app to play or speak. With the `djVoice` setting, each line is made by the PC voice while the song before plays |
-| `music.dj.voices` | `accountId` | `voices` (`id`, `name`) the PC companion has (`/jellywave/voice/voices`), `chosen` (the `djVoice` setting). Fails with why when the server has none or the PC is off |
-| `music.dj.sample` | `accountId`, `voice`, `name` | `wav`: a file on the phone, "Hey, I'm <name>. I'll be your DJ…", made by the PC (the first can take a minute). Lines are kept on the phone, up to 40 MB |
+| `music.dj` | `accountId`, `on` (default true) | The state. On: a set from today's daylist, every change blended, and a `music.dj.say` event (`text`, `mood`, and `wav`: a file on the phone when the PC voice made the line in time) as each song starts, for the app to play or speak. With the `djVoice` setting, each line is said better by the PC's writer (`/jellywave/voice/dj/write`, with the facts behind it, the `djMood` and the `profile.name` setting) and made by the PC voice while the song before plays. The `djMood` setting picks how the DJ talks |
+| `music.dj.voices` | `accountId` | `voices` (`id`, `name`) the PC companion has (`/jellywave/voice/voices`), `chosen` (the `djVoice` setting), `mood` (the `djMood` setting), `moods` (`id`, `name`). Fails with why when the server has none or the PC is off |
+| `music.dj.moods` | — | `moods` (`id`, `name`: normal, hype, chill, sassy, angry, sad, funny) and `mood`, the chosen one |
+| `music.dj.sample` | `accountId`, `voice` ("" = the phone's voice), `name`, `mood` | `text`: the DJ saying hello in that mood ("Hey, I'm <name>. I'll be your DJ…"), and for a PC voice `wav`: a file on the phone with it said, made by the PC (the first can take a minute). Lines are kept on the phone, up to 40 MB |
 | `music.duck` | `on` | `{}`: the music turned down while the DJ talks |
 | `radio.search` | `query` (empty: the most listened to), `limit` (default 50) | `stations`: from radio-browser.info, as songs the player can queue (`id` "radio:…", `name`, `albumArtist`, `images.primary`, `streamUrl`, `radio`, `codec`, `bitrate`); HLS-only stations are left out |
 | `radio.favorites` | none | `stations` you starred |
@@ -204,7 +205,7 @@ The queue: `entries` (`entryId`, `song`) in play order (the shuffled order while
 `index`, `shuffle`, `repeat`. The same song can be in it more than once; entries are told apart by `entryId`.
 
 The audio settings (setting `music.settings`): `crossfadeSec` (0–12, 0 = gapless), `crossfadeSameAlbum` (default
-false: songs from one album always play gapless), `automix` (beat-matched blends, with the analyzer's beats: the new song comes in at the old one's tempo and eases back to its own), `automixBeats` (8, 16, 32), `automixStyle` (`mix`, `blend`, `bassswap`, `filter`, `echo`), `djVoice` (a PC voice's id, `""` = the phone's), `leveling` (`track` or `off`),
+false: songs from one album always play gapless), `automix` (beat-matched blends, with the analyzer's beats: the new song comes in at the old one's tempo and eases back to its own), `automixBeats` (8, 16, 32), `automixStyle` (`mix`, `blend`, `bassswap`, `filter`, `echo`), `djVoice` (a PC voice's id, `""` = the phone's), `djMood` (`normal`, `hype`, `chill`, `sassy`, `angry`, `sad`, `funny`), `leveling` (`track` or `off`),
 `volume` (0–1), `sound`: `eq` (`on`, `bands`: 10, 15 or 31 gains in dB, −12 to 12, at the standard frequencies, `preamp`, `bass`,
 `treble`), `preventClipping` (default true), `correction` (from `music.autoeq.get` or `music.roomTune.analyze`, or `null`), `mono`, `balance` (−1 to 1), `width` (0–2, 1 = as recorded), `crossfeed`; `speed` (0.5–3) and `pitch`
 (0.5–2, 1 = as recorded), set apart: a time stretch in the engine, then the resampler (both 1: the sound is

@@ -225,6 +225,7 @@ struct MusicSettings {
     int automixBeats = 16;           // a beat-matched blend's length: 8, 16 or 32 beats
     std::string automixStyle = "mix";  // "mix" (the best for each change), "blend", "bassswap", "filter", "echo"
     std::string djVoice;             // the PC voice the DJ speaks with (the companion's voice id); "" = the phone's
+    std::string djMood = "normal";   // how the DJ talks: "normal", "hype", "chill", "sassy", "angry", "sad", "funny"
     std::string leveling = "track";   // "off", "track" (the server's per-song gain)
     float volume = 1.f;
     // Playback: speed (0.5..3) and pitch (0.5..2) set apart, 1 = as recorded; skipping long silences.
@@ -268,6 +269,9 @@ struct MusicHost {
     // One of the DJ's lines in the PC voice (made by the companion on the server), as a WAV file on the phone; ""
     // when there's no PC voice or it couldn't make it. Blocking (it can take a while): called off the player's lock.
     std::function<std::string(const std::string& accountId, const std::string& text)> djVoice;
+    // The DJ's line said better by the PC's writer (the companion's /dj/write), from the phone's own line and the facts
+    // behind it. The phone's line back when there's no writer or it wouldn't vouch for its own. Blocking, off the lock.
+    std::function<std::string(const std::string& accountId, const std::string& draft, const Json& facts)> djWrite;
     // Sing mode's PC vocals: asks the PC companion to split a song into music and vocals (one 4-channel file).
     // Answers {"state": "working", "progress": 0–1} while it works, {"state": "done", "url", "headers"} when ready,
     // or {"state": "error"} (not on the server, the PC off, failed). One quick request: the player asks again.

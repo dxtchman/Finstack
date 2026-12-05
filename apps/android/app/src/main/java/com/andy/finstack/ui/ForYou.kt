@@ -82,18 +82,10 @@ internal fun ForYouList(model: AppModel, state: ForYouState, account: String, bo
     LazyColumn(state = state.list, contentPadding = PaddingValues(bottom = bottomRoom), modifier = Modifier.fillMaxSize()) {
         item(key = "dj") {
             val on = model.playback.music.optBoolean("dj")
+            val context = androidx.compose.ui.platform.LocalContext.current
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 .glassCard(RoundedCornerShape(theme.cardRadius.dp), theme.surface.toColor())
-                .clickable {
-                    scope.launch {
-                        try {
-                            model.core.obj("music.dj", JSONObject().put("accountId", account).put("on", !on))
-                            model.playback.loadMusic()
-                        } catch (e: CoreException) {
-                            model.playback.problem = e.message
-                        }
-                    }
-                }.padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                .clickable { scope.launch { DjSetup.toggle(model, context, account, !on) } }.padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(if (on) "DJ is on" else "DJ", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(),
                         fontWeight = FontWeight.SemiBold)
