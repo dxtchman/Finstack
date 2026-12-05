@@ -291,6 +291,7 @@ jobs:
       - name: Bundle
         run: |
           app=build/apps/apple/mac/Finstack.app
+          rm -f "$app/Contents/MacOS/"*.d   # the Swift compiler's dependency list, not part of the app
           dylibbundler -od -b -x "$app/Contents/MacOS/Finstack" -d "$app/Contents/Frameworks" -p @executable_path/../Frameworks/
           codesign --force --deep --sign - "$app"
           cd build/apps/apple/mac && ditto -c -k --keepParent Finstack.app Finstack-mac.zip
