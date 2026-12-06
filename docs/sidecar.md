@@ -95,6 +95,12 @@ conditionals in `chatterbox/conds/` are used as they are), the graphics card's t
 `chatterbox/miopen/`, and `chatterbox-python`, `chatterbox-model` and `chatterbox-env` (the card's
 `HSA_OVERRIDE_GFX_VERSION`, from the old service) into the settings.
 
+From before the rename, a PC with `finstack-sidecar` is switched over by the same script: it stops and switches off
+`finstack-sidecar.service`, moves `~/.local/share/finstack-sidecar` and `~/.config/finstack-sidecar` to the
+`firefin-sidecar` names (and the settings' paths with them), removes the old program and service, and starts
+`firefin-sidecar` if the old one was on. Build first with `-DFIREFIN_ONNXRUNTIME_ROOT` where ONNX Runtime is at the
+time (the old folder): the installed program also looks for it in the new one.
+
 ## The natural voices
 
 Chatterbox Turbo (by Resemble, MIT): a 350M GPT-2 that turns text into speech tokens, conditioned on a voice's clip,

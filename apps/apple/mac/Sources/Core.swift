@@ -213,6 +213,45 @@ enum Keychain {
     static func remove(_ key: String) {
         SecItemDelete(query(key) as CFDictionary)
     }
+
+    /// Copies every token kept under another service (the old name's) to this one, keeping any already here.
+    static func copy(fromService old: String) {
+        let all: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: old,
+                                  kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]
+        var out: AnyObject?
+        guard SecItemCopyMatching(all as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return }
+        for item in items {
+            guard let key = item[kSecAttrAccount as String] as? String, get(key) == nil else { continue }
+            let one: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: old,
+                                      kSecAttrAccount as String: key, kSecReturnData as String: true,
+                                      kSecMatchLimit as String: kSecMatchLimitOne]
+            var data: AnyObject?
+            if SecItemCopyMatching(one as CFDictionary, &data) == errSecSuccess, let data = data as? Data,
+               let value = String(data: data, encoding: .utf8) {
+                put(key, value)
+            }
+        }
+    }
+}
+
+/// Firefin was called Finstack. The first start brings the old app's things over, once: its folder (the database with
+/// the sign-ins and the libraries), its settings, and the sign-in tokens kept in the Keychain as "Finstack".
+enum OldName {
+    static func moveOver() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "oldNameMoved") else { return }
+        let fm = FileManager.default
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let old = support.appendingPathComponent("Finstack"), new = support.appendingPathComponent("Firefin")
+        if !fm.fileExists(atPath: new.path) && fm.fileExists(atPath: old.path) {
+            try? fm.moveItem(at: old, to: new)
+        }
+        if let settings = defaults.persistentDomain(forName: "com.andy.finstack") {
+            for (key, value) in settings where defaults.object(forKey: key) == nil { defaults.set(value, forKey: key) }
+        }
+        Keychain.copy(fromService: "Finstack")
+        defaults.set(true, forKey: "oldNameMoved")
+    }
 }
 
 // Reading the core's JSON.

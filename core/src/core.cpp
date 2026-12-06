@@ -37,6 +37,24 @@ std::string randomHex(size_t bytes) {
     return s;
 }
 
+// Firefin was called Finstack, and so was its database file: a folder that has only the old file (a desktop's data
+// moved over from before the rename) gets it renamed, with its WAL files, so the sign-ins and the library stay.
+void renameOldDatabase(const std::filesystem::path& dir, const std::filesystem::path& db) {
+    std::error_code ec;
+    const std::filesystem::path old = dir / "finstack.db";
+    if (std::filesystem::exists(db, ec) || !std::filesystem::exists(old, ec)) return;
+    std::filesystem::rename(old, db, ec);
+    if (ec) {
+        log::warn(kTag, "Couldn't rename finstack.db: " + ec.message());
+        return;
+    }
+    for (const char* suffix : {"-wal", "-shm"}) {
+        const std::filesystem::path from = old.string() + suffix;
+        if (std::filesystem::exists(from, ec)) std::filesystem::rename(from, db.string() + suffix, ec);
+    }
+    log::info(kTag, "Renamed finstack.db to " + db.filename().string());
+}
+
 long long nowSeconds() {
     return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
         .count();
@@ -132,7 +150,9 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
     if (config_.dataDir != ":memory:") {
         std::error_code ec;
         std::filesystem::create_directories(config_.dataDir, ec);
-        dbPath = (std::filesystem::path(config_.dataDir) / "firefin.db").string();
+        const std::filesystem::path db = std::filesystem::path(config_.dataDir) / "firefin.db";
+        renameOldDatabase(config_.dataDir, db);
+        dbPath = db.string();
     }
     db_ = std::make_unique<Database>(dbPath);
 

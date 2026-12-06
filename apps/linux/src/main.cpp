@@ -1,15 +1,47 @@
 // Firefin for Linux.
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 
 #include <cstdio>
 
 #include "bridge.hpp"
+
+namespace {
+
+// Firefin was called Finstack. The first start moves the old app's folders over, unless Firefin already has its own:
+// the data folder (the database with the sign-in, the sound files) and the settings folder.
+void moveFromOldName() {
+    const QString shared = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const QString oldData = shared + QStringLiteral("/Finstack/Finstack");
+    if (!QFileInfo::exists(data) && QFileInfo::exists(oldData)) {
+        QDir().mkpath(QFileInfo(data).absolutePath());
+        if (QDir().rename(oldData, data)) {
+            QDir().rmdir(shared + QStringLiteral("/Finstack"));  // only when nothing else is left in it
+            std::printf("Moved %s to %s\n", qPrintable(oldData), qPrintable(data));
+        } else {
+            std::printf("Couldn't move %s to %s\n", qPrintable(oldData), qPrintable(data));
+        }
+    }
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    const QString oldConfig = config + QStringLiteral("/Finstack"), newConfig = config + QStringLiteral("/Firefin");
+    if (!QFileInfo::exists(newConfig) && QFileInfo::exists(oldConfig) && QDir().rename(oldConfig, newConfig)) {
+        QFile::rename(newConfig + QStringLiteral("/Finstack.conf"), newConfig + QStringLiteral("/Firefin.conf"));
+        std::printf("Moved %s to %s\n", qPrintable(oldConfig), qPrintable(newConfig));
+    }
+    std::fflush(stdout);
+}
+
+} // namespace
 
 int main(int argc, char** argv) {
 #ifdef Q_OS_LINUX
@@ -25,6 +57,7 @@ int main(int argc, char** argv) {
     QGuiApplication::setDesktopFileName("firefin");  // the menu entry (firefin.desktop) and its icon
     app.setWindowIcon(QIcon::fromTheme("firefin", QIcon::fromTheme("multimedia-video-player")));
     QQuickStyle::setStyle("Basic");
+    moveFromOldName();
 
     Bridge bridge;
     QQmlApplicationEngine engine;

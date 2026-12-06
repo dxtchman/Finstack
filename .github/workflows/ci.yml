@@ -225,13 +225,23 @@ jobs:
         run: cmake --build build --target firefin-desktop
 
       # The window loads and settles: a hang, a QML mistake or a name it can't find fails this.
+      # It starts with a folder left by the app's old name (Finstack): the folder moves over and its database is renamed.
       - name: Start it without a screen
+        env:
+          XDG_DATA_HOME: ${{ runner.temp }}/.local/share
+          XDG_CONFIG_HOME: ${{ runner.temp }}/.config
         run: |
           set +e
+          mkdir -p "$XDG_DATA_HOME/Finstack/Finstack" "$XDG_CONFIG_HOME/Finstack"
+          : > "$XDG_DATA_HOME/Finstack/Finstack/finstack.db"
           QT_QPA_PLATFORM=offscreen FIREFIN_START_CHECK=1 HOME="$RUNNER_TEMP" timeout 30 build/apps/linux/firefin 2>&1 | tee start.log
           code=${PIPESTATUS[0]}
           if grep -E "qrc:.*(Error|error|is not a type|not installed|Unable to assign|ReferenceError|TypeError)" start.log; then exit 1; fi
-          [ "$code" = 0 ] && grep -q "window ready" start.log
+          [ "$code" = 0 ] && grep -q "window ready" start.log || exit 1
+          ls -la "$XDG_DATA_HOME/Firefin/Firefin"
+          if [ ! -s "$XDG_DATA_HOME/Firefin/Firefin/firefin.db" ] || [ -e "$XDG_DATA_HOME/Finstack" ] || [ ! -d "$XDG_CONFIG_HOME/Firefin" ]; then
+            echo "::error::the old name's folders weren't moved over"; exit 1
+          fi
 
       # One file that runs on any recent Linux (Fedora, Arch, ...): the program with its own Qt, FFmpeg and mpv.
       - name: AppImage

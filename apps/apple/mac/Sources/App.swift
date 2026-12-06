@@ -7,6 +7,9 @@ struct FirefinApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var model = AppModel.shared
 
+    // Before the model and the core start: the old name's folder, settings and tokens come over (once).
+    init() { OldName.moveOver() }
+
     var body: some Scene {
         WindowGroup("Firefin") {
             ContentView()

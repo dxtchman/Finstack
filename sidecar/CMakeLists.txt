@@ -43,7 +43,10 @@ target_link_libraries(firefin-sidecar PRIVATE sidecar_lib)
 add_executable(sidecar-check src/check.cpp)
 target_link_libraries(sidecar-check PRIVATE sidecar_lib)
 if(FIREFIN_ONNXRUNTIME_ROOT)
-    set_target_properties(firefin-sidecar sidecar-check PROPERTIES BUILD_RPATH ${FIREFIN_ONNXRUNTIME_ROOT}/lib)
+    # ONNX Runtime where it is now, and where install.sh's copy in ~/.local/bin finds it in the data folder
+    # (~/.local/share/firefin-sidecar/onnxruntime), so the program still starts after that folder has moved.
+    set_target_properties(firefin-sidecar sidecar-check PROPERTIES
+        BUILD_RPATH "${FIREFIN_ONNXRUNTIME_ROOT}/lib;\$ORIGIN/../share/firefin-sidecar/onnxruntime/lib")
 endif()
 if(NOT MSVC)
     target_compile_options(firefin-sidecar PRIVATE -Wall -Wextra -Wno-unused-parameter)

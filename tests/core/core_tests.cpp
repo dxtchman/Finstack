@@ -199,6 +199,26 @@ TEST_CASE("the device id is kept between starts") {
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("a database from before the rename (finstack.db) is renamed and kept") {
+    const auto dir = std::filesystem::temp_directory_path() / "firefin-core-rename-test";
+    std::filesystem::remove_all(dir);
+    CoreConfig c;
+    c.dataDir = dir.string();
+    std::string first;
+    {
+        Core core(c);
+        first = core.identity().deviceId;
+    }
+    std::filesystem::rename(dir / "firefin.db", dir / "finstack.db");
+    {
+        Core core(c);
+        CHECK(core.identity().deviceId == first);
+    }
+    CHECK(std::filesystem::exists(dir / "firefin.db"));
+    CHECK_FALSE(std::filesystem::exists(dir / "finstack.db"));
+    std::filesystem::remove_all(dir);
+}
+
 // ---------------------------------------------------------------- firefin.h
 
 namespace {
