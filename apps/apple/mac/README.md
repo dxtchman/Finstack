@@ -24,5 +24,10 @@ cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIREFIN_WITH_MEDIA
 cmake --build build-mac --target firefin-mac       # build-mac/apps/apple/mac/Firefin.app
 ```
 
-Needs Xcode (Swift 5.9 or newer), and FFmpeg, mpv and OpenSSL from Homebrew. CI builds it on Apple Silicon, puts
-those libraries inside the app with dylibbundler and signs it ad hoc; macOS 14 or newer.
+Needs Xcode (Swift 5.9 or newer), and FFmpeg, mpv and OpenSSL from Homebrew. CI builds it on Apple Silicon, makes
+the icon (`Firefin.icns` from `AppIcon.png`, with `sips` and `iconutil`), puts those libraries inside the app with
+dylibbundler and signs it ad hoc; macOS 14 or newer.
+
+Firefin was called Finstack before. The first start moves `~/Library/Application Support/Finstack` to `Firefin`,
+copies the old app's settings and its Keychain items (service "Finstack": the sign-in tokens) over, once; macOS
+may ask whether Firefin may read the old items.

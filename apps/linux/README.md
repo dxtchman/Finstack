@@ -18,5 +18,9 @@ Needs Qt 6.4 or newer (Base, Declarative, Quick Controls, Quick Dialogs), FFmpeg
 `Firefin-x86_64.AppImage`: one file with its own Qt, FFmpeg and mpv that runs on any recent distribution (make it
 executable and open it).
 
+Firefin was called Finstack before. When Firefin has no data folder yet, its first start moves the old app's
+(`~/.local/share/Finstack/Finstack`: the database with the sign-in, and the sound files) to
+`~/.local/share/Firefin/Firefin`, and `~/.config/Finstack` to `~/.config/Firefin`. Quit the old app first.
+
 Films and shows play in their own window, handed to libmpv. On Wayland the app runs through XWayland so the player
 can draw into it; set `QT_QPA_PLATFORM` to choose otherwise.
