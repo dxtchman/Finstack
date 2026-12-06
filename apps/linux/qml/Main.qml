@@ -11,7 +11,8 @@ ApplicationWindow {
     width: dev.width || 1280; height: dev.height || 820
     minimumWidth: 900; minimumHeight: 600
     // Start options while working on the look (FINSTACK_DEV): {"hidden": true} keeps the window off the screen for
-    // screenshots, and the rest picks the tab, section and size.
+    // screenshots (and silent), and the rest picks the size, tab, section, a page, a song shown as playing, an open
+    // menu or dialog, and clicks to try (see devOpen, devSong and the timers below).
     readonly property var dev: { try { return devOptions ? JSON.parse(devOptions) : ({}) } catch (e) { return ({}) } }
     visible: !dev.hidden
     title: "Finstack"

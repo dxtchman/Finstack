@@ -54,12 +54,13 @@ Item {
         anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
         IconButton {
             icon: mini.m.playing ? "pause" : "play"
+            tip: mini.m.playing ? "Pause" : "Play"
             size: 44
             iconSize: 26
             onClicked: win.toggleMusic()
             Spinner { anchors.centerIn: parent; size: 30; visible: !!mini.m.buffering; color: Theme.alpha(Theme.text, 0.6) }
         }
-        IconButton { icon: "next"; size: 44; iconSize: 26; enabled: !!mini.m.hasNext; onClicked: win.nextSong() }
+        IconButton { icon: "next"; tip: "Next"; size: 44; iconSize: 26; enabled: !!mini.m.hasNext; onClicked: win.nextSong() }
     }
     // How far into the song: inset from the round ends.
     Rectangle {

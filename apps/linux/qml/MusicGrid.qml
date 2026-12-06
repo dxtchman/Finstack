@@ -98,8 +98,10 @@ Item {
                 anchors { left: parent.left; right: parent.right; top: parent.top; bottom: parent.bottom; bottomMargin: grid.gapY }
                 hoverScale: 1.04
                 pressScale: 0.95
-                onClicked: {
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: function(m) {
                     if (!cell.it) return
+                    if (m && m.button === Qt.RightButton) { if (mg.kind === "songs") win.songMenu(art, m.x, m.y, cell.it, {}); return }
                     if (mg.kind === "albums") win.openAlbum(cell.it.id)
                     else if (mg.kind === "artists") win.openArtist(cell.it.id)
                     else win.playIds(grid.idsAround(index, 50, 450), cell.it.id, false)

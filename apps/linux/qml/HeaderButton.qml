@@ -15,5 +15,7 @@ Item {
     Rectangle { anchors.fill: parent; radius: width / 2; visible: b.onArt; color: Qt.rgba(0, 0, 0, press.containsMouse ? 0.5 : 0.38) }
     GlassCard { anchors.fill: parent; hovered: press.containsMouse }
     Icon { anchors.centerIn: parent; name: b.icon; size: b.iconSize; color: b.iconColor }
-    Press { id: press; onClicked: b.clicked() }
+    Press { id: press; onContainsMouseChanged: if (hint.item) hint.item.hover(containsMouse); onPressedChanged: if (pressed && hint.item) hint.item.hover(false); onClicked: b.clicked() }
+    // Its name under it after a moment (made only for buttons that have one).
+    Loader { id: hint; active: b.tip !== ""; sourceComponent: Tip { target: b; text: b.tip } }
 }

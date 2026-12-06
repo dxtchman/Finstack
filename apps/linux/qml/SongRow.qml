@@ -22,7 +22,16 @@ Item {
         color: Qt.rgba(1, 1, 1, press.pressed ? 0.08 : (press.containsMouse ? 0.045 : 0))
         Behavior on color { ColorAnimation { duration: 120 } }
     }
-    Press { id: press; target: null; onClicked: row.play() }
+    // A click plays it; a right-click opens its menu.
+    Press {
+        id: press
+        target: null
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: function(m) {
+            if (m && m.button === Qt.RightButton) { if (row.showMenu) win.songMenu(press, m.x, m.y, row.song, row.menuOptions) }
+            else row.play()
+        }
+    }
     Item {
         id: leadBox
         x: 16

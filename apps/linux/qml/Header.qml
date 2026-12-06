@@ -69,13 +69,14 @@ Item {
         HeaderButton {
             visible: h.settingsMode || h.showSettings
             icon: h.settingsMode ? "back" : "settings"
+            tip: h.settingsMode ? "Back" : h.title + " settings"
             onClicked: h.settingsMode ? h.back() : h.settings()
         }
         Item {
             visible: h.showRefresh || h.settingsMode
             width: 42
             height: 42
-            HeaderButton { anchors.fill: parent; visible: !h.refreshing && !h.settingsMode; icon: "refresh"; onClicked: h.refresh() }
+            HeaderButton { anchors.fill: parent; visible: !h.refreshing && !h.settingsMode; icon: "refresh"; tip: "Refresh"; onClicked: h.refresh() }
             Spinner { anchors.centerIn: parent; visible: h.refreshing && !h.settingsMode }
         }
     }

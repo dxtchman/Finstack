@@ -15,6 +15,7 @@ Item {
         size: 40
         iconSize: 22
         icon: "back"
+        tip: "Back"
         onClicked: bar.back()
     }
     Text {

@@ -19,5 +19,7 @@ Item {
     }
     Edge { anchors.fill: parent; radius: width / 2; strength: 1 }
     Icon { anchors.centerIn: parent; name: g.icon; size: g.iconSize; color: g.iconColor }
-    Press { id: press; onClicked: g.clicked() }
+    Press { id: press; onContainsMouseChanged: if (hint.item) hint.item.hover(containsMouse); onPressedChanged: if (pressed && hint.item) hint.item.hover(false); onClicked: g.clicked() }
+    // Its name under it after a moment (made only for buttons that have one).
+    Loader { id: hint; active: g.tip !== ""; sourceComponent: Tip { target: g; text: g.tip } }
 }

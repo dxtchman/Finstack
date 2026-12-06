@@ -159,7 +159,7 @@ Item {
     }
 
     // The top: close, where it's playing from, and the menu.
-    GlassIcon { id: closeButton; x: 20; y: 14; size: 42; iconSize: 28; icon: "down"; onClicked: win.back() }
+    GlassIcon { id: closeButton; x: 20; y: 14; size: 42; iconSize: 28; icon: "down"; tip: "Close"; onClicked: win.back() }
     Column {
         anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: closeButton.verticalCenter }
         Text {
@@ -189,6 +189,7 @@ Item {
         size: 42
         iconSize: 22
         icon: "more"
+        tip: "More"
         onClicked: {
             if (!np.song) return
             var e = []

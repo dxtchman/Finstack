@@ -11,7 +11,6 @@ SongListPage {
     property string c1: ""
     property string c2: ""
     property var playlist: null
-    property bool asking: false
     mix: playlistId !== "" ? null : ({ c1: c1, c2: c2, covers: covers.length ? covers : (songs || []).slice(0, 4).map(function(s) { return Theme.image(s) }) })
     cover: playlistId !== "" ? Theme.image(playlist) || (covers.length ? covers[0] : "") : ""
     placeholder: "queue"
@@ -42,17 +41,24 @@ SongListPage {
     extra: playlistId === "" ? null : deleteButton
     Component {
         id: deleteButton
-        PillButton {
-            kind: "text"
-            text: pg.asking ? "Delete “" + pg.title + "”? It's deleted on the server too. Click again to delete." : "Delete playlist"
-            fontSize: Theme.bodySmall
-            onClicked: {
-                if (!pg.asking) { pg.asking = true; return }
-                core.call("music.playlist.delete", { accountId: win.musicAccount, id: pg.playlistId }, function(ok, r) {
-                    if (ok) { win.musicVersion++; win.back() } else win.say(r.message)
-                })
-            }
-        }
+        PillButton { kind: "text"; text: "Delete playlist"; fontSize: Theme.bodySmall; onClicked: confirmDelete.open() }
+    }
+    GlassDialog {
+        id: confirmDelete
+        title: "Delete “" + pg.title + "”?"
+        text: "It's deleted on the server too. The songs stay in your library."
+        buttons: [
+            PillButton {
+                text: "Delete"
+                onClicked: {
+                    confirmDelete.close()
+                    core.call("music.playlist.delete", { accountId: win.musicAccount, id: pg.playlistId }, function(ok, r) {
+                        if (ok) { win.musicVersion++; win.back() } else win.say(r.message)
+                    })
+                }
+            },
+            PillButton { kind: "text"; text: "Keep it"; onClicked: confirmDelete.close() }
+        ]
     }
     onPlay: function(song) { win.playIds(ids, song ? song.id : "", false) }
     onShuffle: win.playIds(ids, "", true)
