@@ -184,6 +184,12 @@ Item {
         }
     }
     GlassIcon {
+        anchors { right: moreButton.left; rightMargin: 10; verticalCenter: closeButton.verticalCenter }
+        size: 42; iconSize: 21; icon: "devices"; tip: "Devices"
+        iconColor: win.otherDevices.some(function(d) { return d.playing }) ? Theme.connect : "white"
+        onClicked: win.openDevices()
+    }
+    GlassIcon {
         id: moreButton
         anchors { right: parent.right; rightMargin: 20; verticalCenter: closeButton.verticalCenter }
         size: 42

@@ -260,6 +260,14 @@ class Connect(private val core: FinstackCore, private val scope: CoroutineScope,
     }
 }
 
+/** What marks playing on another device: the theme's accent, or a clear blue where the accent is white (Glass). */
+@Composable
+fun connectTint(): Color {
+    val theme = LocalTheme.current
+    val accent = theme.accent.toColor()
+    return if (accent.red > 0.9f && accent.green > 0.9f && accent.blue > 0.9f) Color(0xFF3DC1F2) else accent
+}
+
 // ---------------------------------------------------------------- the mini player, playing elsewhere
 
 /**
@@ -283,7 +291,7 @@ fun RemoteMiniPlayer(model: AppModel, device: Device, modifier: Modifier = Modif
     val shape = if (glass) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
     val height by animateDpAsState(if (glass && model.barCompact) BarHeightCompact else BarHeight, label = "mini height")
     val press = remember { MutableInteractionSource() }
-    val accent = theme.accent.toColor()
+    val accent = connectTint()
     Box(
         modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp).padding(top = 4.dp, bottom = if (floating) 0.dp else 4.dp)
             .then(if (floating) Modifier.height(height) else Modifier)
@@ -340,7 +348,7 @@ fun RemoteMiniPlayer(model: AppModel, device: Device, modifier: Modifier = Modif
 fun ConnectButton(model: AppModel, modifier: Modifier = Modifier, size: Dp = 42.dp) {
     val theme = LocalTheme.current
     val active = model.connect.others.any { it.playing }
-    val tint = if (active) theme.accent.toColor() else Color.White
+    val tint = if (active) connectTint() else Color.White
     val open = { model.connect.openSheet() }
     if (!theme.glass) {
         IconButton(onClick = open, modifier = modifier) { Icon(Icons.Filled.Devices, contentDescription = "Devices", tint = tint, modifier = Modifier.size(24.dp)) }
@@ -492,7 +500,7 @@ private fun DeviceRow(model: AppModel, d: Device, tick: Long) {
             Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
                 val fraction = if (d.durationMs > 0) (position.toFloat() / d.durationMs).coerceIn(0f, 1f) else 0f
                 Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(theme.text.toColor().copy(alpha = 0.12f))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(theme.accent.toColor()))
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(connectTint()))
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(formatClock(position), style = MaterialTheme.typography.labelSmall, color = theme.textDim.toColor())
@@ -523,7 +531,7 @@ private fun DeviceRow(model: AppModel, d: Device, tick: Long) {
 private fun DeviceCard(icon: ImageVector, title: String, subtitle: String, cover: String?, current: Boolean, busy: Boolean,
                        action: String?, onClick: () -> Unit, note: String? = null, extra: @Composable () -> Unit = {}) {
     val theme = LocalTheme.current
-    val accent = theme.accent.toColor()
+    val accent = connectTint()
     val press = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(20.dp)
     Column(

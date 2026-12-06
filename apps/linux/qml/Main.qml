@@ -54,7 +54,24 @@ ApplicationWindow {
     readonly property Item topPage: pageStack.length ? pageStack[pageStack.length - 1] : null
     readonly property string topKind: topPage ? topPage.kind : ""
     readonly property bool musicActive: !!(music && music.song)
-    readonly property bool miniShown: musicActive && accounts.length > 0 && ["nowplaying", "queue"].indexOf(topKind) < 0
+    readonly property bool miniShown: (musicActive || !!elsewhere) && accounts.length > 0 && ["nowplaying", "queue"].indexOf(topKind) < 0
+
+    // Connect: the user's other devices (connect.devices) and what plays on them.
+    property var devices: []
+    property real devicesAt: 0            // when they were told (positions move on from there)
+    property string shownElsewhere: ""    // the device the mini player last showed playing elsewhere
+    readonly property var otherDevices: devices.filter(function(d) { return !d.self })
+    readonly property bool playingHere: !!(music && music.playing)
+    // What plays on another device while nothing plays here: the mini player shows it. Paused there from here, it
+    // stays (so it can be started again) until something plays here.
+    readonly property var elsewhere: {
+        if (playingHere) return null
+        for (var i = 0; i < otherDevices.length; i++) if (otherDevices[i].playing && otherDevices[i].item) return otherDevices[i]
+        for (var j = 0; j < otherDevices.length; j++)
+            if (otherDevices[j].item && otherDevices[j].accountId + otherDevices[j].id === shownElsewhere) return otherDevices[j]
+        return null
+    }
+    onPlayingHereChanged: if (playingHere) shownElsewhere = ""
     readonly property bool tabBarShown: accounts.length > 0 && pageStack.length === 0
     // Room a page leaves at its bottom for what floats over it.
     readonly property real bottomRoom: (tabBarShown ? 120 : 24) + (miniShown ? (tabBarShown ? 72 : 78) : 0)
@@ -166,6 +183,24 @@ ApplicationWindow {
         var p = { accountId: musicAccount, next: !!next }
         for (var k in which) p[k] = which[k]
         core.call("music.queue.add", p, function(ok, r) { if (ok) say("Added to the queue"); else say(r.message) })
+    }
+    function showDevices(list) {
+        devices = list || []
+        devicesAt = Date.now()
+        if (!playingHere)
+            for (var i = 0; i < otherDevices.length; i++)
+                if (otherDevices[i].playing && otherDevices[i].item) { shownElsewhere = otherDevices[i].accountId + otherDevices[i].id; break }
+    }
+    // Where a device is in its song now.
+    function devicePosition(d) {
+        var pos = (d.positionMs || 0) + (d.playing ? Date.now() - devicesAt : 0)
+        return d.durationMs > 0 ? Math.min(pos, d.durationMs) : pos
+    }
+    function openDevices() { devicesSheet.open() }
+    function controlDevice(d, command, positionMs) {
+        core.call("connect.control", { accountId: d.accountId, sessionId: d.id, command: command, positionMs: positionMs || 0 }, function(ok, r) {
+            if (!ok) say(r.message)
+        })
     }
     function toggleMusic() { core.call("music.toggle", {}, musicDone) }
     function nextSong() { core.call("music.next", {}, musicDone) }
@@ -297,7 +332,15 @@ ApplicationWindow {
         if (b) Theme.backdrop = b
         if (dev.backdrop) Theme.backdrop = dev.backdrop
         refresh()
+        // Other devices can see and control this computer, and their list stays fresh (not while working on the look:
+        // that's a copy of someone's data, and the real computer is the one they control).
+        if (!dev.hidden) {
+            core.call("connect.listen", { on: true }, function() {})
+            core.call("connect.watch", { on: true }, function() {})
+            core.call("connect.devices", {}, function(ok, r) { if (ok) showDevices(r.devices) })
+        }
     }
+    onVisibilityChanged: if (!dev.hidden) core.call("connect.watch", { on: visibility !== Window.Minimized && visibility !== Window.Hidden }, function() {})
     onCurrentTabChanged: barCompact = false
     onAccountsChanged: if (accounts.length === 0) { pageStack.forEach(function(p) { p.destroy() }); pageStack = [] }
     // The start options' page, once there's something to show.
@@ -326,7 +369,26 @@ ApplicationWindow {
             open("library", { accountId: l.accountId, parentId: l.id, title: l.name })
         }
     }
-    onLibrariesChanged: { Qt.callLater(devOpen); Qt.callLater(devSong) }
+    onLibrariesChanged: { Qt.callLater(devOpen); Qt.callLater(devSong); Qt.callLater(devRemote) }
+    // {"remote": true}: other devices, one playing (nothing is asked of the servers), to see Connect's look;
+    // {"sheet": true} opens the devices sheet too.
+    function devRemote() {
+        if (!dev.remote || devicesAt || !musicAccount) return
+        core.call("music.songs", { accountId: musicAccount, sortBy: "name", start: dev.remote === true ? 7 : dev.remote, limit: 2 }, function(ok, r) {
+            if (!ok || !r.items || r.items.length < 2) return
+            var a = r.items[0], b = r.items[1]
+            showDevices([
+                { id: "", self: true, name: "This computer", kind: "computer", canControl: true, canPlay: true, item: null, playing: false },
+                { id: "s1", accountId: musicAccount, name: "Galaxy S25 Ultra", client: "Finstack", kind: "phone", canControl: true,
+                  canPlay: true, item: a, playing: true, positionMs: 61000, durationMs: a.runtimeMs || 200000 },
+                { id: "s2", accountId: musicAccount, name: "Living room", client: "Jellyfin Android TV", kind: "tv", canControl: true,
+                  canPlay: true, item: null, playing: false },
+                { id: "s3", accountId: musicAccount, name: "fedora", client: "Sonicwave", kind: "computer", canControl: false,
+                  item: b, playing: false, paused: true, positionMs: 30000, durationMs: b.runtimeMs || 200000 }
+            ])
+            if (dev.sheet) devicesSheet.open()
+        })
+    }
     // {"song": n}: shows the nth song as playing (nothing plays: the screens only), to see the player's look.
     property var devMusic: null
     function devSong() {
@@ -380,6 +442,9 @@ ApplicationWindow {
             else if (type === "music.error" && data && data.message) say(data.message)
             else if (type === "video.error" && data && data.message) say(data.message)
             else if (type === "video.state" && data && data.ended) videoWin.hide()
+            else if (type === "connect.devices" && data && !dev.remote) showDevices(data.devices)
+            // Another device sent a film or an episode here.
+            else if (type === "connect.playVideo" && data) playVideo({ id: data.itemId, accountId: data.accountId, userData: { positionMs: data.startMs || 0 } })
         }
     }
 
@@ -536,6 +601,7 @@ ApplicationWindow {
 
     GlassMenu { id: menu; anchors.fill: parent; source: win.glassSource }
     PlaylistPicker { id: playlistPicker }
+    DevicesSheet { id: devicesSheet }
 
     // Keys: Escape goes back, Space plays and pauses (when not typing), Ctrl+F finds.
     readonly property bool typing: !!activeFocusItem && activeFocusItem.hasOwnProperty("cursorPosition")

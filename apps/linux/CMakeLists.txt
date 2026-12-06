@@ -13,7 +13,7 @@ qt_add_executable(finstack-desktop
 # from a subfolder the files can't see the module, so Theme isn't the singleton the compiled code expects and the
 # window never finishes loading.
 set(_fs_qml Main Theme AddServerPage AlbumPage AlbumRow ArtistPage BackBar Backdrop CardBadges Chip ChipRow Cover
-    CoverView Credit DetailsPage Edge EpisodeRow FilterChip FloatingGlass ForYou GenrePage GlassCard GlassDialog
+    CoverView Credit DetailsPage DevicesSheet Edge EpisodeRow FilterChip FloatingGlass ForYou GenrePage GlassCard GlassDialog
     GlassField GlassIcon GlassMenu GlassScrollBar GlassSlider GlassSwitch GlassTabBar Header HeaderButton Icon
     IconButton ItemRow LetterScrubber LibraryGrid LibraryPage LinkText LyricsView MediaHome MediaSearch MediaTab
     MiniPlayer MixCard MixRow MusicGenres MusicGrid MusicLocal MusicPlaylists MusicRadio MusicSongs MusicTab
