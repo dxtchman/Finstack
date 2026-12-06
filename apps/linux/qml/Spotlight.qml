@@ -141,6 +141,7 @@ Column {
             y: 8 + spot.cardH / 2 - height / 2
             icon: "left"
             iconSize: 24
+            onArt: true
             opacity: hover.hovered && spot.items.length > 1 ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: 160 } }
@@ -152,6 +153,7 @@ Column {
             y: 8 + spot.cardH / 2 - height / 2
             icon: "right"
             iconSize: 24
+            onArt: true
             opacity: hover.hovered && spot.items.length > 1 ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: 160 } }

@@ -13,14 +13,14 @@ qt_add_executable(finstack-desktop
 # from a subfolder the files can't see the module, so Theme isn't the singleton the compiled code expects and the
 # window never finishes loading.
 set(_fs_qml Main Theme AddServerPage AlbumPage AlbumRow ArtistPage BackBar Backdrop CardBadges Chip ChipRow Cover
-    CoverView Credit DetailsPage Edge EpisodeRow FloatingGlass ForYou GenrePage GlassCard GlassDialog GlassField
-    GlassIcon GlassMenu GlassScrollBar GlassSlider GlassSwitch GlassTabBar Header HeaderButton Icon IconButton
-    ItemRow LetterScrubber LibraryGrid LibraryPage LinkText LyricsView MediaHome MediaSearch MediaTab MiniPlayer
-    MixCard MixRow MusicGenres MusicGrid MusicLocal MusicPlaylists MusicRadio MusicSongs MusicTab NowPlaying NowTool
-    PageShell PagedGrid PersonCard PillButton PlayShuffle PlaylistPicker PosterCard Press ProfileTab QueuePage
-    QuickMovie SearchField Section SectionTitle ServerSetup SettingChoice SettingSlider SettingSwitch SettingsCard
-    SideButton SleepDialog SongListPage SongRow SongsPage SpeedDialog Spinner Spotlight TabSettings TastePage
-    Waveform)
+    CoverView Credit DetailsPage Edge EpisodeRow FilterChip FloatingGlass ForYou GenrePage GlassCard GlassDialog
+    GlassField GlassIcon GlassMenu GlassScrollBar GlassSlider GlassSwitch GlassTabBar Header HeaderButton Icon
+    IconButton ItemRow LetterScrubber LibraryGrid LibraryPage LinkText LyricsView MediaHome MediaSearch MediaTab
+    MiniPlayer MixCard MixRow MusicGenres MusicGrid MusicLocal MusicPlaylists MusicRadio MusicSongs MusicTab
+    NowPlaying NowTool PageShell PagedGrid PersonCard PillButton PlayShuffle PlaylistPicker PosterCard Press
+    ProfileTab QueuePage QuickMovie SearchField Section SectionTitle ServerSetup SettingChoice SettingSlider
+    SettingSwitch SettingsCard SideButton SleepDialog SongListPage SongRow SongsPage SpeedDialog Spinner Spotlight
+    TabSettings TastePage Waveform)
 set(_fs_qml_files)
 foreach(_name IN LISTS _fs_qml)
     set_source_files_properties(qml/${_name}.qml PROPERTIES QT_RESOURCE_ALIAS ${_name}.qml)

@@ -14,7 +14,6 @@ Flickable {
     onContentYChanged: { win.scrolledBy(contentY - lastY, contentY); lastY = contentY }
     property var about: core.callNow("core.info", {}) || ({})
     property var themes: core.callNow("themes.list", {}) || []
-    readonly property var glass: { for (var i = 0; i < themes.length; i++) if (themes[i].id === "glass") return themes[i]; return { name: "Glass", tagline: "" } }
     property string name: core.callNow("settings.get", { key: "profile.name", default: "" }) || ""
 
     Column {
@@ -57,36 +56,81 @@ Flickable {
         }
         PillButton { icon: "add"; text: "Add a server"; onClicked: win.open("addserver", {}) }
 
-        SectionTitle { text: "Look" }
-        GlassCard {
-            width: col.width
-            height: 74
-            radius: Theme.cardRadius
-            lens: false
-            Item {
-                id: preview
-                x: 14
-                anchors.verticalCenter: parent.verticalCenter
-                width: 72
-                height: 48
-                layer.enabled: true
-                layer.effect: OpacityMask { maskSource: Rectangle { width: 72; height: 48; radius: 10 } }
-                Backdrop { anchors.fill: parent }
-                Rectangle { x: 7; y: 7; width: 32; height: 18; radius: 6; color: Qt.rgba(1, 1, 1, 0.16); border.color: Qt.rgba(1, 1, 1, 0.4); border.width: 1 }
-                Rectangle { anchors { right: parent.right; bottom: parent.bottom; margins: 7 } width: 14; height: 14; radius: 7; color: Theme.accent }
+        SectionTitle { text: "Theme" }
+        Repeater {
+            model: pf.themes
+            Rectangle {
+                id: themeRow
+                readonly property var doc: core.callNow("themes.get", { id: modelData.id }) || ({})
+                readonly property var c: doc.colors || ({})
+                readonly property var g: doc.gradients || ({})
+                readonly property bool chosen: modelData.id === "glass"
+                width: col.width
+                height: 68
+                radius: 14
+                color: Theme.alpha(Theme.surface, themePress.containsMouse ? 0.95 : 0.8)
+                border.width: chosen ? 2 : 0
+                border.color: Theme.accent
+                // A tiny preview: the theme's background, a card, and its accent.
+                Item {
+                    id: preview
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 64
+                    height: 44
+                    layer.enabled: true
+                    layer.effect: OpacityMask { maskSource: Rectangle { width: 64; height: 44; radius: 8 } }
+                    Rectangle {
+                        anchors.fill: parent
+                        color: themeRow.c.background || "#000000"
+                        gradient: themeRow.g.background ? backdropGradient : undefined
+                        Gradient {
+                            id: backdropGradient
+                            GradientStop { position: 0; color: themeRow.g.background ? themeRow.g.background.colors[0] : "#000000" }
+                            GradientStop { position: 1; color: themeRow.g.background ? themeRow.g.background.colors[themeRow.g.background.colors.length - 1] : "#000000" }
+                        }
+                    }
+                    Rectangle {
+                        x: 6
+                        y: 6
+                        width: 30
+                        height: 18
+                        radius: Math.min(6, (themeRow.doc.shape || {}).cardRadius || 0)
+                        color: themeRow.c.surfaceHigh || "#333333"
+                    }
+                    Rectangle {
+                        anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
+                        width: 14
+                        height: 14
+                        radius: 7
+                        gradient: Gradient {
+                            orientation: Gradient.Horizontal
+                            GradientStop { position: 0; color: themeRow.g.accent ? themeRow.g.accent.colors[0] : (themeRow.c.accent || "#ffffff") }
+                            GradientStop { position: 1; color: themeRow.g.accent ? themeRow.g.accent.colors[themeRow.g.accent.colors.length - 1] : (themeRow.c.accent || "#ffffff") }
+                        }
+                    }
+                }
+                Column {
+                    anchors { left: preview.right; leftMargin: 14; right: inUse.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                    Text { text: modelData.name || ""; color: Theme.text; font.pixelSize: Theme.titleSmall; font.weight: Font.DemiBold }
+                    Text { width: parent.width; text: modelData.tagline || ""; color: Theme.dim; font.pixelSize: Theme.bodySmall; elide: Text.ElideRight }
+                }
+                Text { id: inUse; visible: themeRow.chosen; anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } text: "In use"; color: Theme.accent; font.pixelSize: Theme.labelSmall; font.weight: Font.Medium }
+                Press {
+                    id: themePress
+                    target: null
+                    onClicked: if (!themeRow.chosen) win.say("This computer has the Glass look; " + (modelData.name || "that theme") + " is on the phone.")
+                }
             }
-            Column {
-                anchors { left: preview.right; leftMargin: 14; right: inUse.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                Text { text: pf.glass.name || "Glass"; color: Theme.text; font.pixelSize: Theme.titleSmall; font.weight: Font.DemiBold }
-                Text { width: parent.width; text: pf.glass.tagline || "Clear glass over your backdrop, after Apple's Liquid Glass"; color: Theme.dim; font.pixelSize: Theme.bodySmall; elide: Text.ElideRight }
-            }
-            Text { id: inUse; anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter } text: "In use"; color: Theme.accent; font.pixelSize: Theme.labelSmall; font.weight: Font.Medium }
         }
         // The backdrop under everything; it changes as you pick.
         SettingsCard {
             title: "Backdrop"
             Flow {
+                id: tiles
                 width: parent ? parent.width : 600
+                readonly property int across: width >= 6 * 104 + 60 ? 6 : 3
+                readonly property real tileW: Math.floor((width - (across - 1) * 12) / across)
                 spacing: 12
                 topPadding: 8
                 bottomPadding: 12
@@ -95,12 +139,12 @@ Flickable {
                     Item {
                         id: tile
                         readonly property bool chosen: Theme.backdrop === modelData.id
-                        width: 132
-                        height: 84 + 26
+                        width: tiles.tileW
+                        height: swatch.height + 26
                         Item {
                             id: swatch
-                            width: 132
-                            height: 84
+                            width: tiles.tileW
+                            height: Math.round(tiles.tileW * 0.64)
                             Rectangle {
                                 anchors.fill: parent
                                 anchors.margins: -3
@@ -112,7 +156,7 @@ Flickable {
                             Item {
                                 anchors.fill: parent
                                 layer.enabled: true
-                                layer.effect: OpacityMask { maskSource: Rectangle { width: 132; height: 84; radius: 16 } }
+                                layer.effect: OpacityMask { maskSource: Rectangle { width: swatch.width; height: swatch.height; radius: 16 } }
                                 Backdrop { anchors.fill: parent; kind: modelData.id; cover: modelData.id === "nowplaying" ? Theme.image(win.music ? win.music.song : null) : "" }
                                 Icon { visible: modelData.id === "nowplaying"; anchors.centerIn: parent; name: "music"; size: 26; color: Qt.rgba(1, 1, 1, 0.5) }
                             }
@@ -169,7 +213,6 @@ Flickable {
     }
     GlassDialog {
         id: confirm
-        parent: win.contentItem
         property var account: null
         title: "Sign out of " + (account && account.server ? account.server.name : "this server") + "?"
         text: "Finstack forgets this sign-in and what it saved from the server. You can sign in again any time."

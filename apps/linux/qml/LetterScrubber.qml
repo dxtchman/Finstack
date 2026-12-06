@@ -21,11 +21,14 @@ Item {
         return out
     }
     property int active: -1
+    onActiveChanged: win.scrubbing = active >= 0
     property real touchY: 0
     visible: letters.length > 1
 
     function pickAt(y) {
         touchY = Math.max(0, Math.min(strip.height, y))
+        var p = strip.mapToItem(win.contentItem, 0, touchY)
+        bubble.at = Qt.point(p.x, Math.max(36, Math.min(win.height - 36, p.y)))
         var i = Math.max(0, Math.min(all.length - 1, Math.floor(y / strip.height * all.length)))
         if (i !== active) {
             active = i
@@ -33,13 +36,17 @@ Item {
         }
     }
 
-    // The bubble, beside the pointer.
+    // The bubble, beside the pointer: over the window, outside the page its glass shows.
     Item {
+        id: bubble
+        parent: win.contentItem
+        z: 40
         visible: sc.active >= 0
         width: 64
         height: 64
-        x: strip.x - width - 18
-        y: Math.max(0, Math.min(sc.height - height, strip.y + sc.touchY - height / 2))
+        property point at: Qt.point(0, 0)
+        x: at.x - width - 18
+        y: at.y - height / 2
         FloatingGlass { anchors.fill: parent; source: win.glassSource; tint: Theme.surfaceHigh; tintAlpha: 0.6; shadowSize: 10 }
         Text {
             anchors.centerIn: parent

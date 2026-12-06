@@ -18,7 +18,8 @@ Item {
 
     // Where the panel sits on the blurred page, followed as the panel moves.
     property var watch: [x, y, width, height, parent ? parent.x : 0, parent ? parent.y : 0,
-        parent && parent.parent ? parent.parent.x : 0, parent && parent.parent ? parent.parent.y : 0, source]
+        parent && parent.parent ? parent.parent.x : 0, parent && parent.parent ? parent.parent.y : 0, source,
+        source ? source.y : 0, source ? source.height : 0]
     onWatchChanged: place()
     Component.onCompleted: place()
     function place() {

@@ -316,11 +316,27 @@ Item {
                     height: 38
                     model: pg.seasons
                     current: { for (var i = 0; i < pg.seasons.length; i++) if (pg.seasons[i].id === pg.season) return i; return -1 }
-                    delegate: Chip {
+                    // The phone's season chips: the chosen one filled white, the others on the surface colour.
+                    delegate: Item {
                         anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                        label: modelData.name || ""
-                        selected: modelData.id === pg.season
-                        onClicked: pg.chooseSeason(modelData.id)
+                        readonly property bool chosen: modelData.id === pg.season
+                        width: seasonName.implicitWidth + 32
+                        height: 36
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 18
+                            color: parent.chosen ? Theme.accent : (seasonPress.containsMouse ? Qt.lighter(Theme.surfaceHigh, 1.25) : Theme.surfaceHigh)
+                            Behavior on color { ColorAnimation { duration: 120 } }
+                        }
+                        Text {
+                            id: seasonName
+                            anchors.centerIn: parent
+                            text: modelData.name || ""
+                            color: parent.chosen ? Theme.accentInk : Theme.text
+                            font.pixelSize: Theme.labelLarge
+                            font.weight: Font.Medium
+                        }
+                        Press { id: seasonPress; pressScale: 0.95; onClicked: pg.chooseSeason(modelData.id) }
                     }
                 }
             }
@@ -366,7 +382,7 @@ Item {
         size: 40
         iconSize: 22
         icon: "back"
+        onArt: true
         onClicked: win.back()
-        Rectangle { anchors.fill: parent; radius: width / 2; color: Qt.rgba(0, 0, 0, 0.3); z: -1 }
     }
 }

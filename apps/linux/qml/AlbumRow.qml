@@ -3,8 +3,8 @@ import QtQuick
 // A titled row of albums that scrolls sideways.
 ItemRow {
     id: ar
-    cardWidth: 170
-    itemHeight: 170 + 6 + 38
+    cardWidth: Math.round(poster * 1.06)
+    itemHeight: cardWidth + 6 + 38
     delegate: Item {
         width: ar.cardWidth
         height: ar.itemHeight

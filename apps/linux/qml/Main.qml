@@ -236,6 +236,12 @@ ApplicationWindow {
         top.leave()
         return true
     }
+    // Ctrl+1–3: a tab, from wherever.
+    function goTab(i) {
+        if (i >= tabs.length || accounts.length === 0) return
+        closeAllPages()
+        tab = tabs[i].id
+    }
     function closeAllPages() {
         while (pageStack.length) back()
     }
@@ -295,7 +301,9 @@ ApplicationWindow {
     function devOpen() {
         if (devPageOpened || !dev.page || !libraries.length) return
         devPageOpened = true
-        if (dev.page === "nowplaying" || dev.page === "queue") open(dev.page, {})
+        if (dev.page === "nowplaying" || dev.page === "queue") { open(dev.page, {}); if (dev.lyrics) Qt.callLater(function() { topPage.content.showLyrics = true }) }
+        else if (dev.page === "taste") open("taste", { mode: dev.mode || "" })
+        else if (dev.page === "genre") open("genre", { family: "rock", genre: "Rock" })
         else if (dev.page === "settings") open("settings", { which: currentTab })
         else if (dev.page === "album" || dev.page === "artist") {
             core.call(dev.page === "album" ? "music.albums" : "music.artists", { accountId: musicAccount, start: dev.index || 0, limit: 1, sortBy: "name" }, function(ok, r) {
@@ -327,6 +335,10 @@ ApplicationWindow {
             music = devMusic
         })
     }
+    // {"dialog": true}: the playlist picker, open.
+    Timer { running: !!win.dev.dialog && win.librariesLoaded; interval: 2500; onTriggered: playlistPicker.pick([]) }
+    // {"menu": true}: the title's menu of tabs, open.
+    Timer { running: !!win.dev.menu && win.librariesLoaded; interval: 2500; onTriggered: header.menu() }
     Timer { running: !!win.devMusic; repeat: true; interval: 300; onTriggered: if (win.music !== win.devMusic) win.music = win.devMusic }
 
     Timer { id: problemTimer; interval: 5000; onTriggered: problem = "" }
@@ -413,17 +425,37 @@ ApplicationWindow {
     Component { id: tastePage; TastePage {} }
     Component { id: addServerPage; AddServerPage {} }
 
-    // A blurred copy of the page, for the floating glass (only kept up to date while something floats).
+    // A blurred copy of the page, for the floating glass. Usually only the band at the bottom where the mini player
+    // and the tab bar float is copied (scrolling stays light); the whole page while a menu, dialog, message or the
+    // letter scrubber's bubble is showing.
+    property int openDialogs: 0
+    property bool scrubbing: false
+    readonly property bool glassEverywhere: menu.isOpen || menu.visible || openDialogs > 0 || scrubbing || toast.visible
+    readonly property rect glassBand: {
+        if (glassEverywhere || !(miniShown || tabBarShown)) return Qt.rect(0, 0, page.width, page.height)
+        var top = Math.max(0, floating.y - 48)
+        return Qt.rect(0, top, page.width, Math.max(1, page.height - top))
+    }
     ShaderEffectSource {
         id: pageTex
-        width: page.width
-        height: page.height
+        width: win.glassBand.width
+        height: win.glassBand.height
         visible: false
         sourceItem: page
-        live: win.miniShown || win.tabBarShown || menu.isOpen || win.problem !== ""
-        textureSize: Qt.size(Math.max(1, Math.round(page.width / 2)), Math.max(1, Math.round(page.height / 2)))
+        sourceRect: win.glassBand
+        live: win.miniShown || win.tabBarShown || win.glassEverywhere
+        textureSize: Qt.size(Math.max(1, Math.round(win.glassBand.width / 2)), Math.max(1, Math.round(win.glassBand.height / 2)))
     }
-    FastBlur { id: pageBlur; width: page.width; height: page.height; source: pageTex; radius: 40; visible: false }
+    FastBlur {
+        id: pageBlur
+        x: win.glassBand.x
+        y: win.glassBand.y
+        width: win.glassBand.width
+        height: win.glassBand.height
+        source: pageTex
+        radius: 40
+        visible: false
+    }
 
     // Floating at the bottom: the mini player above the tab bar, the same width.
     Column {
@@ -473,14 +505,28 @@ ApplicationWindow {
     }
 
     GlassMenu { id: menu; anchors.fill: parent; source: win.glassSource }
-    PlaylistPicker { id: playlistPicker; anchors.fill: parent }
+    PlaylistPicker { id: playlistPicker }
 
     // Keys: Escape goes back, Space plays and pauses (when not typing), Ctrl+F finds.
     readonly property bool typing: !!activeFocusItem && activeFocusItem.hasOwnProperty("cursorPosition")
-    Shortcut { sequence: "Escape"; onActivated: { if (!win.back() && win.typing) win.contentItem.forceActiveFocus() } }
+    // Escape: a menu or dialog closes, then a text box lets go, then the page goes back.
+    property Item openDialog: null
+    Shortcut {
+        sequence: "Escape"
+        onActivated: {
+            if (menu.isOpen) menu.close()
+            else if (win.openDialog && win.openDialog.isOpen) win.openDialog.close()
+            else if (win.typing) win.contentItem.forceActiveFocus()
+            else win.back()
+        }
+    }
     Shortcut { sequence: "Back"; onActivated: win.back() }
     Shortcut { sequence: "Space"; enabled: !win.typing && win.musicActive; onActivated: win.toggleMusic() }
     Shortcut { sequence: StandardKey.Find; onActivated: { win.closeAllPages(); win.findRequested() } }
+    Shortcut { sequence: "Ctrl+1"; onActivated: win.goTab(0) }
+    Shortcut { sequence: "Ctrl+2"; onActivated: win.goTab(1) }
+    Shortcut { sequence: "Ctrl+3"; onActivated: win.goTab(2) }
+    Shortcut { sequence: "Ctrl+,"; enabled: win.accounts.length > 0 && win.currentTab !== "profile" && win.topKind !== "settings"; onActivated: win.open("settings", { which: win.currentTab }) }
     Shortcut { sequence: "Ctrl+Right"; enabled: win.musicActive; onActivated: win.nextSong() }
     Shortcut { sequence: "Ctrl+Left"; enabled: win.musicActive; onActivated: win.previousSong() }
 

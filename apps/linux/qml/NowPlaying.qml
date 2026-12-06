@@ -274,7 +274,10 @@ Item {
                 anchors.centerIn: parent
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
-                text: "♪  " + (np.currentLine >= 0 ? (np.lyrics[np.currentLine].text || "♪") : (np.lyrics.length ? (np.lyrics.filter(function(l) { return l.text })[0] || { text: "" }).text : ""))
+                text: {
+                    var line = np.currentLine >= 0 ? np.lyrics[np.currentLine].text : (np.lyrics.filter(function(l) { return l.text })[0] || { text: "" }).text
+                    return line ? "♪  " + line : "♪"
+                }
                 color: Theme.alpha("white", 0.62)
                 font.pixelSize: Theme.titleMedium
                 elide: Text.ElideRight

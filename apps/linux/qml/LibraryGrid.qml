@@ -56,13 +56,13 @@ Item {
         id: filterRow
         x: 16
         spacing: 8
-        Chip { small: true; label: "Unwatched"; selected: lib.unwatched; onClicked: lib.unwatched = !lib.unwatched }
-        Chip { small: true; label: "Favourites"; selected: lib.favorites; onClicked: lib.favorites = !lib.favorites }
-        Chip {
+        FilterChip { label: "Unwatched"; selected: lib.unwatched; onClicked: lib.unwatched = !lib.unwatched }
+        FilterChip { label: "Favourites"; selected: lib.favorites; onClicked: lib.favorites = !lib.favorites }
+        FilterChip {
             id: genreChip
             visible: lib.genres.length > 0
-            small: true
-            label: (lib.genre || "Genre") + "  ⌄"
+            dropdown: true
+            label: lib.genre || "Genre"
             selected: lib.genre !== ""
             onClicked: win.showMenu(genreChip, 0, genreChip.height + 6, [{ text: "All genres", chosen: lib.genre === "", action: function() { lib.genre = "" } }].concat(
                 lib.genres.map(function(g) { return { text: g, chosen: lib.genre === g, action: function() { lib.genre = g } } })), false)

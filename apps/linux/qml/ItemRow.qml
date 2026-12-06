@@ -7,7 +7,9 @@ Column {
     property string title: ""
     property var items: []
     property bool wide: false
-    property real cardWidth: wide ? 300 : 160
+    // A wider window gets bigger cards.
+    readonly property real poster: Math.round(Math.max(150, Math.min(200, (width - 32) / 7.6)))
+    property real cardWidth: wide ? Math.round(poster * 1.85) : poster
     property Component delegate: null
     property real itemHeight: wide ? cardWidth * 9 / 16 + 46 : cardWidth * 1.5 + 46
     signal picked(var item)
@@ -67,6 +69,7 @@ Column {
             y: (row.wide ? row.cardWidth * 9 / 16 : row.cardWidth * 1.5) / 2 - height / 2
             icon: "left"
             iconSize: 24
+            onArt: true
             opacity: hover.hovered && list.contentX > -list.leftMargin + 1 ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: 160 } }
@@ -78,6 +81,7 @@ Column {
             y: (row.wide ? row.cardWidth * 9 / 16 : row.cardWidth * 1.5) / 2 - height / 2
             icon: "right"
             iconSize: 24
+            onArt: true
             opacity: hover.hovered && list.contentX < list.maxX - 1 ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: 160 } }
