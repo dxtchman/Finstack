@@ -10,6 +10,8 @@ Item {
     signal clicked()
     signal held()          // pressed and held (or right-clicked): only when holdable
     property bool holdable: false
+    property bool dimmed: false   // not available: greyed out (it still answers a tap)
+    opacity: dimmed ? 0.38 : 1
     width: 72
     height: 78
     Column {

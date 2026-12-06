@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -99,6 +100,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -404,17 +406,31 @@ fun NowPlayingScreen(model: AppModel) {
         }
         val singing = music.optDouble("vocals", 1.0) < 0.999
         val djOn = music.optBoolean("dj")
-        // The record, or the lyrics.
-        Box(Modifier.fillMaxWidth().weight(1f).padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-            AnimatedContent(showLyrics && extras.lyrics.isNotEmpty(), transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "cover or lyrics") { lyrics ->
-                if (lyrics) LyricsView(extras, position, main) { playback.seekMusic(it) }
-                else CoverView(model, song.primaryImage, playback.musicPlaying, songPalette, pulse,
-                    music.optDouble("speed", 1.0).toFloat())
+        // The record, or the lyrics. The cover is centred across the screen; Sing and the DJ sit in the bottom corners,
+        // level with the cover's bottom edge, and the cover is only as big as leaves them clear (coverSide).
+        val hasLyrics = extras.lyrics.isNotEmpty()
+        val disc = model.musicSettings.optBoolean("discArt", true)
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(vertical = 6.dp)) {
+            val side = coverSide(maxWidth, maxHeight, disc, pulse, !showLyrics)
+            val below = (maxHeight - side) / 2
+            AnimatedContent(showLyrics && hasLyrics, modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center,
+                transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "cover or lyrics") { lyrics ->
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (lyrics) LyricsView(extras, position, main) { playback.seekMusic(it) }
+                    else CoverView(model, side, song.primaryImage, playback.musicPlaying, songPalette, pulse,
+                        music.optDouble("speed", 1.0).toFloat())
+                }
             }
             if (!showLyrics) {
-                SideButton(Icons.Filled.Mic, "Sing", on = singing, color = main, modifier = Modifier.align(Alignment.BottomStart)) {
-                    scope.launch { runCatching { model.core.obj("music.sing", JSONObject().put("on", !singing)) } }
+                // Sing needs the words: without them the button is greyed out and says why.
+                SideButton(Icons.Filled.Mic, "Sing", on = singing, color = main, dimmed = !hasLyrics && !singing,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(bottom = below)) {
+                    if (!singing && !hasLyrics) {
+                        playback.problem = "This song is not available for Sing mode because it has no lyrics available."
+                    } else {
+                        scope.launch { runCatching { model.core.obj("music.sing", JSONObject().put("on", !singing)) } }
+                        if (!singing) showLyrics = true
+                    }
                 }
                 // With the DJ on, the button switches it up (a different kind of set right away); held, it stops the
                 // DJ. Off, it starts the DJ.
@@ -424,7 +440,7 @@ fun NowPlayingScreen(model: AppModel) {
                     !djOn -> "Start DJ"
                     switching -> "Switching…"
                     else -> "Switch It Up"
-                }, on = djOn, color = main, modifier = Modifier.align(Alignment.BottomEnd),
+                }, on = djOn, color = main, modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = below),
                     onLongClick = if (djOn) stopDj else null) {
                     if (!djOn) scope.launch { DjSetup.toggle(model, context, account, true) }
                     else if (!switching) scope.launch {
@@ -439,16 +455,25 @@ fun NowPlayingScreen(model: AppModel) {
                 }
             }
         }
-        // The line being sung (tap for all of them).
+        // The line being sung and the one after it (tap for all of them): two lines of room. A line too long for one
+        // takes both; a short one has the next line under it.
         val current = if (extras.timed) extras.lyrics.indexOfLast { it.timeMs in 0..position } else -1
-        val line = extras.lyrics.getOrNull(current)?.text?.ifBlank { "♪" }
-        Column(Modifier.fillMaxWidth().height(52.dp).clickable(enabled = extras.lyrics.isNotEmpty()) { showLyrics = !showLyrics },
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            if (!showLyrics && extras.lyrics.isNotEmpty()) {
-                Text("♪", color = dim, style = MaterialTheme.typography.titleMedium)
-                Text(line ?: extras.lyrics.firstOrNull { it.text.isNotBlank() }?.text ?: "", color = dim,
-                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center)
+        val shown = if (current >= 0) current else extras.lyrics.indexOfFirst { it.text.isNotBlank() }.coerceAtLeast(0)
+        val line = extras.lyrics.getOrNull(shown)?.text?.ifBlank { "♪" } ?: ""
+        val following = extras.lyrics.drop(shown + 1).firstOrNull { it.text.isNotBlank() }?.text
+        val previewStyle = MaterialTheme.typography.titleMedium
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(60.dp)
+            .clickable(enabled = hasLyrics) { showLyrics = !showLyrics }, contentAlignment = Alignment.Center) {
+            if (!showLyrics && hasLyrics) {
+                val wraps = measurer.measure(line, previewStyle, maxLines = 2,
+                    constraints = androidx.compose.ui.unit.Constraints(maxWidth = constraints.maxWidth)).lineCount > 1
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(line, color = dim, style = previewStyle, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center)
+                    if (!wraps && following != null) Text(following, color = dim.copy(alpha = 0.6f), style = previewStyle,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                }
             }
         }
         // The song, in its colours.
@@ -553,7 +578,7 @@ fun NowPlayingScreen(model: AppModel) {
             val radioMode = model.musicSettings.optString("radioMode").ifBlank { "off" }
             var radioCorner by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
             val repeatOn = repeat != "off" || (radioMode != "off" && repeat == "off")
-            Column(Modifier.clip(lensShape()).onLens(repeatOn, lensShape())
+            Column(Modifier.size(64.dp).clip(CircleShape).onLens(repeatOn, CircleShape)
                 .onGloballyPositioned { c ->
                     val p = c.positionInRoot()
                     radioCorner = androidx.compose.ui.geometry.Offset(p.x + c.size.width, p.y)
@@ -574,7 +599,8 @@ fun NowPlayingScreen(model: AppModel) {
                             add(MenuEntry("Sonic radio from this song", Icons.Filled.GraphicEq) { model.openSonicRadio(account, song) })
                         })
                     },
-                ).padding(horizontal = 8.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                ), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                // A fixed circle (64 dp), so the lit background is round whatever the word under the icon.
                 val radioOn = radioMode != "off" && repeat == "off"
                 Icon(if (repeat == "one") Icons.Filled.RepeatOne else if (radioOn) radioIcon(radioMode) else Icons.Filled.Repeat,
                     contentDescription = "Repeat (hold for radio)", tint = if (repeatOn) onLensColor() else dim,
@@ -584,8 +610,8 @@ fun NowPlayingScreen(model: AppModel) {
                     repeat == "all" -> "repeat"
                     radioOn -> RADIO_MODES.firstOrNull { it.first == radioMode }?.second ?: "radio"
                     else -> "hold"
-                }, style = MaterialTheme.typography.labelSmall, color = if (repeatOn) onLensColor() else dim,
-                    fontWeight = if (repeatOn) FontWeight.SemiBold else null)
+                }, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = if (repeatOn) onLensColor() else dim,
+                    fontWeight = if (repeatOn) FontWeight.SemiBold else null, maxLines = 1, softWrap = false)
             }
         }
 
@@ -717,10 +743,11 @@ private fun speedWord(speed: Double): String =
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SideButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, color: Color,
-                       modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+                       modifier: Modifier, dimmed: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val theme = LocalTheme.current
-    Column(modifier.clip(RoundedCornerShape(if (theme.glass) 14.dp else theme.buttonRadius.coerceAtMost(14f).dp))
-        .combinedClickable(onLongClick = onLongClick, onClick = onClick).padding(6.dp),
+    Column(modifier.width(SIDE_BUTTON_W).alpha(if (dimmed) 0.38f else 1f)
+        .clip(RoundedCornerShape(if (theme.glass) 14.dp else theme.buttonRadius.coerceAtMost(14f).dp))
+        .combinedClickable(onLongClick = onLongClick, onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         // On: bright glass with a strong edge, or the theme's accent; the icon and the word full white.
         Box(Modifier.size(50.dp).then(if (theme.glass) Modifier.liquidGlass(CircleShape, Color.White.copy(alpha = if (on) 0.24f else 0.08f),
@@ -730,8 +757,41 @@ private fun SideButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
             Icon(icon, contentDescription = null, tint = if (on) onLensColor() else Color.White.copy(alpha = 0.82f), modifier = Modifier.size(26.dp))
         }
         Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) Color.White else Color.White.copy(alpha = 0.62f),
-            fontWeight = if (on) FontWeight.SemiBold else null, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+            fontWeight = if (on) FontWeight.SemiBold else null, maxLines = 2, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp))
     }
+}
+
+private val SIDE_BUTTON_W = 64.dp
+private val SIDE_BUTTON_H = 90.dp   // the icon and up to two lines of its name
+
+/**
+ * The cover's side: as big as the space allows (a little under the full width), shrunk until Sing and the DJ in the
+ * bottom corners, level with its bottom edge, stay clear of it and of the visualizer round it.
+ */
+private fun coverSide(w: androidx.compose.ui.unit.Dp, h: androidx.compose.ui.unit.Dp, disc: Boolean, pulse: Boolean,
+                      buttons: Boolean): androidx.compose.ui.unit.Dp {
+    val reach = if (pulse) 20f else 0f   // how far the visualizer's bars reach past the cover
+    val gap = 6f
+    var side = minOf(w.value * 0.88f, h.value - 2 * reach)
+    if (!buttons) return side.coerceAtLeast(60f).dp
+    val cx = w.value / 2
+    val cy = h.value / 2
+    val bw = SIDE_BUTTON_W.value
+    val bh = SIDE_BUTTON_H.value
+    while (side > 100f) {
+        val half = side / 2
+        val clear = if (disc) {
+            // The nearest point of a button to the middle of the record must lie outside the ring.
+            val top = cy + half - bh
+            val bottom = cy + half
+            val dy = cy - cy.coerceIn(top, bottom)
+            kotlin.math.hypot(cx - bw, dy) >= half + reach + gap
+        } else cx - (half + reach + gap) >= bw
+        if (clear) break
+        side -= 2f
+    }
+    return side.coerceAtLeast(60f).dp
 }
 
 /**
@@ -1028,15 +1088,16 @@ private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f
  * visualizer off or on; swipe sideways to change songs.
  */
 @Composable
-private fun CoverView(model: AppModel, url: String, playing: Boolean, palette: List<Color>, pulse: Boolean, speed: Float) {
+private fun CoverView(model: AppModel, side: androidx.compose.ui.unit.Dp, url: String, playing: Boolean, palette: List<Color>,
+                      pulse: Boolean, speed: Float) {
     val playback = model.playback
     val theme = LocalTheme.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val disc = model.musicSettings.optBoolean("discArt", true)
     // Sonicwave's rounded square; the theme's own corners where they're squarer (Cinema).
     val corner = if (theme.glass) 18.dp else theme.cardRadius.coerceAtMost(18f).dp
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val side = minOf(maxWidth * 0.88f, maxHeight) - (if (pulse) 28.dp else 0.dp)
+    // The cover and the visualizer share one middle, which is the middle of the screen.
+    Box(Modifier.requiredSize(side + 40.dp), contentAlignment = Alignment.Center) {
         if (pulse) {
             if (disc) DiscVizRing(side, palette, Modifier.size(side + 28.dp))
             else ArtVizBorder(side, palette, Modifier.size(side + 28.dp), corner)

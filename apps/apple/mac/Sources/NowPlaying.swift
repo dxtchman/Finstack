@@ -59,7 +59,8 @@ struct NowPlayingPage: View {
                                     .frame(width: side + 120, height: side)
                                     .transition(.opacity)
                             } else {
-                                CoverWithSides(song: song, side: side, main: main, palette: palette)
+                                CoverWithSides(song: song, side: side, main: main, palette: palette, hasLyrics: !lines.isEmpty,
+                                               showLyrics: $showLyrics)
                                     .transition(.opacity)
                             }
                         }
@@ -251,6 +252,8 @@ struct CoverWithSides: View {
     let side: CGFloat
     let main: Color
     let palette: [RGB]
+    let hasLyrics: Bool
+    @Binding var showLyrics: Bool
     @State private var switching = false
 
     var body: some View {
@@ -261,8 +264,14 @@ struct CoverWithSides: View {
         let inner = pulse ? side - 28 : side
         let corner: CGFloat = 18
         HStack(alignment: .bottom, spacing: 12) {
-            SideButton(icon: "mic.fill", label: "Sing", on: singing, color: main) {
+            // Sing needs the words: without them the button is greyed out and says why.
+            SideButton(icon: "mic.fill", label: "Sing", on: singing, color: main, dimmed: !hasLyrics && !singing) {
+                if !singing && !hasLyrics {
+                    model.say("This song is not available for Sing mode because it has no lyrics available.")
+                    return
+                }
                 Task { _ = try? await Core.shared.obj("music.sing", ["on": !singing]) }
+                if !singing { showLyrics = true }
             }
             ZStack {
                 if pulse {
@@ -320,6 +329,7 @@ struct SideButton: View {
     let label: String
     let on: Bool
     let color: Color
+    var dimmed = false
     let action: () -> Void
 
     var body: some View {
@@ -334,6 +344,7 @@ struct SideButton: View {
                     .foregroundStyle(on ? .white : .white.opacity(0.62)).lineLimit(1).fixedSize()
             }
             .frame(minWidth: 60)
+            .opacity(dimmed ? 0.38 : 1)
         }
         .buttonStyle(PressStyle())
         .hoverGlow()

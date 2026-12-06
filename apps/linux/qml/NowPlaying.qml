@@ -301,7 +301,12 @@ Item {
             label: "Sing"
             on: np.m.vocals !== undefined && np.m.vocals < 0.999
             color: np.main
-            onClicked: core.call("music.sing", { on: !on }, win.musicDone)
+            dimmed: np.lyrics.length === 0 && !on
+            onClicked: {
+                if (!on && np.lyrics.length === 0) { win.say("This song is not available for Sing mode because it has no lyrics available."); return }
+                core.call("music.sing", { on: !on }, win.musicDone)
+                if (!on) np.showLyrics = true
+            }
         }
         // With the DJ on: Switch It Up (a different kind of set right away); hold or right-click to stop the DJ.
         SideButton {

@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -367,11 +367,14 @@ fun ConnectButton(model: AppModel, modifier: Modifier = Modifier, size: Dp = 42.
 @Composable
 fun ConnectSheetHost(model: AppModel) {
     if (!model.connect.sheetOpen) return
+    // The navigation bar's height, read out here: inside the dialog's own window the insets can come through empty, and
+    // the sheet's last row and its buttons then sit under the bar.
+    val navBar = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Dialog(onDismissRequest = { model.connect.closeSheet() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // Its own window: the glass is drawn clear here (there's nothing of the page under it to blur).
         androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides null) {
-            ConnectSheet(model)
+            ConnectSheet(model, navBar)
         }
     }
 }
@@ -381,7 +384,7 @@ fun ConnectSheetHost(model: AppModel) {
  * plays here, or to send what plays here there; the ones that take commands have their own controls.
  */
 @Composable
-private fun ConnectSheet(model: AppModel) {
+private fun ConnectSheet(model: AppModel, navBar: androidx.compose.ui.unit.Dp) {
     val connect = model.connect
     val theme = LocalTheme.current
     var shown by remember { mutableStateOf(false) }
@@ -407,8 +410,7 @@ private fun ConnectSheet(model: AppModel) {
                 .then(if (theme.glass) Modifier.liquidGlass(shape, theme.surface.toColor().copy(alpha = 0.55f), blur = 26.dp)
                       else Modifier.clip(shape).background(theme.surfaceHigh.toColor()))
                 .clickable(interactionSource = none, indication = null) {}
-                .navigationBarsPadding()
-                .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 16.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 16.dp + navBar),
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(38.dp).height(4.dp).clip(RoundedCornerShape(2.dp))
                 .background(theme.text.toColor().copy(alpha = 0.25f)))
