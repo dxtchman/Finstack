@@ -28,6 +28,7 @@
 #include "room_tune.hpp"
 #include "base64.hpp"
 #include "radio.hpp"
+#include "sonica/automix.hpp"
 #include "sonica/dsp/eq_math.hpp"
 #include "sound.hpp"
 #include "palette.hpp"
@@ -392,9 +393,21 @@ std::string artistNameOf(const Json& s) {
 
 void Core::registerMusicCommands() {
     dj_ = std::make_shared<DjState>();
+    // A DJ set in an order that mixes when Automix picks the songs (Pick songs that mix): the song it opens with
+    // first, then nearest tempo next (the analyzer's tempos).
+    const auto djOrder = [this](const std::string& accountId, const std::vector<std::string>& ids, size_t picked) {
+        const MusicSettings ms = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+        if (!ms.automix || !ms.automixOrder) return ids;
+        std::mt19937 rng(std::random_device{}());
+        return dj::tempoOrder(ids, picked, [&](const std::string& id) -> std::optional<double> {
+            const Json a = musicLibrary_->analysis(accountId, id);
+            if (!a.is_array() || a.size() < 4 || !a[2].is_number()) return std::nullopt;
+            return sonica::automix::bpmOfPeriod(a[2].get<float>());
+        }, rng);
+    };
     // A set for the DJ's session from the For You mixes, with its songs and what the DJ says before the first one.
     // playingId: the song playing (a switch stays away from its artist).
-    const auto makeSet = [this](const std::string& accountId, const dj::Session& session, bool switching,
+    const auto makeSet = [this, djOrder](const std::string& accountId, const dj::Session& session, bool switching,
                                 const std::string& playingId) -> std::optional<DjState::Plan> {
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
@@ -422,6 +435,7 @@ void Core::registerMusicCommands() {
         int step = session.step;
         auto set = dj::next(session, all, byId, taste, ok, switching, "", avoidArtists, rng, &step);
         if (!set) return std::nullopt;
+        set->songIds = djOrder(accountId, set->songIds, set->picked);
         DjState::Plan plan;
         plan.songs = asList(musicLibrary_->songsById(accountId, set->songIds));
         if (plan.songs.empty()) return std::nullopt;
@@ -1335,7 +1349,7 @@ void Core::registerMusicCommands() {
         }
     };
     // ---- the DJ: a set from today's daylist, every change blended, a line said as each song starts
-    commands_["music.dj"] = [this, prepareSpare](const Json& p) {
+    commands_["music.dj"] = [this, prepareSpare, djOrder](const Json& p) {
         const std::string accountId = requireString(p, "accountId");
         if (!optBool(p, "on", true)) {
             musicPlayer().setDj(false);
@@ -1357,8 +1371,9 @@ void Core::registerMusicCommands() {
         const mixes::Mix* set = &all.front();
         for (const auto& m : all)
             if (m.kind == "daylist") set = &m;
+        const std::vector<std::string> ids = djOrder(accountId, set->songIds, set->songIds.size());
         std::vector<Json> songs;
-        for (const auto& s : musicLibrary_->songsById(accountId, set->songIds)) songs.push_back(s);
+        for (const auto& s : musicLibrary_->songsById(accountId, ids)) songs.push_back(s);
         if (songs.empty()) throw Error(ErrorCode::NotFound, "There's nothing for the DJ to play yet");
         pauseVideo();
         musicPlayer().setDj(true);
@@ -1368,7 +1383,7 @@ void Core::registerMusicCommands() {
             // A new session that starts with this set: its first few songs and their artists, as a set of its own.
             std::unordered_map<std::string, const mixes::Song*> byId;
             for (const auto& s : in.songs) byId[s.id] = &s;
-            dj::Set first{set->kind, set->title, set->subtitle, set->songIds, std::min<size_t>(6, set->songIds.size()), {}};
+            dj::Set first{set->kind, set->title, set->subtitle, ids, std::min<size_t>(6, ids.size()), {}};
             for (size_t i = 0; i < first.picked; i++)
                 if (auto it = byId.find(first.songIds[i]); it != byId.end() &&
                     std::find(first.artists.begin(), first.artists.end(), it->second->artistKey) == first.artists.end())
@@ -1381,7 +1396,7 @@ void Core::registerMusicCommands() {
             dj_->spare.reset();
             dj_->version++;
         }
-        prepareSpare(set->songIds.front());
+        prepareSpare(ids.front());
         const int h = clock.hour;
         const std::string hello = h < 5 ? "Up late? Let's keep it going." : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : "Good evening.";
         // "daylist • mellow indie Friday evening" → "mellow indie Friday evening".

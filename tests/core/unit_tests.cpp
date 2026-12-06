@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include "../../core/src/autoeq.hpp"
 #include "../../core/src/genre_families.hpp"
@@ -355,6 +356,29 @@ TEST_CASE("the DJ's sets: Switch it up goes somewhere new every time") {
     CHECK_FALSE(dj::playable("Hey Jude", 60000));                     // under 1:40
     CHECK_FALSE(dj::playable("Interlude (Skit)", 200000));
     CHECK(dj::playable("Introduction to the Blues", 0));             // "intro" only as a word
+}
+
+TEST_CASE("the DJ's sets in an order that mixes: the opening song first, then nearest tempo") {
+    using namespace finstack;
+    // The set (the first five) and the rest of its mix, with their tempos.
+    const std::vector<std::string> ids{"open", "a", "b", "c", "d", "m1", "m2", "m3", "x"};
+    const std::map<std::string, double> bpm{{"open", 120}, {"a", 140}, {"b", 122}, {"c", 131}, {"d", 100},
+                                            {"m1", 99}, {"m2", 150}, {"m3", 104}};  // x: not measured
+    const auto tempo = [&](const std::string& id) -> std::optional<double> {
+        const auto it = bpm.find(id);
+        return it == bpm.end() ? std::nullopt : std::optional<double>(it->second);
+    };
+    std::mt19937 rng(3);
+    const auto out = dj::tempoOrder(ids, 5, tempo, rng);
+    REQUIRE(out.size() == ids.size());
+    CHECK(out[0] == "open");
+    CHECK(out[1] == "b");                                  // 122 is nearest 120
+    CHECK(std::set<std::string>(out.begin(), out.begin() + 5) == std::set<std::string>(ids.begin(), ids.begin() + 5));
+    CHECK(out.back() == "x");                              // unmeasured songs go last
+    CHECK(std::set<std::string>(out.begin(), out.end()) == std::set<std::string>(ids.begin(), ids.end()));
+    // Fewer than three tempos: as it was.
+    const auto two = [](const std::string& id) -> std::optional<double> { return id == "a" || id == "b" ? std::optional<double>(120) : std::nullopt; };
+    CHECK(dj::tempoOrder(ids, 5, two, rng) == ids);
 }
 
 TEST_CASE("AutoEQ: the index, a correction file, and a search") {

@@ -8,6 +8,8 @@ Item {
     property bool on: false
     property color color: Theme.accent
     signal clicked()
+    signal held()          // pressed and held (or right-clicked): only when holdable
+    property bool holdable: false
     width: 66
     height: 56
     opacity: enabled ? 1 : 0.35
@@ -19,5 +21,16 @@ Item {
         Icon { anchors.horizontalCenter: parent.horizontalCenter; name: t.icon; size: 26; color: t.tint }
         Text { anchors.horizontalCenter: parent.horizontalCenter; text: t.label; color: t.tint; font.pixelSize: Theme.labelMedium; font.weight: Font.Medium }
     }
-    Press { id: press; onClicked: t.clicked() }
+    Press {
+        id: press
+        acceptedButtons: t.holdable ? Qt.LeftButton | Qt.RightButton : Qt.LeftButton
+        pressAndHoldInterval: 500
+        property bool wasHeld: false
+        onPressed: wasHeld = false
+        onPressAndHold: if (t.holdable) { wasHeld = true; t.held() }
+        onClicked: function(m) {
+            if (m && m.button === Qt.RightButton) t.held()
+            else if (!wasHeld) t.clicked()
+        }
+    }
 }

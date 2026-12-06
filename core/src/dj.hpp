@@ -53,6 +53,13 @@ std::optional<Set> next(const Session& s, const std::vector<mixes::Mix>& mixes,
 // Records a set as played: its songs used, its artists the newest of the last three sets, a switch's kind kept.
 void commit(Session& s, const Set& set, bool switching, int step);
 
+// A set in an order that mixes (Automix's "Pick songs that mix", through the engine's tempo order): ids[0], the
+// song the DJ opens with, stays first; the rest of the set (the first `picked`) follows nearest tempo first, then the
+// rest of its mix on from where the set ends. Left as it is with fewer than three tempos known. bpm: a song's tempo
+// from the analyzer, or nothing.
+std::vector<std::string> tempoOrder(const std::vector<std::string>& ids, size_t picked,
+                                    const std::function<std::optional<double>(const std::string& id)>& bpm, std::mt19937& rng);
+
 // What the DJ says after "Switch it up": an opener, why this set, and the first song (Sonicwave's lines, about 11 s).
 std::string switchLine(const Set& set, const std::string& firstTitle, const std::string& firstArtist, std::mt19937& rng);
 
