@@ -14,7 +14,9 @@
 #include <fstream>
 #include <iostream>
 #include <regex>
+#include <set>
 #include <thread>
+#include <tuple>
 
 #include <csignal>
 #include <pthread.h>
@@ -22,6 +24,7 @@
 #include <sys/wait.h>
 
 #include "audio.hpp"
+#include "chatterbox.hpp"
 #include "clap.hpp"
 #include "karaoke.hpp"
 #include "separator.hpp"
@@ -49,20 +52,100 @@ std::string fnvHex(const std::string& s) {
     return buf;
 }
 
-// How each mood sounds: the pace of the voice and how loud it's levelled. The words do most of the work (the writer
-// and the phone's lines); this only nudges the delivery, so it costs nothing.
+// How each mood sounds. Kokoro: the pace of the voice and how loud it's levelled. Chatterbox: a style tag of Turbo's
+// own before the line ([happy], [sarcastic], [sigh]...: measured, they move the pitch and how much it moves, and
+// they aren't read out), how freely it samples (temperature, top-p), the pace (stretched before the vocoder, so the
+// pitch stays) and the loudness. The words still do most of the work (the writer and the phone's lines).
 struct MoodSound {
     float speed;
     double lufs;
+    Delivery natural;
 };
 MoodSound moodSound(const std::string& mood) {
-    if (mood == "hype") return {1.12f, -14.0};
-    if (mood == "angry") return {1.08f, -14.5};
-    if (mood == "sassy") return {1.04f, -15.5};
-    if (mood == "funny") return {1.06f, -15.5};
-    if (mood == "chill") return {0.93f, -17.0};
-    if (mood == "sad") return {0.87f, -18.0};
-    return {1.0f, -16.0};
+    if (mood == "hype") return {1.12f, -14.0, {"[advertisement]", 0.9f, 0.95f, 1.2f, 1.08f}};
+    if (mood == "angry") return {1.08f, -14.5, {"[angry]", 0.85f, 0.95f, 1.2f, 1.04f}};
+    if (mood == "sassy") return {1.04f, -15.5, {"[sarcastic]", 0.85f, 0.95f, 1.2f, 1.02f}};
+    if (mood == "funny") return {1.06f, -15.5, {"[happy]", 0.9f, 0.95f, 1.2f, 1.04f}};
+    if (mood == "chill") return {0.93f, -17.0, {"[narration]", 0.7f, 0.9f, 1.2f, 0.94f}};
+    if (mood == "sad") return {0.87f, -18.0, {"[sigh]", 0.7f, 0.9f, 1.2f, 0.9f}};
+    return {1.0f, -16.0, {"", 0.8f, 0.95f, 1.2f, 1.0f}};
+}
+
+const char* const kMoods[] = {"normal", "hype", "chill", "sassy", "angry", "sad", "funny"};
+
+// Part of every Chatterbox line's cache key and voice version: raised when how they sound changes (the moods above,
+// the worker), so lines made before aren't used.
+constexpr int kNaturalSound = 1;
+
+// What a voice says in the picker, by mood ({N} is the voice's name). The same lines as the core's music.dj.sample,
+// which takes these when /voices sends them: every one is made ahead (the previews thread) and kept.
+std::string sampleText(const std::string& mood, const std::string& name) {
+    static const std::map<std::string, std::string> hello = {
+        {"normal", "Hey, I'm {N}. I'll be your DJ. Let's get into it."},
+        {"hype", "Hey hey! I'm {N}, your DJ, and we are about to have the best time. Let's go!"},
+        {"chill", "Hey, I'm {N}. I'll be your DJ tonight. Kick back, I've got the music."},
+        {"sassy", "Hi, I'm {N}. I'll be your DJ, and honestly? Your playlist needed me."},
+        {"angry", "I'm {N}. I'm your DJ. Yes, I'm doing this. No, I'm not happy about it."},
+        {"sad", "Hi. I'm {N}. I'll be your DJ. I picked some songs. I hope they help."},
+        {"funny", "Hi, I'm {N}, your DJ. I have no idea what I'm doing, but the music is great."},
+    };
+    const auto it = hello.find(mood);
+    std::string text = it == hello.end() ? hello.at("normal") : it->second;
+    text.replace(text.find("{N}"), 3, name);
+    return text;
+}
+
+// Kokoro doesn't know Turbo's tags: they go before it speaks.
+std::string withoutTags(const std::string& text) {
+    static const std::regex tag(R"(\[[a-z ]+\]\s*)");
+    return std::regex_replace(text, tag, "");
+}
+
+// A game is running (a Windows game under Proton, gamescope, a Steam game): the previews wait, the card is the game's.
+std::string gameRunning() {
+    static const std::set<std::string> games = {"wineserver", "gamescope", "gamescope-wl", "pressure-vessel",
+                                                "steam-runtime-l", "gamemoded"};
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator("/proc", ec)) {
+        const std::string pid = e.path().filename().string();
+        if (pid.empty() || !std::isdigit(static_cast<unsigned char>(pid[0]))) continue;
+        std::ifstream in(e.path() / "comm");
+        std::string comm;
+        std::getline(in, comm);
+        if (games.count(comm) || (comm.size() > 4 && comm.compare(comm.size() - 4, 4, ".exe") == 0)) return comm;
+    }
+    return {};
+}
+
+// The lines the disk cache keeps: the newest 300 MB. The previews have their own folder and always stay.
+void pruneCache(const fs::path& dir) {
+    std::error_code ec;
+    std::vector<std::pair<fs::file_time_type, fs::path>> files;
+    uintmax_t total = 0;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+        if (e.is_regular_file(ec) && e.path().extension() == ".wav") {
+            files.emplace_back(e.last_write_time(ec), e.path());
+            total += e.file_size(ec);
+        }
+    if (total <= 300ull * 1024 * 1024) return;
+    std::sort(files.begin(), files.end());
+    for (const auto& [t, f] : files) {
+        if (total <= 280ull * 1024 * 1024) break;
+        const auto size = fs::file_size(f, ec);
+        if (fs::remove(f, ec)) total -= size;
+    }
+}
+
+// Written whole or not at all (a half-written line would come from the cache for good).
+void writeAtomically(const fs::path& file, const std::string& data) {
+    const fs::path tmp = file.string() + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if (!out) return;
+    }
+    std::error_code ec;
+    fs::rename(tmp, file, ec);
 }
 
 // What the writer is told for each mood, on top of the DJ's usual rules.
@@ -294,6 +377,8 @@ int serve(const Config& cfg) {
     const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
     const int threads = cfg.threads > 0 ? cfg.threads : static_cast<int>(std::max(1u, cores / 2));
     VoiceEngine voice(cfg.voiceModelDir, threads);
+    Chatterbox natural(ChatterboxConfig{cfg.chatterboxPython, cfg.chatterboxWorker, cfg.chatterboxModel,
+                                        cfg.chatterboxVoices, cfg.dataDir, cfg.chatterboxEnv, cfg.chatterboxPort, threads});
     Writer writer(cfg.writerServer, cfg.writerModel);
     const LibraryConfig lib{cfg.jellyfinDb, cfg.mediaFrom, cfg.mediaTo};
     Clap clap(cfg.clapDir, threads);
@@ -312,8 +397,26 @@ int serve(const Config& cfg) {
         return true;
     };
     const fs::path cache = fs::path(cfg.dataDir) / "cache";
+    const fs::path previewCache = cache / "previews";
     std::error_code ec;
-    fs::create_directories(cache, ec);
+    fs::create_directories(previewCache, ec);
+    std::cerr << "Voices: " << (natural.configured() ? "Chatterbox on the graphics card (" + cfg.chatterboxModel + ")"
+                                                     : std::string("Kokoro (Chatterbox isn't set up)"))
+              << "\n";
+
+    // Where a Chatterbox line is kept: the picker's previews in their own folder (never pruned), the rest in the
+    // cache. The key has the voice's version and kNaturalSound, so remade voices and changed moods start afresh.
+    const auto naturalFile = [&](const ChatterboxVoice& v, const std::string& mood, const std::string& text) {
+        const std::string key = "cb" + std::to_string(kNaturalSound) + "|" + v.id + "|" + mood + "|" +
+                                std::to_string(v.v) + "|" + text;
+        return (text == sampleText(mood, v.name) ? previewCache : cache) / (fnvHex(key) + ".wav");
+    };
+    const auto naturalVoice = [&](const std::string& id) -> std::optional<ChatterboxVoice> {
+        if (!natural.configured()) return std::nullopt;
+        for (const auto& v : natural.voices())
+            if (v.id == id) return v;
+        return std::nullopt;
+    };
 
     // A voice's version: when the model changes, lines saved in the old one aren't used.
     const auto voiceVersion = [&]() -> long long {
@@ -332,6 +435,10 @@ int serve(const Config& cfg) {
         std::string html = "<!doctype html><meta charset=utf-8><title>Finstack Sidecar</title>"
                            "<body style='font-family:sans-serif;background:#0b0d14;color:#eee;padding:24px'>"
                            "<h1>Finstack Sidecar</h1><p>Voices: ";
+        if (natural.configured())
+            html += std::string("Chatterbox on the graphics card, ") +
+                    (natural.loaded() ? "loaded" : natural.loading() ? "loading" : "ready") +
+                    (natural.problem().empty() ? "" : " (" + natural.problem() + ")") + "; Kokoro as the fallback, ";
         html += voice.available() ? (voice.loaded() ? "loaded" : "ready") : ("not ready (" + voice.problem() + ")");
         html += "</p><p>DJ lines: ";
         html += writer.configured() ? (writer.running() ? "running" : "ready") : "the phone's own lines";
@@ -339,21 +446,42 @@ int serve(const Config& cfg) {
         res.set_content(html, "text/html; charset=utf-8");
     });
     http.Get("/health", [&](const httplib::Request&, httplib::Response& res) {
-        Json j{{"ok", true}, {"loaded", voice.loaded()}, {"voices", voice.available()}, {"voiceProblem", voice.problem()},
+        const bool nat = natural.configured();
+        Json j{{"ok", true}, {"engine", nat ? "chatterbox" : "kokoro"}, {"loaded", nat ? natural.loaded() : voice.loaded()},
+               {"loading", nat && natural.loading()}, {"voices", nat || voice.available()},
+               {"voiceProblem", nat ? natural.problem() : voice.problem()}, {"kokoroLoaded", voice.loaded()},
                {"writer", writer.configured()}, {"writerRunning", writer.running()}};
         res.set_content(j.dump(), "application/json");
     });
+    // The voices, and what each says in the picker (the core uses these lines, so the previews made ahead match).
+    // v changes when a voice does, so the phone drops lines it kept from before.
     http.Get("/voices", [&](const httplib::Request&, httplib::Response& res) {
         Json list = Json::array();
-        const long long v = voiceVersion();
-        if (voice.available())
-            for (const auto& x : kokoroVoices()) list.push_back({{"id", x.id}, {"name", x.name}, {"v", v}});
-        res.set_content(Json{{"voices", list}}.dump(), "application/json");
+        std::string engine = "kokoro";
+        if (natural.configured()) {
+            engine = "chatterbox";
+            for (const auto& x : natural.voices())
+                list.push_back({{"id", x.id}, {"name", x.name}, {"v", x.v * 100 + kNaturalSound}, {"engine", engine}});
+        } else if (voice.available()) {
+            const long long v = voiceVersion();
+            for (const auto& x : kokoroVoices()) list.push_back({{"id", x.id}, {"name", x.name}, {"v", v}, {"engine", engine}});
+        }
+        Json samples = Json::object();
+        for (const char* m : kMoods) samples[m] = sampleText(m, "{N}");
+        res.set_content(Json{{"voices", list}, {"samples", samples}, {"engine", engine}}.dump(), "application/json");
     });
+    // The picker opened or the DJ is about to talk: the voice loads now (in the background), so the first line
+    // doesn't wait. Counts as use, so the model stays loaded while the DJ is on.
     http.Post("/warm", [&](const httplib::Request&, httplib::Response& res) {
+        if (natural.configured()) {
+            const bool was = natural.loaded();
+            natural.warm();
+            res.set_content(Json{{"ok", true}, {"loaded", was}, {"engine", "chatterbox"}}.dump(), "application/json");
+            return;
+        }
         const bool was = voice.loaded();
         std::thread([&voice] { voice.warm(); }).detach();
-        res.set_content(Json{{"ok", true}, {"loaded", was}}.dump(), "application/json");
+        res.set_content(Json{{"ok", true}, {"loaded", was}, {"engine", "kokoro"}}.dump(), "application/json");
     });
     http.Post("/speak", [&](const httplib::Request& req, httplib::Response& res) {
         Json body;
@@ -364,7 +492,7 @@ int serve(const Config& cfg) {
             return;
         }
         std::string text = body.value("text", std::string());
-        const std::string voiceId = body.value("voice", std::string("heart"));
+        std::string voiceId = body.value("voice", std::string("heart"));
         const std::string mood = body.value("mood", std::string("normal"));
         const MoodSound sound = moodSound(mood);
         if (text.empty()) {
@@ -372,6 +500,40 @@ int serve(const Config& cfg) {
             return;
         }
         if (text.size() > 900) text.resize(900);
+        // The natural voice: from the disk when it was said before (the previews always are), else made on the
+        // graphics card, waiting up to a minute for the model to load. When it can't (the card busy or full, the
+        // model missing), Kokoro says it in the voice of the same name, and the answer says so (X-Voice-Fallback),
+        // so the phone doesn't keep it as the real thing.
+        if (const auto nv = naturalVoice(voiceId)) {
+            const fs::path file = naturalFile(*nv, mood, text);
+            res.set_header("X-Voice-Engine", "chatterbox");
+            if (std::error_code e; fs::exists(file, e)) {
+                fs::last_write_time(file, fs::file_time_type::clock::now(), e);
+                res.set_content(readFile(file), "audio/wav");
+                return;
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            auto samples = natural.say(text, voiceId, sound.natural, std::chrono::seconds(60));
+            if (!samples.empty()) {
+                audio::normalize(samples, Chatterbox::kRate, sound.lufs);
+                const std::string wav = audio::wav(samples, Chatterbox::kRate);
+                writeAtomically(file, wav);
+                if (file.parent_path() == cache) pruneCache(cache);
+                const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+                std::cerr << "speak: " << text.size() << " chars as " << voiceId << " (" << mood << ", Chatterbox) in " << ms
+                          << " ms (" << samples.size() / Chatterbox::kRate << " s)\n";
+                res.set_content(wav, "audio/wav");
+                return;
+            }
+            std::cerr << "speak: Chatterbox couldn't (" << natural.problem() << "): Kokoro says it\n";
+            res.set_header("X-Voice-Engine", "kokoro");
+            res.set_header("X-Voice-Fallback", "kokoro");
+            text = withoutTags(text);
+            if (voiceId == "default") voiceId = "heart";
+        } else {
+            res.set_header("X-Voice-Engine", "kokoro");
+            text = withoutTags(text);
+        }
         if (!voice.available()) {
             res.status = 503;
             res.set_content(voice.problem(), "text/plain");
@@ -391,12 +553,11 @@ int serve(const Config& cfg) {
             return;
         }
         const std::string wav = audio::wav(samples, VoiceEngine::kRate);
-        {
-            std::ofstream out(file, std::ios::binary);
-            out.write(wav.data(), static_cast<std::streamsize>(wav.size()));
-        }
+        writeAtomically(file, wav);
+        pruneCache(cache);
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-        std::cerr << "speak: " << text.size() << " chars in " << ms << " ms (" << samples.size() / VoiceEngine::kRate << " s)\n";
+        std::cerr << "speak: " << text.size() << " chars as " << voiceId << " (" << mood << ", Kokoro) in " << ms << " ms ("
+                  << samples.size() / VoiceEngine::kRate << " s)\n";
         res.set_content(wav, "audio/wav");
     });
     http.Post("/dj/write", [&](const httplib::Request& req, httplib::Response& res) {
@@ -508,6 +669,7 @@ int serve(const Config& cfg) {
         while (running) {
             for (int i = 0; i < 30 && running; i++) std::this_thread::sleep_for(std::chrono::seconds(1));
             voice.unloadIfIdle(std::chrono::minutes(10));
+            natural.stopIfIdle(std::chrono::minutes(10));
             writer.stopIfIdle(std::chrono::minutes(8));
             separator.unloadIfIdle(std::chrono::minutes(5));
             if (!sound.indexing()) clap.unloadIfIdle(std::chrono::minutes(10));
@@ -531,9 +693,51 @@ int serve(const Config& cfg) {
         std::cerr << "Stopping\n";
         http.stop();
     }).detach();
+    // Every voice's preview in every mood, made ahead so picking a voice plays at once: a minute after starting, then
+    // whenever one is missing (a new clip, a changed mood). The model isn't loaded just for this more than once an
+    // hour, and never while a game runs; DJ lines go first, and while the model is loaded anyway (the DJ is on)
+    // whatever is missing is made then.
+    std::thread previews([&] {
+        setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);
+        auto lastTry = std::chrono::steady_clock::now() - std::chrono::hours(2);
+        for (int i = 0; i < 60 && running; i++) std::this_thread::sleep_for(std::chrono::seconds(1));
+        while (running) {
+            if (natural.configured()) {
+                std::vector<std::tuple<std::string, std::string, std::string, fs::path>> missing;
+                for (const auto& v : natural.voices())
+                    for (const char* m : kMoods) {
+                        const std::string text = sampleText(m, v.name);
+                        const fs::path file = naturalFile(v, m, text);
+                        if (std::error_code e; !fs::exists(file, e)) missing.emplace_back(v.id, m, text, file);
+                    }
+                const bool hot = natural.loaded();
+                if (!missing.empty() && (hot || std::chrono::steady_clock::now() - lastTry > std::chrono::hours(1)) &&
+                    gameRunning().empty()) {
+                    lastTry = std::chrono::steady_clock::now();
+                    const auto t0 = std::chrono::steady_clock::now();
+                    size_t made = 0;
+                    for (const auto& [id, mood, text, file] : missing) {
+                        if (!running || !gameRunning().empty()) break;
+                        auto s = natural.say(text, id, moodSound(mood).natural, std::chrono::seconds(180), true);
+                        if (s.empty()) break;
+                        audio::normalize(s, Chatterbox::kRate, moodSound(mood).lufs);
+                        writeAtomically(file, audio::wav(s, Chatterbox::kRate));
+                        made++;
+                    }
+                    const auto sec = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0).count();
+                    std::cerr << "previews: made " << made << " of " << missing.size() << " in " << sec << " s"
+                              << (made < missing.size() && !natural.problem().empty() ? " (" + natural.problem() + ")" : "")
+                              << "\n";
+                }
+            }
+            for (int i = 0; i < 60 && running; i++) std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    });
     std::cerr << "Finstack Sidecar on http://" << cfg.host << ":" << cfg.port << " (" << threads << " threads)\n";
     const bool ok = http.listen(cfg.host, cfg.port);
     running = false;
+    natural.close();
+    previews.join();
     sound.stop();
     janitor.join();
     if (indexer.joinable()) indexer.join();

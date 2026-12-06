@@ -1,6 +1,7 @@
 // The Sidecar's HTTP server: the old companion's addresses (docs/sidecar.md), so the phone works unchanged.
 #pragma once
 
+#include <map>
 #include <string>
 
 namespace sidecar {
@@ -21,6 +22,14 @@ struct Config {
     std::string mediaFrom = "/media/";  // song paths as Jellyfin has them...
     std::string mediaTo;        // ...and where that folder is on this PC ("" = the same)
     std::string indexAt = "05:30";  // when new songs are mapped each night ("" = never)
+    // The natural voices: Chatterbox Turbo on the graphics card (Kokoro stays the fallback). Off when the files aren't
+    // there.
+    std::string chatterboxPython;  // a python with PyTorch and the chatterbox package (the old companion's venv)
+    std::string chatterboxWorker;  // worker.py (default <dataDir>/chatterbox/worker.py)
+    std::string chatterboxModel;   // Chatterbox Turbo's folder of model files
+    std::string chatterboxVoices;  // the narrators' clips, one per voice (default <dataDir>/voices)
+    std::map<std::string, std::string> chatterboxEnv;  // for the worker, e.g. HSA_OVERRIDE_GFX_VERSION
+    int chatterboxPort = 8099;
 };
 
 // Serves until the process is stopped. Returns non-zero when it couldn't listen.
