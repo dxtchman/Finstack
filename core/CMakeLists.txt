@@ -56,6 +56,8 @@ configure_file(include/finstack/version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/gene
 # ---- the core
 add_library(finstack_core STATIC
     src/c_api.cpp
+    src/connect.cpp
+    src/connect_commands.cpp
     src/core.cpp
     src/database.cpp
     src/http.cpp

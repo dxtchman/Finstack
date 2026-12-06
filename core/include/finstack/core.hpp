@@ -15,6 +15,7 @@
 #include "finstack/model.hpp"
 #include "finstack/music.hpp"
 #include "finstack/secrets.hpp"
+#include "finstack/socket.hpp"
 #include "finstack/stream.hpp"
 #include "finstack/video.hpp"
 
@@ -23,6 +24,7 @@ namespace finstack {
 namespace sonic {
 class SoundMap;
 }
+class Connect;
 
 struct CoreConfig {
     std::string dataDir;      // ":memory:" for an in-memory database
@@ -51,6 +53,8 @@ public:
     void setSecrets(std::unique_ptr<SecretStore> secrets);
     // The host's ranged reads for the players; replaces the built-in ones (files, and HTTP on desktops).
     void setStreams(std::unique_ptr<StreamTransport> streams);
+    // The host's WebSockets (remote control); replaces the built-in ones. nullptr goes back to them.
+    void setSockets(std::unique_ptr<SocketTransport> sockets);
 
     // Where events go (player progress, track changes...): a type and JSON. Called on core threads.
     using EventSink = std::function<void(const std::string& type, const std::string& json)>;
@@ -74,11 +78,23 @@ public:
     Database& database() { return *db_; }
 
 private:
+    friend class Connect;
     using Handler = std::function<Json(const Json&)>;
     void registerCommands();
     void registerMediaCommands();
     void registerMusicCommands();
     void registerVideoCommands();
+    void registerConnectCommands();
+    // Connect: this device as the list shows it (what plays here), whether anything plays, what another device
+    // asked of this one (a socket's Playstate, Play or GeneralCommand), and carrying playback over.
+    Json selfDevice();
+    bool playingHere();
+    void applyRemote(const std::string& accountId, const std::string& type, const Json& data);
+    Json playHere(const std::string& accountId, const std::string& sessionId);
+    Json playThere(const std::string& accountId, const std::string& sessionId);
+    std::shared_ptr<SocketTransport> socketTransport();
+    MusicPlayer* musicPlayerIfAny();
+    VideoPlayer* videoPlayerIfAny();
     MusicPlayer& musicPlayer();
     std::atomic<bool> metered_{false};  // the phone is on mobile data
     VideoPlayer& videoPlayer();
@@ -122,6 +138,7 @@ private:
     std::unique_ptr<HttpTransport> http_;
     std::unique_ptr<SecretStore> secrets_;
     std::shared_ptr<StreamTransport> streams_;
+    std::shared_ptr<SocketTransport> sockets_;
     EventSink eventSink_;
     std::mutex eventMutex_;
     std::mutex setupMutex_;
@@ -140,6 +157,8 @@ private:
     // Last, so they go first: their threads call back into everything above.
     std::unique_ptr<MusicPlayer> musicPlayer_;
     std::unique_ptr<VideoPlayer> videoPlayer_;
+    // After the players, so it goes before them: its thread drives them.
+    std::unique_ptr<Connect> connect_;
 };
 
 Json toJson(const ServerInfo& s);

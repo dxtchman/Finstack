@@ -6,6 +6,7 @@
 #include <map>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <optional>
@@ -209,6 +210,7 @@ struct MusicPlayer::Impl {
 
     // What the server was last told.
     std::string reportedEntry;
+    std::string reportedQueue;  // the entries of the queue the server was last sent
     bool reportedPlaying = false;
     int64_t reportedPos = 0;
     Clock::time_point lastProgress{};
@@ -595,7 +597,26 @@ struct MusicPlayer::Impl {
 
     using Job = std::function<void()>;
 
-    Job reportJob(const Played& p, PlaybackReport::Event ev, int64_t pos, bool paused) {
+    // The queue around an entry in play order, as (item id, entry id): the songs from the same server, up to 100, so
+    // another device can carry it on from there.
+    std::vector<std::pair<std::string, std::string>> queueAroundLocked(const std::string& entry,
+                                                                       const std::string& accountId) const {
+        std::vector<std::pair<std::string, std::string>> out;
+        const auto order = queue.order();
+        int at = -1;
+        for (size_t i = 0; i < order.size(); i++)
+            if (order[i]->id == entry) at = static_cast<int>(i);
+        if (at < 0) return out;
+        const int from = std::max(0, at - 10), to = std::min(static_cast<int>(order.size()), at + 90);
+        for (int i = from; i < to; i++) {
+            const Json& s = order[static_cast<size_t>(i)]->song;
+            if (str(s, "accountId") != accountId || s.contains("streamUrl") || str(s, "id").empty()) continue;
+            out.emplace_back(str(s, "id"), order[static_cast<size_t>(i)]->id);
+        }
+        return out;
+    }
+
+    Job reportJob(const std::string& entry, const Played& p, PlaybackReport::Event ev, int64_t pos, bool paused) {
         PlaybackReport r;
         r.event = ev;
         r.itemId = p.itemId;
@@ -605,6 +626,20 @@ struct MusicPlayer::Impl {
         r.positionMs = pos;
         r.paused = paused;
         r.audioOnly = true;
+        if (ev != PlaybackReport::Event::Stop) {
+            r.volume = static_cast<int>(std::lround(std::clamp(settings.volume, 0.f, 1.f) * 100));
+            r.entryId = entry;
+            r.shuffle = queue.shuffle();
+            r.repeat = repeatId(queue.repeat());
+            // The queue goes with the start of each song and whenever it changed since.
+            auto around = queueAroundLocked(entry, p.accountId);
+            std::string sig;
+            for (const auto& q : around) sig += q.second + ",";
+            if (ev == PlaybackReport::Event::Start || sig != reportedQueue) {
+                reportedQueue = sig;
+                r.queue = std::move(around);
+            }
+        }
         const std::string accountId = p.accountId;
         return [this, accountId, r] {
             try {
@@ -763,7 +798,7 @@ struct MusicPlayer::Impl {
                 const auto it = sessions.find(reportedEntry);
                 if (it != sessions.end()) {
                     const bool done = finished.count(reportedEntry) > 0;
-                    jobs.push_back(reportJob(it->second, PlaybackReport::Event::Stop,
+                    jobs.push_back(reportJob(it->first, it->second, PlaybackReport::Event::Stop,
                                              done && it->second.runtimeMs > 0 ? it->second.runtimeMs : reportedPos,
                                              false));
                     if (host.listened) {
@@ -800,7 +835,7 @@ struct MusicPlayer::Impl {
                     reportedPlaying = true;
                     reportedPos = s.positionMs;
                     lastProgress = now;
-                    jobs.push_back(reportJob(it->second, PlaybackReport::Event::Start, s.positionMs, false));
+                    jobs.push_back(reportJob(it->first, it->second, PlaybackReport::Event::Start, s.positionMs, false));
                 }
             }
         } else if (!reportedEntry.empty()) {
@@ -809,12 +844,12 @@ struct MusicPlayer::Impl {
                 if (s.playing != reportedPlaying) {
                     reportedPlaying = s.playing;
                     lastProgress = now;
-                    jobs.push_back(reportJob(it->second,
+                    jobs.push_back(reportJob(it->first, it->second,
                                              s.playing ? PlaybackReport::Event::Unpause : PlaybackReport::Event::Pause,
                                              s.positionMs, !s.playing));
                 } else if (s.playing && now - lastProgress >= std::chrono::seconds(10)) {
                     lastProgress = now;
-                    jobs.push_back(reportJob(it->second, PlaybackReport::Event::Progress, s.positionMs, false));
+                    jobs.push_back(reportJob(it->first, it->second, PlaybackReport::Event::Progress, s.positionMs, false));
                 }
             }
             reportedPos = s.positionMs;
@@ -940,14 +975,15 @@ void MusicPlayer::restore(const Json& saved) {
     impl_->resumeAt = saved.is_object() ? saved.value("positionMs", int64_t{0}) : 0;
 }
 
-void MusicPlayer::play(std::vector<Json> songs, int start, bool shuffle) {
+void MusicPlayer::play(std::vector<Json> songs, int start, bool shuffle, int64_t startMs) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
     i.queue.set(std::move(songs), start, shuffle);
     i.arrangeLocked();
     i.radioFor.clear();
-    i.startCurrentLocked(0);
-    i.saveLocked(0);
+    startMs = std::max<int64_t>(0, startMs);
+    i.startCurrentLocked(startMs);
+    i.saveLocked(startMs);
     i.emitQueue();
     i.emitState();
 }
@@ -1236,7 +1272,7 @@ MusicPlayer::MusicPlayer(MusicHost, const std::string&) {
 MusicPlayer::~MusicPlayer() = default;
 bool MusicPlayer::available() { return false; }
 void MusicPlayer::restore(const Json&) {}
-void MusicPlayer::play(std::vector<Json>, int, bool) {}
+void MusicPlayer::play(std::vector<Json>, int, bool, int64_t) {}
 void MusicPlayer::pause() {}
 void MusicPlayer::resume() {}
 void MusicPlayer::toggle() {}

@@ -820,6 +820,18 @@ public:
                   {"PlayMethod", playMethodId(rep.method)}};
         if (rep.audioIndex >= 0) body["AudioStreamIndex"] = rep.audioIndex;
         if (!rep.audioOnly) body["SubtitleStreamIndex"] = rep.subtitleIndex;
+        if (rep.volume >= 0) body["VolumeLevel"] = rep.volume;
+        // The queue, so another device can carry it on (the server keeps the last one it was sent).
+        if (!rep.entryId.empty()) body["PlaylistItemId"] = rep.entryId;
+        if (!rep.queue.empty()) {
+            Json queue = Json::array();
+            for (const auto& [item, entry] : rep.queue) queue.push_back(Json{{"Id", item}, {"PlaylistItemId", entry}});
+            body["NowPlayingQueue"] = queue;
+        }
+        if (!rep.repeat.empty()) {
+            body["RepeatMode"] = rep.repeat == "one" ? "RepeatOne" : rep.repeat == "all" ? "RepeatAll" : "RepeatNone";
+            body["PlaybackOrder"] = rep.shuffle ? "Shuffle" : "Default";
+        }
         switch (rep.event) {
         case PlaybackReport::Event::Pause: body["EventName"] = "Pause"; break;
         case PlaybackReport::Event::Unpause: body["EventName"] = "Unpause"; break;
@@ -831,7 +843,130 @@ public:
         check(r, "the playback report");
     }
 
+    // ---------------------------------------------------------------- other devices (Connect)
+
+    std::vector<RemoteSession> sessions(const Session& session) override {
+        HttpResponse r = send(session, "GET", "/Sessions", "", 8000);
+        check(r, "the list of devices");
+        return parseSessions(session, parseBody(r, "the list of devices"));
+    }
+
+    std::vector<RemoteSession> parseSessions(const Session& session, const Json& list) override {
+        std::vector<RemoteSession> out;
+        if (!list.is_array()) return out;
+        for (const Json& s : list) {
+            if (!s.is_object() || str(s, "Id").empty()) continue;
+            // Only this user's (an administrator is sent everyone's), and not this app itself.
+            bool mine = lower(str(s, "UserId")) == lower(session.userId);
+            for (const Json& u : arrayAt(s, "AdditionalUsers")) mine = mine || lower(str(u, "UserId")) == lower(session.userId);
+            if (!mine || str(s, "DeviceId") == id_.deviceId) continue;
+            RemoteSession d = parseSession(session, s);
+            // An app that neither plays anything nor takes commands is of no use here.
+            if (!d.canControl && !d.nowPlaying) continue;
+            out.push_back(std::move(d));
+        }
+        return out;
+    }
+
+    void sessionCommand(const Session& session, const std::string& sessionId, const std::string& command,
+                        int64_t positionMs) override {
+        static const std::pair<const char*, const char*> kNames[] = {
+            {"pause", "Pause"}, {"resume", "Unpause"},       {"toggle", "PlayPause"}, {"next", "NextTrack"},
+            {"previous", "PreviousTrack"}, {"stop", "Stop"}, {"seek", "Seek"}};
+        const char* name = nullptr;
+        for (const auto& [ours, theirs] : kNames)
+            if (command == ours) name = theirs;
+        if (!name) throw Error(ErrorCode::InvalidArgument, "Unknown command \"" + command + "\"");
+        std::string path = "/Sessions/" + urlEncode(sessionId) + "/Playing/" + name;
+        if (command == "seek") path += Query().add("seekPositionTicks", msToTicks(std::max<int64_t>(0, positionMs))).str();
+        HttpResponse r = send(session, "POST", path, "", 8000);
+        check(r, "the command");
+    }
+
+    void sessionPlay(const Session& session, const std::string& sessionId, const std::vector<std::string>& itemIds,
+                     int startIndex, int64_t startMs) override {
+        if (itemIds.empty()) throw Error(ErrorCode::InvalidArgument, "Nothing to play");
+        Query q;
+        q.add("playCommand", "PlayNow").add("itemIds", join(itemIds, ","));
+        if (startIndex > 0) q.add("startIndex", startIndex);
+        if (startMs > 0) q.add("startPositionTicks", msToTicks(startMs));
+        HttpResponse r = send(session, "POST", "/Sessions/" + urlEncode(sessionId) + "/Playing" + q.str(), "", 8000);
+        check(r, "playing it there");
+    }
+
+    void reportCapabilities(const Session& session) override {
+        Json body{{"PlayableMediaTypes", Json::array({"Audio", "Video"})},
+                  {"SupportedCommands", Json::array({"PlayState", "Play", "PlayNext", "SetVolume", "VolumeUp",
+                                                     "VolumeDown", "SetShuffleQueue", "SetRepeatMode"})},
+                  {"SupportsMediaControl", true},
+                  {"SupportsPersistentIdentifier", true}};
+        HttpResponse r = send(session, "POST", "/Sessions/Capabilities/Full", body.dump(), 8000);
+        // An older server that doesn't know a command's name refuses the lot: the playing ones are what matter.
+        if (r.status == 400) {
+            body["SupportedCommands"] = Json::array();
+            r = send(session, "POST", "/Sessions/Capabilities/Full", body.dump(), 8000);
+        }
+        check(r, "telling the server what this app can do");
+    }
+
+    std::string socketUrl(const Session& session) override {
+        std::string base = session.server.url;
+        if (base.rfind("https://", 0) == 0) base = "wss://" + base.substr(8);
+        else if (base.rfind("http://", 0) == 0) base = "ws://" + base.substr(7);
+        else return {};
+        const char* path = session.server.kind == ServerKind::Emby ? "/embywebsocket" : "/socket";
+        return joinUrl(base, path + Query().add("api_key", session.token).add("deviceId", id_.deviceId).str());
+    }
+
+    Headers socketHeaders(const Session& session) override { return authHeaders(session.server.kind, session.token); }
+
 private:
+    RemoteSession parseSession(const Session& session, const Json& s) {
+        RemoteSession d;
+        d.id = str(s, "Id");
+        d.deviceId = str(s, "DeviceId");
+        d.deviceName = str(s, "DeviceName");
+        d.client = str(s, "Client");
+        d.clientVersion = str(s, "ApplicationVersion");
+        d.canControl = flag(s, "SupportsRemoteControl");
+        for (const Json& t : arrayAt(s, "PlayableMediaTypes")) {
+            if (!t.is_string()) continue;
+            d.canPlayAudio = d.canPlayAudio || t.get<std::string>() == "Audio";
+            d.canPlayVideo = d.canPlayVideo || t.get<std::string>() == "Video";
+        }
+        d.lastActive = str(s, "LastActivityDate");
+        const Json& np = objectAt(s, "NowPlayingItem");
+        if (!str(np, "Id").empty()) d.nowPlaying = parseItem(session, np);
+        const Json& ps = objectAt(s, "PlayState");
+        d.paused = flag(ps, "IsPaused");
+        d.positionMs = ticksToMs(num(ps, "PositionTicks"));
+        d.positionAt = str(s, "LastPlaybackCheckIn");
+        d.volume = static_cast<int>(num(ps, "VolumeLevel", -1));
+        d.shuffle = str(ps, "PlaybackOrder") == "Shuffle" || str(ps, "ShuffleMode") == "Shuffle";
+        const std::string repeat = str(ps, "RepeatMode");
+        d.repeat = repeat == "RepeatAll" ? "all" : repeat == "RepeatOne" ? "one" : "off";
+        // Where it is in its queue: by its entry, else by the item.
+        const std::string entry = str(s, "PlaylistItemId");
+        for (const Json& q : arrayAt(s, "NowPlayingQueue")) {
+            if (str(q, "Id").empty()) continue;
+            if (!entry.empty() && str(q, "PlaylistItemId") == entry) d.queueIndex = static_cast<int>(d.queue.size());
+            d.queue.push_back(str(q, "Id"));
+        }
+        if (d.nowPlaying) {
+            if (d.queueIndex < 0)
+                for (size_t i = 0; i < d.queue.size(); i++)
+                    if (d.queue[i] == d.nowPlaying->id) {
+                        d.queueIndex = static_cast<int>(i);
+                        break;
+                    }
+            if (d.queueIndex < 0) {
+                d.queue = {d.nowPlaying->id};
+                d.queueIndex = 0;
+            }
+        }
+        return d;
+    }
+
     // MediaBrowser Client="Finstack", Device="...", DeviceId="...", Version="...", Token="..."
     // Values are URL-encoded, which Jellyfin and Emby decode, so names with quotes or commas are safe.
     std::string authorization(const std::string& token) const {

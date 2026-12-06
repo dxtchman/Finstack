@@ -129,6 +129,25 @@ public:
     virtual std::optional<PlaybackInfo> directAudio(const Session& session, const std::string& itemId);
     // Failures are the caller's to ignore: a lost report must never stop playback.
     virtual void report(const Session& session, const PlaybackReport& report);
+
+    // ---------------------------------------------------------------- other devices (Connect)
+
+    // The user's other apps the server has seen lately (this device left out), with what each is playing.
+    virtual std::vector<RemoteSession> sessions(const Session& session);
+    // The same, read from the server's own list as its socket sends it.
+    virtual std::vector<RemoteSession> parseSessions(const Session& session, const Json& list);
+    // Tells another app what to do: "pause", "resume", "toggle", "next", "previous", "stop", or "seek" to positionMs.
+    virtual void sessionCommand(const Session& session, const std::string& sessionId, const std::string& command,
+                                int64_t positionMs);
+    // Has another app play these items, from startIndex at startMs.
+    virtual void sessionPlay(const Session& session, const std::string& sessionId,
+                             const std::vector<std::string>& itemIds, int startIndex, int64_t startMs);
+    // Tells the server this app takes commands (and what it plays), so other devices list it as one to control.
+    virtual void reportCapabilities(const Session& session);
+    // The server's socket for this app (remote commands, the live list of sessions); "" when it has none.
+    virtual std::string socketUrl(const Session& session);
+    // What signs in the socket's opening request.
+    virtual Headers socketHeaders(const Session& session);
 };
 
 // Picks the tab for a Jellyfin/Emby library from its collection type and name. Mixed libraries whose names say

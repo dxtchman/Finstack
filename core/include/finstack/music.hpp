@@ -304,7 +304,8 @@ public:
     // Brings back the queue saved before the app last closed (paused, where it was).
     void restore(const Json& saved);
 
-    void play(std::vector<Json> songs, int start, bool shuffle);
+    // startMs: where in the first song to begin.
+    void play(std::vector<Json> songs, int start, bool shuffle, int64_t startMs = 0);
     void pause();
     void resume();
     void toggle();

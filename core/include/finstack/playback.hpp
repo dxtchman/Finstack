@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "finstack/http.hpp"
@@ -59,6 +61,35 @@ struct PlaybackReport {
     int audioIndex = -1;
     int subtitleIndex = -1;
     bool audioOnly = false;        // music
+    int volume = -1;               // 0..100; -1 when not told
+    // What plays after it (music): the queue around it in play order as (item id, entry id), and its own entry.
+    // Sent when it changes, so another device can carry the queue on; empty when unchanged or not known.
+    std::vector<std::pair<std::string, std::string>> queue;
+    std::string entryId;
+    bool shuffle = false;
+    std::string repeat;            // "off", "all", "one"; "" when not told
+};
+
+// Another app signed in as this user (a PC, a TV, a browser tab), as the server's list of sessions has it.
+struct RemoteSession {
+    std::string id;                // the server's id for the session: what commands are sent to
+    std::string deviceId;
+    std::string deviceName;        // "Andy's PC"
+    std::string client;            // "Finstack", "Jellyfin Web", ...
+    std::string clientVersion;
+    bool canControl = false;       // it takes play, pause, next, seek and "play these" from here
+    bool canPlayAudio = false;     // it can be sent music
+    bool canPlayVideo = false;
+    std::string lastActive;        // ISO 8601
+    std::optional<MediaItem> nowPlaying;
+    bool paused = false;
+    int64_t positionMs = 0;        // where it was at positionAt
+    std::string positionAt;        // ISO 8601: its last report of playback ("" when unknown)
+    int volume = -1;               // 0..100
+    bool shuffle = false;
+    std::string repeat;            // "off", "all", "one"
+    std::vector<std::string> queue;  // item ids in the order they play (often just what's playing)
+    int queueIndex = -1;           // the one playing, in queue
 };
 
 Json toJson(const PlaybackInfo& p);

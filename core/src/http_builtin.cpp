@@ -1,5 +1,6 @@
-// The desktop HTTP client: cpp-httplib with OpenSSL. Phones and the web use the host's own HTTP instead.
+// The desktop HTTP client and WebSockets: cpp-httplib with OpenSSL. Phones and the web use the host's own instead.
 #include "finstack/http.hpp"
+#include "finstack/socket.hpp"
 
 #ifdef FINSTACK_HAS_HTTPLIB
 
@@ -12,7 +13,10 @@
 #include "finstack/url.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <mutex>
+#include <thread>
 
 namespace finstack {
 namespace {
@@ -77,9 +81,100 @@ public:
     }
 };
 
+// A WebSocket on a thread of its own: it connects, then reads (waking each second to see whether it should stop),
+// handing each text message to the handler.
+class HttplibSocket : public Socket {
+public:
+    HttplibSocket(std::string url, const Headers& headers, SocketHandler handler)
+        : url_(std::move(url)), handler_(std::move(handler)) {
+        for (const auto& [k, v] : headers) headers_.emplace(k, v);
+        thread_ = std::thread([this] { run(); });
+    }
+
+    ~HttplibSocket() override {
+        stop_ = true;
+        if (thread_.joinable()) thread_.join();
+    }
+
+    bool send(const std::string& text) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return open_ && client_ && client_->send(text);
+    }
+
+private:
+    void run() {
+        std::unique_ptr<httplib::ws::WebSocketClient> client;
+        try {
+            client = std::make_unique<httplib::ws::WebSocketClient>(url_, headers_);
+        } catch (const std::exception&) {
+        }
+        if (!client || !client->is_valid()) {
+            if (!stop_) handler_(SocketEvent::Closed, "Not a socket address: " + url_);
+            return;
+        }
+        client->set_connection_timeout(8, 0);
+        client->set_read_timeout(10, 0);  // the handshakes; reads wake each second once it's open
+        client->set_write_timeout(10, 0);
+        client->set_websocket_ping_interval(30);
+        client->enable_server_certificate_verification(true);
+        if (const auto& ca = caBundleFile(); !ca.empty()) client->set_ca_cert_path(ca);
+        const auto result = client->connect();
+        if (!result) {
+            std::string why = httplib::to_string(result.error());
+            if (result.status() > 0) why = "the server answered " + std::to_string(result.status());
+            if (!stop_) handler_(SocketEvent::Closed, why);
+            return;
+        }
+        client->set_read_timeout(1, 0);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            client_ = std::move(client);
+            open_ = true;
+        }
+        if (!stop_) handler_(SocketEvent::Open, "");
+        std::string why = "closed";
+        while (!stop_) {
+            std::string message;
+            const auto r = client_->read(message);
+            if (r == httplib::ws::ReadResult::Timeout || r == httplib::ws::ReadResult::Binary) continue;
+            if (r == httplib::ws::ReadResult::Text) {
+                if (!stop_) handler_(SocketEvent::Text, message);
+                continue;
+            }
+            why = client_->close_reason().empty() ? "the connection dropped" : client_->close_reason();
+            break;
+        }
+        std::unique_ptr<httplib::ws::WebSocketClient> done;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            open_ = false;
+            done = std::move(client_);
+        }
+        done.reset();  // says goodbye to the server when it's still there
+        if (!stop_) handler_(SocketEvent::Closed, why);
+    }
+
+    std::string url_;
+    httplib::Headers headers_;
+    SocketHandler handler_;
+    std::atomic<bool> stop_{false};
+    std::mutex mutex_;  // guards client_ and open_ against send()
+    std::unique_ptr<httplib::ws::WebSocketClient> client_;
+    bool open_ = false;
+    std::thread thread_;
+};
+
+class HttplibSockets : public SocketTransport {
+public:
+    std::unique_ptr<Socket> open(const std::string& url, const Headers& headers, SocketHandler handler) override {
+        return std::make_unique<HttplibSocket>(url, headers, std::move(handler));
+    }
+};
+
 } // namespace
 
 std::unique_ptr<HttpTransport> makeBuiltinTransport() { return std::make_unique<HttplibTransport>(); }
+std::unique_ptr<SocketTransport> makeBuiltinSocketTransport() { return std::make_unique<HttplibSockets>(); }
 
 } // namespace finstack
 
@@ -87,6 +182,7 @@ std::unique_ptr<HttpTransport> makeBuiltinTransport() { return std::make_unique<
 
 namespace finstack {
 std::unique_ptr<HttpTransport> makeBuiltinTransport() { return nullptr; }
+std::unique_ptr<SocketTransport> makeBuiltinSocketTransport() { return nullptr; }
 } // namespace finstack
 
 #endif

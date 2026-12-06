@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <optional>
 
 #include "finstack/core.hpp"
@@ -21,6 +22,11 @@ struct fs_http_reply {
 
 struct fs_secret_reply {
     std::optional<std::string> value;
+};
+
+struct fs_socket {
+    std::mutex mutex;  // one event at a time
+    finstack::SocketHandler handler;
 };
 
 struct fs_stream_reply {
@@ -133,6 +139,42 @@ private:
     fs_stream_host h_;
 };
 
+// A WebSocket opened by the host. Closing it (the destructor) waits for the host's close(), after which the host
+// tells nothing more, so the core's side (fs_socket) can go.
+class CallbackSocket : public finstack::Socket {
+public:
+    CallbackSocket(const fs_socket_host& h, void* handle, std::unique_ptr<fs_socket> socket)
+        : h_(h), handle_(handle), socket_(std::move(socket)) {}
+    ~CallbackSocket() override {
+        if (h_.close) h_.close(h_.user, handle_);
+    }
+    bool send(const std::string& text) override { return h_.send && h_.send(h_.user, handle_, text.c_str()) != 0; }
+
+private:
+    fs_socket_host h_;
+    void* handle_;
+    std::unique_ptr<fs_socket> socket_;
+};
+
+class CallbackSockets : public finstack::SocketTransport {
+public:
+    explicit CallbackSockets(const fs_socket_host& h) : h_(h) {}
+
+    std::unique_ptr<finstack::Socket> open(const std::string& url, const finstack::Headers& headers,
+                                           finstack::SocketHandler handler) override {
+        if (!h_.open) return nullptr;
+        auto socket = std::make_unique<fs_socket>();
+        socket->handler = std::move(handler);
+        const std::string lines = finstack::joinHeaderLines(headers);
+        void* handle = h_.open(h_.user, url.c_str(), lines.c_str(), socket.get());
+        if (!handle) return nullptr;
+        return std::make_unique<CallbackSocket>(h_, handle, std::move(socket));
+    }
+
+private:
+    fs_socket_host h_;
+};
+
 } // namespace
 
 extern "C" {
@@ -220,6 +262,20 @@ void fs_stream_reply_fail(fs_stream_reply* reply, const char* error) {
 void fs_core_set_streams(fs_core* core, const fs_stream_host* host) {
     if (!core) return;
     core->core->setStreams(host ? std::make_unique<CallbackStreams>(*host) : nullptr);
+}
+
+void fs_socket_event(fs_socket* socket, int kind, const char* text) {
+    if (!socket) return;
+    const auto event = kind == FS_SOCKET_OPEN ? finstack::SocketEvent::Open
+                       : kind == FS_SOCKET_TEXT ? finstack::SocketEvent::Text
+                                                : finstack::SocketEvent::Closed;
+    std::lock_guard<std::mutex> lock(socket->mutex);
+    if (socket->handler) socket->handler(event, text ? text : "");
+}
+
+void fs_core_set_sockets(fs_core* core, const fs_socket_host* host) {
+    if (!core) return;
+    core->core->setSockets(host ? std::make_unique<CallbackSockets>(*host) : nullptr);
 }
 
 void fs_core_video_window(fs_core* core, int64_t window, int width, int height) {

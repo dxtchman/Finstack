@@ -306,5 +306,16 @@ HttpResponse Connector::companion(const Session&, const std::string&, const Head
 PlaybackInfo Connector::playbackInfo(const Session&, const PlaybackRequest&) { throw unsupported("play this"); }
 std::optional<PlaybackInfo> Connector::directAudio(const Session&, const std::string&) { return std::nullopt; }
 void Connector::report(const Session&, const PlaybackReport&) {}
+std::vector<RemoteSession> Connector::sessions(const Session&) { throw unsupported("list other devices"); }
+std::vector<RemoteSession> Connector::parseSessions(const Session&, const Json&) { return {}; }
+void Connector::sessionCommand(const Session&, const std::string&, const std::string&, int64_t) {
+    throw unsupported("control other devices");
+}
+void Connector::sessionPlay(const Session&, const std::string&, const std::vector<std::string>&, int, int64_t) {
+    throw unsupported("play on other devices");
+}
+void Connector::reportCapabilities(const Session&) {}
+std::string Connector::socketUrl(const Session&) { return {}; }
+Headers Connector::socketHeaders(const Session&) { return {}; }
 
 } // namespace finstack

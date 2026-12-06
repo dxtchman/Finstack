@@ -738,7 +738,7 @@ void Core::registerMusicCommands() {
         if (shuffle && !p.contains("start") && !p.contains("startId"))
             start = static_cast<int>(std::random_device{}() % songs.size());
         pauseVideo();  // one thing plays at a time
-        musicPlayer().play(std::move(songs), start, shuffle);
+        musicPlayer().play(std::move(songs), start, shuffle, optInt(p, "startMs", 0));
         return musicPlayer().state();
     };
     commands_["music.state"] = [this](const Json&) { return musicPlayer().state(); };
