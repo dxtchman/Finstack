@@ -1271,6 +1271,7 @@ TEST_CASE("Automix's settings: the tempo-matching limit, and the rows every app 
     CHECK(rows[4]["value"] == 4);
     CHECK(rows[4]["options"][0]["value"] == 4);
     CHECK(rows[5]["setting"] == "crossfadeSameAlbum");
+    CHECK(rows[5]["value"] == true);  // albums blend unless switched off
 
     // Automix off: just its switch, and the crossfade's own album switch once there's a crossfade.
     f.ok("music.settings.set", Json{{"automix", false}});

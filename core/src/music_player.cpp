@@ -60,7 +60,7 @@ MusicSettings MusicSettings::fromJson(const Json& j) {
     MusicSettings s;
     if (!j.is_object()) return s;
     s.crossfadeSec = std::clamp(static_cast<int>(num(j, "crossfadeSec", 0)), 0, 12);
-    s.crossfadeSameAlbum = flagOf(j, "crossfadeSameAlbum", false);
+    s.crossfadeSameAlbum = flagOf(j, "crossfadeSameAlbum", true);
     s.automix = flagOf(j, "automix", true);
     s.automixOrder = flagOf(j, "automixOrder", true);
     s.radioMode = str(j, "radioMode");

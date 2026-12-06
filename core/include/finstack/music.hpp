@@ -232,7 +232,7 @@ std::optional<MusicQueue::Repeat> repeatFromId(const std::string& id);
 // The audio settings (Profile): the sound chain, leveling, crossfade and the volume.
 struct MusicSettings {
     int crossfadeSec = 0;            // 0 = gapless, back to back
-    bool crossfadeSameAlbum = false;  // also blend songs of the same album (with Automix too; the DJ always blends)
+    bool crossfadeSameAlbum = true;   // also blend songs of the same album (with Automix too; the DJ always blends)
     bool automix = true;             // always blend, fitted to each change
     // Pick songs that mix: shuffles and radio put close tempos side by side, and in a playlist a song coming up
     // soon that blends better moves up to play next.

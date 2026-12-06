@@ -295,6 +295,16 @@ MusicPlayer& Core::musicPlayer() {
             }
             setSetting("music.automixDefault", true);
         }
+        // Blending inside albums became the default too (Andy's choice): switched on once for settings saved before,
+        // then left to the switch in the Automix options.
+        if (getSetting("music.albumBlendDefault", Json(false)) != Json(true)) {
+            Json saved = getSetting(kSettingsKey, Json::object());
+            if (saved.is_object() && !saved.empty()) {
+                saved["crossfadeSameAlbum"] = true;
+                setSetting(kSettingsKey, saved);
+            }
+            setSetting("music.albumBlendDefault", true);
+        }
         musicPlayer_->setSettings(MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())));
         musicPlayer_->restore(getSetting(kQueueKey, Json()));
     }
