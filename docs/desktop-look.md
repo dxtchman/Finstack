@@ -54,8 +54,9 @@ centred at (90 % width, 102 % height), radius 1.1 × width.
 Top to bottom, as the phone's tab layout:
 
 1. **Header** (padding 12 left, 8 right, 12 top, 8 bottom): the tab's title, large and bold, with a small ⌄ after it;
-   clicking it opens a glass menu of the tabs. On the right, round glass-card buttons, 42 px, icon 21 px: the tab's
-   **Settings** (gear) and **Refresh** (a spinner in its place while refreshing).
+   clicking it opens a glass menu of the tabs. On the right, round glass-card buttons, 42 px, icon 21 px: **Stats**
+   (a bar chart, on Music only), **Refresh** (a spinner in its place while refreshing) and the tab's **Settings**
+   (gear), far right.
 2. **Search field**: a glass card capsule (radius 22, white 6 %, border white 14 %, focused 9 % with a white border),
    a search icon on the left, a clear × when there's text. Placeholder "Search films, shows and people" on Media,
    "Search your music" on Music. Side padding 16.
@@ -70,8 +71,19 @@ Top to bottom, as the phone's tab layout:
    chosen tab full white and semibold, others white 62 %; labels 10.5 px under 24 px icons.
    Pages leave room at their bottom for these (≈ 120 px, + 72 px while the mini player shows).
 
-**Settings pages** (a tab's gear): the header keeps the title exactly where the tab's title was ("Media" stays,
-"Settings" follows it) and puts Back exactly where the gear was.
+**Settings pages** (a tab's gear) and **Stats**: the header keeps the title exactly where the tab's title was
+("Media" stays, "Settings" follows it) and puts Back far right, exactly where the gear is.
+
+**Stats** (`Stats.kt`): Week / Month / Year / All time chips (Month first), the period and how it compares, tiles
+(Minutes, Plays, Artists), the listening personality, top songs (rank, cover, plays), top artists and albums (rows of
+rounded squares), top genres (bars in the genre's colours), over time and when you listen (bars, the peak in full
+white), streaks and the biggest day; then **Your taste profile**: the first-run picks, genres and artists with their
+share, Lately, You might like (with why), through the day, what counts for and against, Left out (Allow / Unblock),
+where it was learned and how it works. For You's "Your taste profile" opens Stats at that section.
+
+**Where you were** comes back at the next start: the tab, its section and the page on top when it can be opened
+again from its ids (album, artist, playlist, genre, library, details, settings, Stats); the desktop apps keep it in
+the core setting `ui.place`.
 
 **Pages opened over the tabs** (an album, an artist, a film's details, a library, the queue): a back button (a round
 glass card, 40 px) and a bold title, over the same backdrop; the mini player stays at the bottom. Escape goes back.
@@ -101,8 +113,14 @@ letter scrubber down the right edge (`MusicLibrary.kt`, `LetterScrubber`).
 
 ## Music
 
-- **For You**: the DJ card first, then rows of mix cards (`ForYou.kt`, `MixCard`): a 2 × 2 grid of the mix's covers
-  with its name (genre mixes are gradient cards in the genre's colours); the prompt card and the Sonic Adventure card.
+- **For You**: the DJ card first (`DjCard`): one card in the theme's own `gradients.dj` colours (diagonal; under the
+  glass rim, 82 % in Glass), white text, a round headphones icon, "DJ" / "DJ is on", Start / Stop on the right, and
+  under them the ask-the-DJ box ("Describe a playlist") with Make; "Made by the DJ" follows as a row. Then rows of
+  mix cards (`ForYou.kt`, `MixCard`): a 2 × 2 grid of the mix's covers with its name (genre mixes are gradient cards
+  in the genre's colours); the Sonic Adventure card.
+- **Genres**: "Artists for you" first (a row of rounded squares with the name and why, "New set at 4 PM"), then the
+  genre tiles, each with its artist's picture tilted 22° in the bottom-right corner, partly off the tile
+  (`music.genreArtists`: a new set every four hours).
 - **Songs, Albums, Artists**: grids of square covers (adaptive, min 150 phone / ≈ 170 desktop, 12–14 across, 16
   down); under each the name (body medium) and a dim line (album: artist · year; song: artists); artists are rounded
   squares too (only the artist page's photo is round). A
@@ -130,7 +148,8 @@ letter scrubber down the right edge (`MusicLibrary.kt`, `LetterScrubber`).
 
 The phone's Profile tab: the servers and accounts (Sign out asks first, Add a server), every theme from the core's
 theme list as solid surface rows with a small preview, the one in use with a 2 px accent border (the desktop apps
-draw Glass only), the backdrop picker (live), and your name. The DJ's voice and mood are in Music's Settings page,
+draw Glass only), the backdrop picker (tiles of glass, three across, each a live preview of its backdrop with its
+name under; the chosen one is the lens with a white tick), and your name. The DJ's voice and mood are in Music's Settings page,
 as on the phone.
 
 Settings choices are a dropdown on the phone; the desktop apps use the glass menu. Season chips on a show's page are
