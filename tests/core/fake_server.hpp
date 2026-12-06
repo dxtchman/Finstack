@@ -586,8 +586,9 @@ struct FakeGitHub : firefin::HttpTransport {
     long long dropAfter = -1;          // each connection to a file fails after this many bytes
     int failOpens = 0;                 // the next file requests get no answer
     int goodOpens = -1;                // after this many file requests the rest get no answer (-1: all are answered)
-    int slowMs = 0;                    // each read of a file takes this long
-    int apiAsks = 0, checksumAsks = 0, fileOpens = 0;
+    std::atomic<int> slowMs{0};        // each read of a file takes this long
+    // Counted on the core's threads and read by the tests meanwhile.
+    std::atomic<int> apiAsks{0}, checksumAsks{0}, fileOpens{0};
     std::vector<long long> offsets;    // where each file request started
     std::vector<firefin::HttpRequest> seen;
     std::vector<firefin::Headers> fileHeaders;
