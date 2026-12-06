@@ -26,7 +26,10 @@ add_executable(firefin-mac MACOSX_BUNDLE
     Sources/Video.swift
     Sources/Connect.swift
     Sources/Updates.swift
+    update-helper.sh
 )
+# The helper that swaps a new version in as the app quits (Updates.swift), in the app's Resources.
+set_source_files_properties(update-helper.sh PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 target_compile_options(firefin-mac PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>"
     "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-swift-version 5>"

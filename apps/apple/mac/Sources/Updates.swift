@@ -217,20 +217,16 @@ final class UpdateModel: ObservableObject {
         return process.terminationStatus
     }
 
-    /// Quits; a small helper then waits for this app to be gone, moves its bundle aside, moves the new one in, opens
-    /// it and removes the old one (or puts the old one back when the new one won't move).
+    /// Quits; a small helper (update-helper.sh, in the app's Resources) then waits for this app to be gone, moves its
+    /// bundle aside, moves the new one in, removes the old one and opens the new one (or puts the old one back when
+    /// the new one won't move). It's handed over as text: the file it came from is inside the bundle being replaced.
     func restart() {
         guard ready, let new = stagedApp else { return }
-        let helper = """
-        pid="$1"; app="$2"; new="$3"; old="$app.old-$$"
-        n=0
-        while kill -0 "$pid" 2>/dev/null && [ $n -lt 150 ]; do sleep 0.2; n=$((n+1)); done
-        if mv "$app" "$old"; then
-          if mv "$new" "$app"; then rm -rf "$old"; else mv "$old" "$app"; fi
-        fi
-        rm -rf "$(dirname "$new")"
-        open "$app"
-        """
+        guard let file = Bundle.main.url(forResource: "update-helper", withExtension: "sh"),
+              let helper = try? String(contentsOf: file, encoding: .utf8) else {
+            AppModel.shared.say("The update couldn't be started: its helper is missing from the app")
+            return
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         // Through a shell that doesn't wait for it, so the helper lives on when this app has quit.

@@ -28,6 +28,16 @@ Needs Xcode (Swift 5.9 or newer), and FFmpeg, mpv and OpenSSL from Homebrew. CI 
 the icon (`Firefin.icns` from `AppIcon.png`, with `sips` and `iconutil`), puts those libraries inside the app with
 dylibbundler and signs it ad hoc; macOS 14 or newer.
 
+**Installing and updates.** Unzip `Firefin-mac.zip` from [the latest release](https://github.com/dxtchman/Firefin/releases/latest)
+and move Firefin to Applications; the app isn't notarised, so the first time right-click it and choose Open. From
+then on it updates itself ([docs/updates.md](../../../docs/updates.md)): the core downloads the new zip and checks
+it against the release's checksums, the app unpacks it with `ditto` and checks it's Firefin (the same bundle id,
+the version it should be, `codesign --verify`), and **Restart to update** in Profile quits and lets
+`update-helper.sh` (in the app's Resources) move the old bundle aside, move the new one in and open it. Where the
+app's folder can't be written to (or the app was opened straight from the download), Profile's Updates card links
+to the release instead. The version is the build's (`-DFIREFIN_VERSION=0.1.<number>` fills `CFBundleShortVersionString`);
+without it the app is 0.1.0, a development build that never updates itself.
+
 Firefin was called Finstack before. The first start moves `~/Library/Application Support/Finstack` to `Firefin`,
 copies the old app's settings and its Keychain items (service "Finstack": the sign-in tokens) over, once; macOS
 may ask whether Firefin may read the old items.
