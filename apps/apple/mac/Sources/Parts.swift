@@ -1125,8 +1125,10 @@ struct GlassMenuHost: View {
 struct GlassMenuLayer: View {
     let request: MenuRequest
     let close: () -> Void
-    @State private var size: CGSize = .zero
     @State private var shown = false
+
+    /// The panel's size (it's drawn at this size).
+    private var size: CGSize { GlassMenuPanel.size(request.entries.count) }
 
     var body: some View {
         GeometryReader { g in
@@ -1135,9 +1137,6 @@ struct GlassMenuLayer: View {
                     .contentShape(Rectangle())
                     .onTapGesture(perform: close)
                 GlassMenuPanel(entries: request.entries, close: close)
-                    .background(GeometryReader { p in
-                        Color.clear.onAppear { size = p.size }
-                    })
                     .scaleEffect(shown ? 1 : 0.85, anchor: request.fromLeft ? .topLeading : .topTrailing)
                     .opacity(shown ? 1 : 0)
                     .offset(x: x(g.size), y: y(g.size))
@@ -1163,8 +1162,12 @@ struct GlassMenuPanel: View {
     let entries: [MenuEntry]
     let close: () -> Void
 
+    static func size(_ count: Int) -> CGSize {
+        CGSize(width: 270, height: min(CGFloat(count) * 44 + 16, 470))
+    }
+
     var body: some View {
-        let height = min(CGFloat(entries.count) * 44 + 16, 470)
+        let size = Self.size(entries.count)
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 0) {
                 ForEach(entries) { e in
@@ -1176,7 +1179,7 @@ struct GlassMenuPanel: View {
             }
             .padding(.vertical, 8)
         }
-        .frame(width: 270, height: height)
+        .frame(width: size.width, height: size.height)
         .floatingGlass(RoundedRectangle(cornerRadius: 26, style: .continuous), tint: 0.30)
     }
 }

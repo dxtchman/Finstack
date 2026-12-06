@@ -582,6 +582,7 @@ struct LibraryPage: View {
 struct LibraryContent: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.pageWidth) private var pageWidth
+    @Environment(\.pageActive) private var active
     @StateObject private var lib: LibraryModel
     let query: String
     var tabs = true
@@ -653,7 +654,9 @@ struct LibraryContent: View {
             }
         }
         .task { await lib.start() }
-        .task(id: query) {
+        // A library that isn't showing catches up with the search when it's chosen.
+        .task(id: active ? query : lib.search) {
+            guard active else { return }
             let q = query.trimmingCharacters(in: .whitespaces)
             guard q != lib.search else { return }
             if !q.isEmpty { try? await Task.sleep(nanoseconds: 350_000_000) }
