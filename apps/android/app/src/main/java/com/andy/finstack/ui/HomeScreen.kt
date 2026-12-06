@@ -34,6 +34,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Tv
@@ -99,12 +101,19 @@ fun tabIcon(id: String): ImageVector = when (id) {
 fun HomeScreen(model: AppModel) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
-    var chosen by rememberSaveable { mutableStateOf("") }
+    // The tab you were on when the app last closed, the first time.
+    var chosen by rememberSaveable { mutableStateOf(model.startTab) }
     // Your order of the tabs, without the ones you removed (hold the bar to change it).
-    TabLayout.load(androidx.compose.ui.platform.LocalContext.current)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    TabLayout.load(context)
     val tabs = TabLayout.arrange(model.tabs)
     // The first tab with content until the person picks one; a tab that disappears falls back the same way.
     val selected = tabs.firstOrNull { it.id == chosen } ?: tabs.first()
+    // Where you are, kept as it changes, so the app opens there next time.
+    val latestTab by androidx.compose.runtime.rememberUpdatedState(selected.id)
+    LaunchedEffect(Unit) {
+        androidx.compose.runtime.snapshotFlow { Place.of(model, latestTab) }.collect { Place.save(context, it) }
+    }
 
     // A screen opened over the tabs (a library, details, search, the player) covers them; Back closes it.
     val top = model.pages.lastOrNull()
@@ -135,7 +144,7 @@ fun HomeScreen(model: AppModel) {
                         is GenrePage -> GenreScreen(model, top)
                         is FolderPage -> FolderScreen(model, top)
                         is MixPage -> MixScreen(model, top)
-                        is TastePage -> TasteScreen(model, top)
+                        is StatsPage -> StatsScreen(model, top)
                         is TastePickerPage -> TastePickerScreen(model, top)
                         is DjSetupPage -> DjSetupScreen(model, top)
                         is AdventurePage -> AdventureScreen(model, top)
@@ -184,7 +193,8 @@ fun HomeScreen(model: AppModel) {
                     else -> null
                 }, refreshing = if (music) model.musicSync != null else model.refreshing,
                 showRefresh = selected.id != "profile",
-                onSearch = null) {
+                onSearch = null,
+                onStats = model.musicAccount?.takeIf { music }?.let { account -> { model.open(StatsPage(account)) } }) {
                 scope.launch { if (music) model.syncMusic() else model.refresh() }
             }
             // Scrolling down shrinks the Glass tab bar to its icons; scrolling up brings it back.
@@ -240,9 +250,10 @@ fun HomeScreen(model: AppModel) {
 }
 
 
+/** A tab's header: the title (a menu of the tabs), then Stats on the Music tab, Refresh, and the tab's settings last. */
 @Composable
 internal fun Header(title: String, onMenu: () -> Unit, onSettings: (() -> Unit)? = null, refreshing: Boolean, showRefresh: Boolean,
-                   onSearch: (() -> Unit)?, onRefresh: () -> Unit) {
+                   onSearch: (() -> Unit)?, onStats: (() -> Unit)? = null, onRefresh: () -> Unit) {
     val theme = LocalTheme.current
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
@@ -262,25 +273,28 @@ internal fun Header(title: String, onMenu: () -> Unit, onSettings: (() -> Unit)?
         if (onSearch != null) {
             HeaderButton(Icons.Filled.Search, "Search", onSearch)
         }
-        // This tab's own settings.
-        if (onSettings != null) HeaderButton(Icons.Filled.Settings, "$title settings", onSettings)
+        if (onStats != null) HeaderButton(Icons.Filled.BarChart, "Stats", onStats)
         if (showRefresh) {
             if (refreshing) {
-                CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp), color = theme.accent.toColor(),
-                    strokeWidth = 2.dp)
+                // In the button's place, so nothing beside it moves.
+                Box(Modifier.padding(horizontal = 4.dp).size(if (theme.glass) 42.dp else 40.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(22.dp), color = theme.accent.toColor(), strokeWidth = 2.dp)
+                }
             } else {
                 HeaderButton(Icons.Filled.Refresh, "Refresh", onRefresh)
             }
         }
+        // This tab's own settings, at the far right.
+        if (onSettings != null) HeaderButton(Icons.Filled.Settings, "$title settings", onSettings)
     }
 }
 
 /**
- * A tab's settings page header: the title exactly where the tab's own title is ("Media" stays put, "Settings" follows
- * it), and Back exactly where the settings button was, with the refresh button's room kept beside it.
+ * The header of a page opened from a tab's header (its settings, Stats): the title exactly where the tab's own title
+ * is ("Media" stays put, "Settings" follows it), and Back at the far right, exactly where the settings button is.
  */
 @Composable
-private fun SettingsHeader(title: String, onBack: () -> Unit) {
+internal fun TabPageHeader(title: String, onBack: () -> Unit) {
     val theme = LocalTheme.current
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
@@ -294,8 +308,6 @@ private fun SettingsHeader(title: String, onBack: () -> Unit) {
             }
         }
         HeaderButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
-        // Where Refresh is on the tab, so Back lines up with the settings button.
-        Box(Modifier.padding(horizontal = 4.dp).size(42.dp))
     }
 }
 
@@ -746,15 +758,12 @@ private fun ProfileTab(model: AppModel) {
         }
 
         if (theme.glass) {
-            // The Glass theme's backdrop.
-            val context = androidx.compose.ui.platform.LocalContext.current
-            Backdrops.load(context)
-            SettingsCard {
-                SettingChoice("Backdrop", Backdrops.current, Backdrops.all) { Backdrops.set(context, it) }
-            }
+            // The Glass theme's backdrop: tiles of glass, each showing its backdrop.
+            SectionTitle("Backdrop")
+            BackdropPicker(model.playback.song?.primaryImage)
         }
 
-        Text("Settings for films and shows, and for music, are on the Media and Music tabs (the gear by Refresh).",
+        Text("Settings for films and shows, and for music, are on the Media and Music tabs (the gear at the top right).",
             style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
 
         SectionTitle("About")
@@ -819,7 +828,7 @@ class TabSettingsPage(val kind: String) : Page() {
 fun TabSettingsScreen(model: AppModel, page: TabSettingsPage) {
     val theme = LocalTheme.current
     Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
-        SettingsHeader(if (page.kind == "media") "Media Settings" else "Music Settings") { model.back() }
+        TabPageHeader(if (page.kind == "media") "Media Settings" else "Music Settings") { model.back() }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp + LocalPageBottom.current),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {

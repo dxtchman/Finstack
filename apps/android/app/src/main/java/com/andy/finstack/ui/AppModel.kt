@@ -119,6 +119,11 @@ class AppModel(val core: FinstackCore) {
     /** Screens opened over the tabs, newest last. Back closes the newest. */
     val pages = mutableStateListOf<Page>()
 
+    /** Where the app was when it last closed (Place), to open there on a cold start; and the tab that gives. */
+    var savedPlace: JSONObject? = null
+    var startTab = ""
+        private set
+
     /** The Movies/TV home rows, and where that page was scrolled to. */
     var homeRows by mutableStateOf<List<HomeRow>>(emptyList())
         private set
@@ -188,6 +193,14 @@ class AppModel(val core: FinstackCore) {
         loadAccounts()
         loadLibraries(refresh = false)
         if (tabs.any { it.id == "movies_tv" }) loadSavedHome()
+        // Back where you were: the tab, its sections, the page on top.
+        savedPlace?.let { place ->
+            savedPlace = null
+            startTab = place.optString("tab")
+            place.optString("musicSection").takeIf { it in MUSIC_SECTIONS.map { s -> s.first } }?.let { musicHome.section = it }
+            place.optString("mediaSection").takeIf { it.isNotBlank() }?.let { mediaHome.section = it }
+            place.optJSONObject("page")?.let { Place.page(it, accounts.map { a -> a.id }.toSet()) }?.let { pages.add(it) }
+        }
         started = true
         // Then quietly check the servers for changes.
         if (accounts.isNotEmpty()) refresh()

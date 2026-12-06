@@ -19,8 +19,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,11 +71,17 @@ private fun promptMix(p: JSONObject, songs: List<Item>? = null): JSONObject {
     return mix
 }
 
-/** "Make a playlist": type what you want to hear; the playlists made before, newest first. */
+/**
+ * The DJ, on one card coloured its own way in each theme (the theme's dj gradient): start a set for right now (blended
+ * on the beat, someone talking you through it), or ask for a playlist in a sentence. The playlists it made before
+ * follow under the card, newest first.
+ */
 @Composable
-internal fun PromptCard(model: AppModel, account: String) {
+internal fun DjCard(model: AppModel, account: String) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val on = model.playback.music.optBoolean("dj")
     var text by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf("") }
@@ -98,34 +111,55 @@ internal fun PromptCard(model: AppModel, account: String) {
             busy = false
         }
     }
+    val shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(12f).dp)
+    // Glass: the colour lies under the glass's rim and sheen, a little see-through.
+    val colors = theme.djGradient.map { Color(it).copy(alpha = if (theme.glass) 0.82f else 1f) }
+    val white = Color.White
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-        .glassCard(RoundedCornerShape(theme.cardRadius.dp), theme.surface.toColor()).padding(16.dp)) {
+        .then(if (theme.glow) Modifier.shadow(14.dp, shape, ambientColor = colors.first(), spotColor = colors.first()) else Modifier)
+        .clip(shape).background(Brush.linearGradient(colors), shape)
+        .then(if (theme.glass) Modifier.liquidEdge(shape, 1f) else Modifier)
+        .padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = theme.accent.toColor(), modifier = Modifier.size(20.dp))
-            Text("Make a playlist", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(),
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 8.dp))
+            Box(Modifier.size(44.dp).clip(CircleShape).background(white.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Headphones, contentDescription = null, tint = white, modifier = Modifier.size(24.dp))
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(if (on) "DJ is on" else "DJ", style = MaterialTheme.typography.titleLarge, color = white, fontWeight = FontWeight.Bold)
+                Text(if (on) "Playing a set for right now" else "A set for right now, blended on the beat, with someone talking you through it",
+                    style = MaterialTheme.typography.bodySmall, color = white.copy(alpha = 0.8f))
+            }
+            Text(if (on) "Stop" else "Start", style = MaterialTheme.typography.labelLarge, color = white, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(white.copy(alpha = 0.22f))
+                    .then(if (theme.glass) Modifier.liquidEdge(RoundedCornerShape(50), 1.2f) else Modifier)
+                    .clickable { scope.launch { DjSetup.toggle(model, context, account, !on) } }
+                    .padding(horizontal = 18.dp, vertical = 9.dp))
         }
-        Text("Say what you want to hear, like \"chill 90s hip hop for studying\" or \"an hour of upbeat rock, no metal\".",
-            style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(), modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+        Text("Or ask the DJ for a playlist", style = MaterialTheme.typography.labelLarge, color = white.copy(alpha = 0.9f),
+            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = text, onValueChange = { text = it }, singleLine = true,
-                placeholder = { Text("Describe a playlist") },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { make() }),
-                shape = RoundedCornerShape(999.dp),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = theme.accent.toColor(), cursorColor = theme.accent.toColor(),
-                    unfocusedBorderColor = theme.textDim.toColor().copy(alpha = 0.4f)),
-                modifier = Modifier.weight(1f),
-            )
+            Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(50)).background(white.copy(alpha = 0.14f))
+                .padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
+                if (text.isEmpty()) Text("Describe a playlist, like chill 90s hip hop", style = MaterialTheme.typography.bodyMedium,
+                    color = white.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                androidx.compose.foundation.text.BasicTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = white),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(white),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { make() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Spacer(Modifier.size(8.dp))
-            Button(onClick = { make() }, enabled = text.isNotBlank() && !busy,
-                colors = ButtonDefaults.buttonColors(containerColor = theme.accent.toColor(), contentColor = theme.onAccent.toColor())) {
-                if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = theme.onAccent.toColor(), strokeWidth = 2.dp)
-                else Text("Make")
+            Box(Modifier.size(44.dp).clip(CircleShape).background(white.copy(alpha = if (text.isNotBlank()) 0.95f else 0.3f))
+                .clickable(enabled = text.isNotBlank() && !busy) { make() }, contentAlignment = Alignment.Center) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = colors.last().copy(alpha = 1f), strokeWidth = 2.dp)
+                else Icon(Icons.Filled.AutoAwesome, contentDescription = "Make the playlist",
+                    tint = if (text.isNotBlank()) colors.first().copy(alpha = 1f) else white, modifier = Modifier.size(20.dp))
             }
         }
-        if (problem.isNotBlank()) Text(problem, style = MaterialTheme.typography.bodySmall, color = theme.error.toColor(),
+        if (problem.isNotBlank()) Text(problem, style = MaterialTheme.typography.bodySmall, color = white,
             modifier = Modifier.padding(top = 8.dp))
     }
     if (made.isNotEmpty()) {
