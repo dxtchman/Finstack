@@ -102,18 +102,7 @@ fun SoundSettings(model: AppModel) {
     SettingsCard {
         SettingSlider("Crossfade", s.optInt("crossfadeSec").toFloat(), 0f..12f, steps = 11,
             label = { if (it.toInt() == 0) "Gapless" else "${it.toInt()} s" }) { model.setMusicSetting("crossfadeSec", it.toInt()) }
-        SettingSwitch("Crossfade within an album", "Off: an album's songs always run straight into each other",
-            s.optBoolean("crossfadeSameAlbum")) { model.setMusicSetting("crossfadeSameAlbum", it) }
-        SettingSwitch("Automix", "Blends songs on the beat, the new one at the old one's tempo (with the music analyzer's beats)",
-            s.optBoolean("automix")) { model.setMusicSetting("automix", it) }
-        if (s.optBoolean("automix")) {
-            SettingChoice("Automix blend", s.optString("automixStyle", "mix"), listOf("mix" to "The best for each change",
-                "blend" to "Blend", "bassswap" to "Bass swap", "filter" to "Filter sweep", "echo" to "Echo out")) {
-                model.setMusicSetting("automixStyle", it)
-            }
-            SettingChoice("Automix length", s.optInt("automixBeats", 16).toString(), listOf("8" to "8 beats", "16" to "16 beats",
-                "32" to "32 beats")) { model.setMusicSetting("automixBeats", it.toInt()) }
-        }
+        AutomixSettings(model)
         SettingSwitch("Volume leveling", "Plays every song at the same loudness",
             s.optString("leveling", "track") != "off") { model.setMusicSetting("leveling", if (it) "track" else "off") }
     }
@@ -278,6 +267,39 @@ internal fun SettingSlider(title: String, value: Float, range: ClosedFloatingPoi
             valueRange = range,
             steps = steps,
         )
+    }
+}
+
+/**
+ * Automix, as Sonicwave has it: which rows show, their words and their choices come from the core (music.automix),
+ * asked again whenever the settings change. What's chosen shows straight away from the settings themselves.
+ */
+@Composable
+internal fun AutomixSettings(model: AppModel) {
+    val theme = LocalTheme.current
+    var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    LaunchedEffect(model.musicSettings) {
+        rows = try { objects(model.core.obj("music.automix").optJSONArray("rows")) } catch (e: com.andy.finstack.core.CoreException) { rows }
+    }
+    for (row in rows) {
+        val key = row.optString("setting")
+        val now = model.musicSettings.opt(key) ?: row.opt("value")
+        if (row.optString("kind") == "switch") {
+            SettingSwitch(row.optString("title"), row.optString("detail").ifEmpty { null }, now as? Boolean ?: false) {
+                model.setMusicSetting(key, it)
+            }
+        } else {
+            val options = objects(row.optJSONArray("options")).map { it.opt("value").toString() to it.optString("title") }
+            SettingChoice(row.optString("title"), now.toString(), options) { picked ->
+                objects(row.optJSONArray("options")).firstOrNull { it.opt("value").toString() == picked }?.opt("value")?.let {
+                    model.setMusicSetting(key, it)
+                }
+            }
+            row.optString("note").takeIf { it.isNotEmpty() }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
+                    modifier = Modifier.padding(bottom = 8.dp))
+            }
+        }
     }
 }
 

@@ -221,19 +221,7 @@ struct SoundSettings: View {
             SettingsCard {
                 SettingSlider(title: "Crossfade", value: s.d("crossfadeSec"), range: 0...12, step: 1,
                               label: { Int($0) == 0 ? "Gapless" : "\(Int($0)) s" }) { model.setMusicSetting("crossfadeSec", Int($0)) }
-                SettingSwitch(title: "Crossfade within an album", detail: "Off: an album's songs always run straight into each other",
-                              on: s.b("crossfadeSameAlbum")) { model.setMusicSetting("crossfadeSameAlbum", $0) }
-                SettingSwitch(title: "Automix", detail: "Blends songs on the beat, the new one at the old one's tempo (with the music analyzer's beats)",
-                              on: s.b("automix")) { model.setMusicSetting("automix", $0) }
-                if s.b("automix") {
-                    SettingChoice(title: "Automix blend", value: s.s("automixStyle").isEmpty ? "mix" : s.s("automixStyle"),
-                                  options: [("mix", "The best for each change"), ("blend", "Blend"), ("bassswap", "Bass swap"),
-                                            ("filter", "Filter sweep"), ("echo", "Echo out")]) { model.setMusicSetting("automixStyle", $0) }
-                    SettingChoice(title: "Automix length", value: String(s["automixBeats"] == nil ? 16 : s.i("automixBeats")),
-                                  options: [("8", "8 beats"), ("16", "16 beats"), ("32", "32 beats")]) { model.setMusicSetting("automixBeats", Int($0) ?? 16) }
-                }
-                SettingSwitch(title: "Shuffles put songs that mix side by side", detail: nil,
-                              on: s["automixOrder"] == nil ? true : s.b("automixOrder")) { model.setMusicSetting("automixOrder", $0) }
+                AutomixRows()
                 SettingSwitch(title: "Volume leveling", detail: "Plays every song at the same loudness",
                               on: s.s("leveling") != "off") { model.setMusicSetting("leveling", $0 ? "track" : "off") }
             }
@@ -654,6 +642,49 @@ struct BackdropTile: View {
 
 /// The DJ's voice: this Mac's own, or a natural one made on your PC (the companion behind your server); and the
 /// DJ's mood. Picking one plays a sample.
+/// Automix, as the phone has it: which rows show, their words and their choices come from the core (music.automix),
+/// asked again whenever the settings change.
+struct AutomixRows: View {
+    @EnvironmentObject var model: AppModel
+    @State private var rows: [JSON] = []
+
+    var body: some View {
+        let s = model.musicSettings
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                let key = row.s("setting")
+                let now = s[key] ?? row["value"]
+                if row.s("kind") == "switch" {
+                    SettingSwitch(title: row.s("title"), detail: row.s("detail").isEmpty ? nil : row.s("detail"),
+                                  on: (now as? NSNumber)?.boolValue ?? false) { model.setMusicSetting(key, $0) }
+                } else {
+                    let options = row.a("options")
+                    SettingChoice(title: row.s("title"), value: Self.text(now),
+                                  options: options.map { (Self.text($0["value"]), $0.s("title")) }) { picked in
+                        if let v = options.first(where: { Self.text($0["value"]) == picked })?["value"] { model.setMusicSetting(key, v) }
+                    }
+                    if !row.s("note").isEmpty {
+                        Text(row.s("note")).font(.bodySmall).foregroundStyle(G.dim)
+                            .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                    }
+                }
+            }
+        }
+        .task(id: Self.watched.map { "\(s[$0] ?? "")" }.joined(separator: "|")) {
+            if let r = try? await Core.shared.obj("music.automix") { rows = r.a("rows") }
+        }
+    }
+
+    /// The settings that change which rows show and what they say.
+    private static let watched = ["automix", "automixStyle", "automixBeats", "automixOrder", "automixStretch", "crossfadeSameAlbum", "crossfadeSec"]
+
+    /// A choice's value as the menu compares it ("mix", "16").
+    private static func text(_ v: Any?) -> String {
+        if let n = v as? NSNumber { return String(n.intValue) }
+        return v as? String ?? ""
+    }
+}
+
 struct DjVoiceCard: View {
     @EnvironmentObject var model: AppModel
     @State private var voices: [JSON]?
