@@ -222,13 +222,16 @@ struct FloatingIcon: View {
     var iconSize: CGFloat = 20
     var tint: Color = .white
     var label = ""
+    /// On: brighter glass with a stronger edge, the icon full white.
+    var on = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: iconSize, weight: .semibold)).foregroundStyle(tint)
+            Image(systemName: icon).font(.system(size: iconSize, weight: .semibold)).foregroundStyle(on ? .white : tint)
                 .frame(width: size, height: size)
-                .floatingGlass(Circle(), tint: 0.07)
+                .floatingGlass(Circle(), tint: on ? 0.22 : 0.07)
+                .overlay { if on { GlassEdge(shape: Circle(), strength: 1.4) } }
         }
         .buttonStyle(PressStyle())
         .hoverGlow()
@@ -322,10 +325,13 @@ struct SideButton: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 21, weight: .semibold)).foregroundStyle(on ? color : .white)
+                // On: bright glass with a strong edge; the icon and the word full white.
+                Image(systemName: icon).font(.system(size: 21, weight: .semibold)).foregroundStyle(on ? .white : .white.opacity(0.82))
                     .frame(width: 50, height: 50)
-                    .floatingGlass(Circle(), tint: 0.08)
-                Text(label).font(.labelMedium).foregroundStyle(on ? color : .white.opacity(0.75)).lineLimit(1).fixedSize()
+                    .floatingGlass(Circle(), tint: on ? 0.24 : 0.08)
+                    .overlay { if on { GlassEdge(shape: Circle(), strength: 1.5) } }
+                Text(label).font(.labelMedium).fontWeight(on ? .semibold : .medium)
+                    .foregroundStyle(on ? .white : .white.opacity(0.62)).lineLimit(1).fixedSize()
             }
             .frame(minWidth: 60)
         }
@@ -433,7 +439,7 @@ struct ActionRow: View {
             Spacer()
             if !radio {
                 FloatingIcon(icon: "plus.circle", label: "Add to a playlist") { model.dialog = Dialog(kind: .playlists([song.id])) }
-                FloatingIcon(icon: liked ? "heart.fill" : "heart", tint: liked ? main : .white, label: liked ? "Liked" : "Like") {
+                FloatingIcon(icon: liked ? "heart.fill" : "heart", label: liked ? "Liked" : "Like", on: liked) {
                     model.setFavorite(song)
                 }
             }
@@ -529,7 +535,7 @@ struct Transport: View {
         let m = model.music
         let shuffle = m.b("shuffle")
         HStack(spacing: 0) {
-            TransportButton(icon: "shuffle", size: 22, tint: shuffle ? main : .white.opacity(0.62), label: shuffle ? "Shuffle on" : "Shuffle off") {
+            TransportButton(icon: "shuffle", size: 22, tint: shuffle ? .white : .white.opacity(0.62), label: shuffle ? "Shuffle on" : "Shuffle off", on: shuffle) {
                 model.command("music.setShuffle", ["on": !shuffle], thenQueue: true)
             }
             Spacer()
@@ -552,6 +558,8 @@ struct TransportButton: View {
     let size: CGFloat
     let tint: Color
     var label = ""
+    /// On (shuffle): a lens of bright glass behind it.
+    var on = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -559,7 +567,8 @@ struct TransportButton: View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: size, weight: .semibold)).foregroundStyle(tint)
                 .frame(width: size + 26, height: size + 26)
-                .background(Circle().fill(Color.white.opacity(hovering ? 0.08 : 0)))
+                .background(Circle().fill(Color.white.opacity(on ? (hovering ? 0.25 : 0.20) : hovering ? 0.08 : 0)))
+                .overlay { if on { GlassEdge(shape: Circle(), strength: 1.2) } }
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -643,12 +652,16 @@ struct RepeatButton: View {
             default: return radioOn ? (radioModes.first { $0.0 == radio }?.1 ?? "radio") : "hold"
             }
         }()
+        let lit = repeatMode != "off" || radioOn
         VStack(spacing: 2) {
             Image(systemName: icon).font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(repeatMode != "off" || radioOn ? main : .white.opacity(0.62))
-            Text(label).font(.labelSmall).foregroundStyle(.white.opacity(0.62))
+                .foregroundStyle(lit ? .white : .white.opacity(0.62))
+            Text(label).font(.labelSmall).fontWeight(lit ? .semibold : .regular).foregroundStyle(lit ? .white : .white.opacity(0.62))
         }
-        .frame(width: 56, height: 52)
+        .frame(width: 60, height: 52)
+        // On: a lens of bright glass behind it.
+        .background(Capsule().fill(Color.white.opacity(lit ? 0.20 : 0)))
+        .overlay { if lit { GlassEdge(shape: Capsule(), strength: 1.2) } }
         .contentShape(Rectangle())
         .background(GeometryReader { g in
             Color.clear
@@ -696,15 +709,18 @@ struct NowPlayingTools: View {
         let sleep = model.music.o("sleep")
         let speed = model.music["speed"] == nil ? 1 : model.music.d("speed")
         let automix = model.musicSettings.b("automix")
-        let sleepLabel = sleep.isEmpty ? "Sleep" : sleep.b("endOfSong") ? "End" : clock(sleep.i("leftMs"))
+        let left = sleep.i("leftMs")
+        let sleepLabel = sleep.isEmpty ? "Sleep" : sleep.b("endOfSong") ? "End" : left >= 60_000 ? "\((left + 59_999) / 60_000) min" : clock(left)
+        let eqOn = model.musicSettings.o("sound").o("eq").b("on")
+        let pitched = model.music["pitch"] != nil && abs(model.music.d("pitch") - 1) > 0.001
         HStack(spacing: 0) {
             ToolButton(icon: "quote.bubble", label: "Lyrics", on: showLyrics, color: main, enabled: hasLyrics) { showLyrics.toggle() }
-            ToolButton(icon: "slider.vertical.3", label: "EQ", on: false, color: main) { model.open(.settings("music")) }
+            ToolButton(icon: "slider.vertical.3", label: "EQ", on: eqOn, color: main) { model.open(.settings("music")) }
             ToolButton(icon: "timer", label: sleepLabel, on: !sleep.isEmpty, color: main) {}
                 .allowsHitTesting(false)
                 .overlay { Color.clear.contentShape(Rectangle()).opensMenu { sleepMenu(on: !sleep.isEmpty) } }
-            ToolButton(icon: "speedometer", label: abs(speed - 1) > 0.001 ? String(format: "%.2g×", speed) : "Speed",
-                       on: abs(speed - 1) > 0.001, color: main) {}
+            ToolButton(icon: "speedometer", label: abs(speed - 1) > 0.001 ? speedWord(speed) : "Speed",
+                       on: abs(speed - 1) > 0.001 || pitched, color: main) {}
                 .allowsHitTesting(false)
                 .overlay { Color.clear.contentShape(Rectangle()).opensMenu { speedMenu(speed) } }
             // Automix on or off, with a word about it; hold it (or right-click) for its options, as Sonicwave has it.
@@ -778,7 +794,16 @@ struct AutomixSheet: View {
     }
 }
 
-/// One of the tools: an icon over its name, in the song's colour when on.
+/// "1.25×", "1.5×", "0.75×".
+func speedWord(_ speed: Double) -> String {
+    var s = String(format: "%.2f", speed)
+    while s.hasSuffix("0") { s.removeLast() }
+    if s.hasSuffix(".") { s.removeLast() }
+    return s + "×"
+}
+
+/// One of the tools: an icon over its name. On, a lens of bright glass behind it with the icon and name full white
+/// and bolder, so it can't be missed; off, a quieter white.
 struct ToolButton: View {
     let icon: String
     let label: String
@@ -789,17 +814,19 @@ struct ToolButton: View {
     @State private var hovering = false
 
     var body: some View {
-        let tint: Color = !enabled ? .white.opacity(0.3) : on ? color : .white.opacity(0.82)
+        let lit = on && enabled
+        let tint: Color = !enabled ? .white.opacity(0.3) : lit ? .white : .white.opacity(0.62)
         Button(action: action) {
             VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                Image(systemName: icon).font(.system(size: 20, weight: lit ? .semibold : .medium))
                     .frame(height: 24)
-                Text(label).font(.labelMedium).lineLimit(1)
+                Text(label).font(.labelMedium).fontWeight(lit ? .semibold : .medium).lineLimit(1)
             }
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(hovering && enabled ? 0.08 : 0)))
+            .background(Capsule().fill(Color.white.opacity(lit ? (hovering ? 0.25 : 0.20) : hovering && enabled ? 0.08 : 0)))
+            .overlay { if lit { GlassEdge(shape: Capsule(), strength: 1.2) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
