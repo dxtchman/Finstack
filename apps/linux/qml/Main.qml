@@ -739,6 +739,14 @@ ApplicationWindow {
     }
 
     UpdateBanner { id: updateOffer }
+    // {"update": {...}} before any server is signed in (CI's start check): Profile's Updates card is made all the
+    // same, off the screen, so a mistake in it shows there too.
+    Loader {
+        active: !!win.dev.update && win.accountsLoaded && win.accounts.length === 0
+        width: 600
+        visible: false
+        sourceComponent: Component { UpdatesCard {} }
+    }
 
     GlassMenu { id: menu; anchors.fill: parent; source: win.glassSource }
     PlaylistPicker { id: playlistPicker }

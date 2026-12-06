@@ -11,12 +11,19 @@
 #                   the phone will load them
 #   android   the Android app: the core and its players through the NDK, Kotlin + Compose; the APK, signed with the
 #             release key when the repository's secrets are there (the debug key otherwise), is kept as a download
-#   android-preview   on main, when everything above passed: the Android APK plus Linux AppImage and Mac zip as the
-#                     "android-preview" pre-release, so installed clients can update from one fixed link
+#   desktop-linux   the Linux app (Qt): built, started without a screen, packed as an AppImage and started again
+#   mac-app   the Mac app (SwiftUI): built, bundled with its libraries, signed (ad hoc) and zipped; the update it makes
+#             of itself is tried on the result
+#   release   on main, when everything above passed: the numbered release (v0.1.<run number>, marked latest) with the
+#             APK, the AppImage, the Mac zip and checksums.txt, which the apps update themselves from; and the
+#             "android-preview" pre-release the first builds look at, replaced with the same files (tools/release.sh)
+#   release-check   on every other push and pull request: the same script as a dry run, which puts the release
+#                   together and checks it without publishing anything
 #
+# Every build carries the same version, 0.1.<run number> (FIREFIN_VERSION): the apps compare it with the release's.
 # The Sonica engine's own full checks (FFmpeg on every platform, the Kotlin golden files, web) are in sonica.yml.
-# Only android-preview writes anything (the pre-release), with the workflow's own token. Only android reads secrets
-# (the release key).
+# Only release writes anything (the releases), with the workflow's own token. Only android reads secrets (the
+# release key).
 name: CI
 
 on:
@@ -33,6 +40,8 @@ permissions:
   contents: read
 
 env:
+  # What this run's builds call themselves, and the release made from them on main.
+  FIREFIN_VERSION: 0.1.${{ github.run_number }}
   NDK_FULL_VERSION: 28.2.13676358
   GRADLE_VERSION: "8.10.2"
   CMAKE_BUILD_PARALLEL_LEVEL: 4
@@ -220,7 +229,8 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIREFIN_WITH_MEDIA=ON -DFIREFIN_BUILD_LINUX_APP=ON \
-            -DFIREFIN_BUILD_TESTS=OFF -DFIREFIN_BUILD_TOOLS=OFF -DFIREFIN_BUILD_AUDIO_TESTS=OFF
+            -DFIREFIN_BUILD_TESTS=OFF -DFIREFIN_BUILD_TOOLS=OFF -DFIREFIN_BUILD_AUDIO_TESTS=OFF \
+            -DFIREFIN_VERSION="$FIREFIN_VERSION"
 
       - name: Build
         run: cmake --build build --target firefin-desktop
@@ -239,10 +249,35 @@ jobs:
           code=${PIPESTATUS[0]}
           if grep -E "qrc:.*(Error|error|is not a type|not installed|Unable to assign|ReferenceError|TypeError)" start.log; then exit 1; fi
           [ "$code" = 0 ] && grep -q "window ready" start.log || exit 1
+          # The build knows its version (what it compares a release with).
+          grep -q "Firefin core $FIREFIN_VERSION started" start.log || { echo "::error::the app isn't version $FIREFIN_VERSION"; exit 1; }
           ls -la "$XDG_DATA_HOME/Firefin/Firefin"
           if [ ! -s "$XDG_DATA_HOME/Firefin/Firefin/firefin.db" ] || [ -e "$XDG_DATA_HOME/Finstack" ] || [ ! -d "$XDG_CONFIG_HOME/Firefin" ]; then
             echo "::error::the old name's folders weren't moved over"; exit 1
           fi
+
+      # Profile's Updates card and the offer at the top of the window, each way they can stand (the window is handed
+      # what the core would say; nothing is asked of GitHub): a mistake in them fails this like any other.
+      - name: Start it with an update showing
+        run: |
+          set +e
+          state() {
+            echo "{\"update\":{\"current\":\"0.1.1\",\"latest\":\"0.1.9\",\"page\":\"https://github.com/dxtchman/Firefin/releases/latest\",\"notes\":\"Faster start\\nFixes\",\"size\":150000000,\"checkedAt\":1796594400,\"auto\":true,$1}$2}"
+          }
+          failed=0
+          for dev in \
+            "$(state '"state":"ready","available":true,"selfUpdate":true,"offer":true,"file":"/tmp/x"' ',"updateStaged":"0.1.9","updateBanner":true')" \
+            "$(state '"state":"downloading","available":true,"selfUpdate":true,"percent":42,"received":63000000' '')" \
+            "$(state '"state":"idle","available":true,"selfUpdate":false,"why":"Firefin is not running from its AppImage","offer":true' ',"updateBanner":true')" \
+            "$(state '"state":"failed","available":true,"selfUpdate":true,"error":"The download kept stopping"' '')" \
+            "$(state '"state":"idle","available":false,"development":true' '')"; do
+            FIREFIN_DEV="$dev" QT_QPA_PLATFORM=offscreen FIREFIN_START_CHECK=1 HOME="$RUNNER_TEMP/updates-home" \
+              timeout 30 build/apps/linux/firefin 2>&1 | tee updates.log
+            code=${PIPESTATUS[0]}
+            if grep -E "(qrc:|file:).*(Error|error|is not a type|not installed|Unable to assign|ReferenceError|TypeError)" updates.log; then failed=1; fi
+            [ "$code" = 0 ] && grep -q "window ready" updates.log || failed=1
+          done
+          exit $failed
 
       # One file that runs on any recent Linux (Fedora, Arch, ...): the program with its own Qt, FFmpeg and mpv.
       - name: AppImage
@@ -315,7 +350,7 @@ jobs:
             -DFIREFIN_BUILD_TESTS=OFF -DFIREFIN_BUILD_TOOLS=OFF -DFIREFIN_BUILD_AUDIO_TESTS=OFF \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
             -DCMAKE_C_FLAGS="-isystem $BREW/include" -DCMAKE_CXX_FLAGS="-isystem $BREW/include" \
-            -DCMAKE_EXE_LINKER_FLAGS="-L$BREW/lib"
+            -DCMAKE_EXE_LINKER_FLAGS="-L$BREW/lib" -DFIREFIN_VERSION="$FIREFIN_VERSION"
 
       - name: Build
         run: cmake --build build --target firefin-mac
@@ -337,6 +372,38 @@ jobs:
           dylibbundler -od -b -x "$app/Contents/MacOS/Firefin" -d "$app/Contents/Frameworks" -p @executable_path/../Frameworks/
           codesign --force --deep --sign - "$app"
           cd build/apps/apple/mac && ditto -c -k --keepParent Firefin.app Firefin-mac.zip
+
+      # The update the app makes of itself, tried on this build: the zip is unpacked and checked the way the app
+      # checks a download (Updates.swift: Firefin's bundle id, the version it should be, a signature that holds),
+      # then the app's own helper swaps it in for an older copy "in Applications" once that one has quit.
+      - name: Update itself
+        run: |
+          set -euo pipefail
+          plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist"; }
+          work="$RUNNER_TEMP/update"
+          mkdir -p "$work/Applications" "$work/data/unpacked"
+          ditto build/apps/apple/mac/Firefin.app "$work/Applications/Firefin.app"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.1.1" "$work/Applications/Firefin.app/Contents/Info.plist"
+          ditto -x -k build/apps/apple/mac/Firefin-mac.zip "$work/data/unpacked"
+          new="$work/data/unpacked/Firefin.app"
+          [ "$(plist "$new" CFBundleIdentifier)" = com.andy.firefin ] || { echo "::error::the zip's app isn't com.andy.firefin"; exit 1; }
+          [ "$(plist "$new" CFBundleShortVersionString)" = "$FIREFIN_VERSION" ] || { echo "::error::the zip's app isn't version $FIREFIN_VERSION"; exit 1; }
+          codesign --verify --deep --strict "$new"
+          helper="$new/Contents/Resources/update-helper.sh"
+          [ -s "$helper" ] || { echo "::error::update-helper.sh isn't in the app's Resources"; exit 1; }
+          # The "running app": the helper waits for it to be gone before it touches anything.
+          sleep 3 &
+          running=$!
+          started=$SECONDS
+          FIREFIN_OPEN=echo /bin/sh -c "$(cat "$helper")" firefin-update "$running" "$work/Applications/Firefin.app" "$new" | tee "$work/opened.txt"
+          [ $((SECONDS - started)) -ge 2 ] || { echo "::error::the helper didn't wait for the app to quit"; exit 1; }
+          app="$work/Applications/Firefin.app"
+          [ "$(plist "$app" CFBundleShortVersionString)" = "$FIREFIN_VERSION" ] || { echo "::error::the new app wasn't swapped in"; exit 1; }
+          codesign --verify --deep --strict "$app"
+          [ "$(cat "$work/opened.txt")" = "$app" ] || { echo "::error::the new app wasn't opened"; exit 1; }
+          [ "$(ls "$work/Applications")" = Firefin.app ] || { echo "::error::something was left beside the app: $(ls "$work/Applications")"; exit 1; }
+          [ ! -e "$work/data/unpacked" ] || { echo "::error::the unpacked folder was left behind"; exit 1; }
+          echo "Swapped 0.1.1 for $FIREFIN_VERSION and opened it."
 
       - uses: actions/upload-artifact@v7
         with:
@@ -502,6 +569,9 @@ jobs:
     needs: android-media
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      signed-with: ${{ steps.cert.outputs.key }}
+      certificate: ${{ steps.cert.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
 
@@ -593,6 +663,7 @@ jobs:
 
       # Which key signed the APK, by its certificate's SHA-256. With the release key it must be that key's certificate.
       - name: Signing certificate
+        id: cert
         env:
           FIREFIN_KEYSTORE_PASSWORD: ${{ secrets.FIREFIN_KEYSTORE_PASSWORD }}
           FIREFIN_KEY_ALIAS: firefin  # not a secret: as one, GitHub would hide the word "firefin" all through the log
@@ -613,6 +684,9 @@ jobs:
           fi
           echo "::notice title=APK signed with the $key::certificate SHA-256 $sha"
           echo "The APK is signed with the $key: certificate SHA-256 \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+          # For the release: which key it was, and the certificate to find in the file it publishes.
+          echo "key=${key% key}" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - name: Remove the release key
         if: always()
@@ -621,22 +695,26 @@ jobs:
       - name: Name the APK
         run: |
           mkdir -p dist
-          cp apps/android/app/build/outputs/apk/release/app-release.apk "dist/Firefin-0.1.${GITHUB_RUN_NUMBER}.apk"
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "dist/Firefin-$FIREFIN_VERSION.apk"
 
       - uses: actions/upload-artifact@v7
         with:
           name: firefin-android
           path: dist/*.apk
 
-  android-preview:
-    name: Android preview release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  # The release, put together and checked without publishing: what a push to main would release from this commit.
+  release-check:
+    name: Release (dry run)
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     needs: [linux, windows, macos, ios, android-media, android, desktop-linux, mac-app]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: write
     steps:
+      # With the history and the tags: the notes are the commits since the release before.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v7
         with:
           name: firefin-android
@@ -652,18 +730,51 @@ jobs:
           name: firefin-mac
           path: dist
 
-      - name: Replace the android-preview pre-release
+      - name: Put the release together
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          assets=(dist/*.apk dist/*.AppImage dist/Firefin-mac.zip)
-          for asset in "${assets[@]}"; do
-            [ -f "$asset" ] || { echo "::error::missing release asset: $asset"; exit 1; }
-          done
-          gh release delete android-preview --yes --cleanup-tag || true
-          notes="The latest Firefin build of main ($(echo "$GITHUB_SHA" | cut -c1-7)), after every CI check passed.
+          VERSION: ${{ env.FIREFIN_VERSION }}
+          SIGNED_WITH: ${{ needs.android.outputs.signed-with }}
+          CERTIFICATE: ${{ needs.android.outputs.certificate }}
+        run: tools/release.sh dist
 
-          Android installs over older Firefin builds and keeps your sign-in. Linux and Mac users can download the matching desktop asset."
-          gh release create android-preview "${assets[@]}" --prerelease --target "$GITHUB_SHA" \
-            --title "Firefin preview ${GITHUB_RUN_NUMBER}" --notes "$notes"
+  # On main, when every check passed: the numbered release the apps update themselves from (and the pre-release the
+  # first builds look at). The only job that writes anything.
+  release:
+    name: Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [linux, windows, macos, ios, android-media, android, desktop-linux, mac-app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: firefin-android
+          path: dist
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: firefin-desktop-linux-x64
+          path: dist
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: firefin-mac
+          path: dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ env.FIREFIN_VERSION }}
+          SIGNED_WITH: ${{ needs.android.outputs.signed-with }}
+          CERTIFICATE: ${{ needs.android.outputs.certificate }}
+          PUBLISH: 1
+        run: tools/release.sh dist
