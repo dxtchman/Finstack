@@ -23,6 +23,10 @@ final class UpdateModel: ObservableObject {
     private var started = false
 
     var state: String { status.s("state") }
+    /// This app's version (the bundle's, until the core has said).
+    var current: String {
+        status.s("current").isEmpty ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") : status.s("current")
+    }
     var latest: String { status.s("latest") }
     var available: Bool { status.b("available") }
     var selfUpdate: Bool { status.b("selfUpdate") }
@@ -256,7 +260,7 @@ struct UpdatesCard: View {
         let notes = s.s("notes")
         SettingsCard {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Firefin \(s.s("current"))").font(.bodyLarge).foregroundStyle(G.text)
+                Text("Firefin \(updates.current)").font(.bodyLarge).foregroundStyle(G.text)
                 if !updates.line.isEmpty {
                     Text(updates.line).font(.bodySmall).foregroundStyle(updates.state == "failed" ? G.error : G.dim)
                         .fixedSize(horizontal: false, vertical: true)

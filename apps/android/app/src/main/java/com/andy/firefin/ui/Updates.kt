@@ -222,7 +222,8 @@ fun UpdatesCard(model: AppModel) {
     val state = updates.state
     val busy = state == "checking" || state == "downloading" || updates.installing
     SettingsCard {
-        Text("Firefin ${s.optString("current")}", style = MaterialTheme.typography.bodyLarge, color = theme.text.toColor(),
+        Text("Firefin ${s.optString("current").ifEmpty { FirefinCore.version }}", style = MaterialTheme.typography.bodyLarge,
+            color = theme.text.toColor(),
             modifier = Modifier.padding(top = 8.dp))
         val line = Updates.line(s, updates.installing, updates.installNote)
         if (line.isNotEmpty()) {
