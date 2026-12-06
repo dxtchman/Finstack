@@ -213,7 +213,8 @@ jobs:
             libavformat-dev libavcodec-dev libswresample-dev libavutil-dev libmpv-dev \
             qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools qml6-module-qtquick qml6-module-qtquick-controls \
             qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-dialogs \
-            qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtquick-templates qml6-module-qt-labs-folderlistmodel
+            qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtquick-templates qml6-module-qt-labs-folderlistmodel \
+            qml6-module-qt5compat-graphicaleffects qml6-module-qtquick-shapes
 
       - name: Configure
         run: |

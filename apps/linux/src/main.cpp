@@ -30,7 +30,13 @@ int main(int argc, char** argv) {
     QQmlApplicationEngine engine;
     bridge.setEngine(&engine);
     engine.rootContext()->setContextProperty("core", &bridge);
-    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Finstack/Main.qml")));
+    // For working on the look without rebuilding: FINSTACK_QML_DIR loads the window's QML from that folder (which
+    // needs a qmldir naming Theme as a singleton), and FINSTACK_DEV hands the window a JSON of start options (the tab,
+    // the section, the window's size) as devOptions.
+    engine.rootContext()->setContextProperty("devOptions", qEnvironmentVariable("FINSTACK_DEV"));
+    const QString qmlDir = qEnvironmentVariable("FINSTACK_QML_DIR");
+    engine.load(qmlDir.isEmpty() ? QUrl(QStringLiteral("qrc:/qt/qml/Finstack/Main.qml"))
+                                 : QUrl::fromLocalFile(qmlDir + QStringLiteral("/Main.qml")));
     if (engine.rootObjects().isEmpty()) return 1;
     // FINSTACK_START_CHECK=1 (CI): the window has loaded; it quits once it has settled.
     if (qEnvironmentVariableIsSet("FINSTACK_START_CHECK"))
@@ -39,5 +45,17 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
             QCoreApplication::exit(0);
         });
+    // FINSTACK_SCREENSHOT=<file.png>: the window as drawn after FINSTACK_SCREENSHOT_MS (8 s), saved, then it quits.
+    const QString shot = qEnvironmentVariable("FINSTACK_SCREENSHOT");
+    if (!shot.isEmpty()) {
+        const int ms = qEnvironmentVariableIntValue("FINSTACK_SCREENSHOT_MS");
+        QTimer::singleShot(ms > 0 ? ms : 8000, &app, [&engine, shot] {
+            auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            const bool saved = window && window->grabWindow().save(shot);
+            std::printf("%s %s\n", saved ? "saved" : "couldn't save", qPrintable(shot));
+            std::fflush(stdout);
+            QCoreApplication::exit(saved ? 0 : 1);
+        });
+    }
     return app.exec();
 }

@@ -1,4 +1,7 @@
 import QtQuick
+import QtQuick.Layouts
+import QtQuick.Shapes
+import Qt5Compat.GraphicalEffects
 
 // A frosted panel: translucent white over the backdrop, a light rim, a soft highlight along the top.
 Rectangle {
