@@ -448,7 +448,7 @@ struct QueuePage: View {
                                          dragOffset = dy
                                      }, drop: drop)
                                 .frame(height: rowHeight)
-                                .offset(y: offset(i))
+                                .offset(y: shift(i))
                                 .zIndex(dragFrom == i ? 1 : 0)
                                 .id(i)
                         }
@@ -482,7 +482,7 @@ struct QueuePage: View {
         min(max(0, from + Int((dragOffset / rowHeight).rounded())), max(0, order.count - 1))
     }
 
-    private func offset(_ i: Int) -> CGFloat {
+    private func shift(_ i: Int) -> CGFloat {
         guard dragFrom >= 0 else { return 0 }
         if i == dragFrom { return dragOffset }
         let to = target(dragFrom)

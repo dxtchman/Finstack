@@ -8,7 +8,7 @@ struct MediaTab: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        let libraries = model.libraries("movies_tv")
+        let libraries = model.librariesFor("movies_tv")
         let chips = [ChipItem(id: "home", title: "Home")] + libraries.map { ChipItem(id: "\($0.s("accountId"))/\($0.id)", title: $0.s("name")) }
         let current = chips.contains { $0.id == model.mediaSection } ? model.mediaSection : "home"
         VStack(spacing: 0) {
@@ -93,7 +93,7 @@ struct MediaHomeRows: View {
                         ItemRow(title: row.s("title"), items: row.a("items"), wide: row.s("style") == "wide") { model.openItem($0) }
                     }
                 }
-                if model.homeLoaded && model.homeRows.isEmpty && model.libraries("movies_tv").isEmpty {
+                if model.homeLoaded && model.homeRows.isEmpty && model.librariesFor("movies_tv").isEmpty {
                     Note("Nothing here yet.")
                 }
                 BottomRoom()

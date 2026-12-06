@@ -27,7 +27,7 @@ extension Dictionary where Key == String, Value == Any {
     var progress: Double {
         let pos = userData.d("positionMs")
         let run = d("runtimeMs")
-        return run > 0 && pos > 0 ? min(1, pos / run) : 0
+        return run > 0 && pos > 0 ? Swift.min(1, pos / run) : 0
     }
 
     /// "S5:E14", "S1:E2–3", "E7", or "".

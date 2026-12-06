@@ -205,7 +205,7 @@ final class AppModel: ObservableObject {
         libraries.first { $0.s("tab") == "movies_tv" }?.s("accountId")
     }
 
-    func libraries(_ tab: String) -> [JSON] {
+    func librariesFor(_ tab: String) -> [JSON] {
         libraries.filter { $0.s("tab") == tab }
     }
 
