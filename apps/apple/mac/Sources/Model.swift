@@ -1,57 +1,109 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
-/// What the sidebar picks.
-enum Page: String, CaseIterable, Identifiable {
-    case media, forYou, search, songs, albums, artists, playlists, genres, local, radio, settings
+/// The tabs along the floating bar.
+enum Tab: String, CaseIterable, Identifiable {
+    case media, music, profile
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .media: return "Media"
-        case .forYou: return "For You"
-        case .search: return "Search"
-        case .songs: return "Songs"
-        case .albums: return "Albums"
-        case .artists: return "Artists"
-        case .playlists: return "Playlists"
-        case .genres: return "Genres"
-        case .local: return "On This Mac"
-        case .radio: return "Radio"
-        case .settings: return "Settings"
+        case .music: return "Music"
+        case .profile: return "Profile"
         }
     }
 
-    var symbol: String {
+    var icon: String {
         switch self {
-        case .media: return "tv"
-        case .forYou: return "sparkles"
-        case .search: return "magnifyingglass"
-        case .songs: return "music.note"
-        case .albums: return "square.stack"
-        case .artists: return "music.mic"
-        case .playlists: return "music.note.list"
-        case .genres: return "square.grid.2x2"
-        case .local: return "internaldrive"
-        case .radio: return "dot.radiowaves.left.and.right"
-        case .settings: return "gearshape"
+        case .media: return "tv.fill"
+        case .music: return "music.note"
+        case .profile: return "person.fill"
         }
     }
-
-    static let library: [Page] = [.songs, .albums, .artists, .playlists, .genres, .local, .radio]
 }
 
-/// An album, artist, playlist, genre or mix opened over the page.
-struct Detail: Equatable {
-    var kind: String          // album, artist, playlist, genre, mix, prompt, songs
-    var id: String = ""
-    var title: String = ""
+/// Songs from the core shown as a mix: one of For You's, a song radio, an Instant mix, a playlist from a sentence.
+struct MixRef: Equatable {
+    var id: String
+    var title: String
     var subtitle: String = ""
-    var family: String = ""
-    var colors: [String] = []
-    var songs: [JSON] = []
+    var covers: [String] = []
+    var c1: String = ""
+    var c2: String = ""
+    /// The command that lists its songs (music.mix, music.radio, music.instantMix, music.sonicRadio, music.prompt.songs).
+    var fetch: String = "music.mix"
 
-    static func == (a: Detail, b: Detail) -> Bool { a.kind == b.kind && a.id == b.id && a.title == b.title }
+    init(id: String, title: String, subtitle: String = "", covers: [String] = [], c1: String = "", c2: String = "", fetch: String = "music.mix") {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.covers = covers
+        self.c1 = c1
+        self.c2 = c2
+        self.fetch = fetch
+    }
+
+    init(mix: JSON, fetch: String = "music.mix") {
+        self.init(id: mix.id, title: mix.s("title"), subtitle: mix.s("subtitle"), covers: mix["covers"] as? [String] ?? [],
+                  c1: mix.s("c1"), c2: mix.s("c2"), fetch: fetch)
+    }
+}
+
+/// A page opened over the tabs.
+enum PageKind: Equatable {
+    case album(String)
+    case artist(String)
+    case playlist(String, String)          // id, name
+    case genre(String, String)             // family id, name
+    case mix(MixRef)
+    case details(String, String, String)   // account, item, season to show
+    case library(String, String, String)   // account, parent, title
+    case queue
+    case nowPlaying
+    case settings(String)                  // "media" or "music"
+    case taste
+    case adventure
+}
+
+struct PageEntry: Identifiable, Equatable {
+    let id = UUID()
+    let kind: PageKind
+}
+
+/// One choice in a glass menu.
+struct MenuEntry: Identifiable {
+    let id = UUID()
+    let text: String
+    var icon: String?
+    var chosen = false
+    let action: () -> Void
+
+    init(_ text: String, _ icon: String? = nil, chosen: Bool = false, action: @escaping () -> Void) {
+        self.text = text
+        self.icon = icon
+        self.chosen = chosen
+        self.action = action
+    }
+}
+
+/// A glass menu to show: its top right corner at [anchor] (in the window), or its top left with [fromLeft].
+struct MenuRequest: Identifiable {
+    let id = UUID()
+    let anchor: CGPoint
+    let entries: [MenuEntry]
+    var fromLeft = false
+}
+
+/// A question or a picker over the window, in glass.
+struct Dialog: Identifiable {
+    enum Kind {
+        case playlists([String])
+        case confirm(title: String, text: String, button: String, action: () -> Void)
+    }
+    let id = UUID()
+    let kind: Kind
 }
 
 /// Everything the window shows, from the core.
@@ -59,88 +111,507 @@ struct Detail: Equatable {
 final class AppModel: ObservableObject {
     static let shared = AppModel()
 
+    // Servers and libraries.
     @Published var accounts: [JSON] = []
     @Published var libraries: [JSON] = []
-    @Published var music: JSON = [:]
-    @Published var page: Page = .media
-    @Published var detail: Detail?
-    @Published var problem: String?
+    @Published var libraryProblems: [String] = []
     @Published var started = false
-    @Published var showPlayer = false
+    @Published var addingServer = false
+    @Published var welcomeDone = UserDefaults.standard.bool(forKey: "welcomeDone") {
+        didSet { UserDefaults.standard.set(welcomeDone, forKey: "welcomeDone") }
+    }
+    @Published var refreshing = false
+    @Published var about: JSON = [:]
+    @Published var glassTagline = "Liquid glass: clear, bright-edged panels that float over your content"
+
+    // Where you are.
+    @Published var tab: Tab = .media
+    @Published var pages: [PageEntry] = []
+    @Published var mediaSection = "home"
+    @Published var musicSection = "foryou"
+    @Published var mediaQuery = ""
+    @Published var musicQuery = ""
+    @Published var songList = "all"
+    @Published var barCompact = false
+    /// Goes up with ⌘F: the search field on screen takes the keyboard.
+    @Published var searchTick = 0
+    @Published var menu: MenuRequest?
+    @Published var dialog: Dialog?
+    @Published var problem: String?
     @Published var backdrop: String = UserDefaults.standard.string(forKey: "backdrop") ?? "jellyfin" {
         didSet { UserDefaults.standard.set(backdrop, forKey: "backdrop") }
     }
 
+    // Media's home.
+    @Published var homeRows: [JSON] = []
+    @Published var homeLoaded = false
+    @Published var homeProblems: [String] = []
+    @Published var homeStale = false
+    /// Goes up after a film or episode closes: pages showing positions and watched marks load again.
+    @Published var watchVersion = 0
+
+    // Music.
+    @Published var music: JSON = [:] {
+        didSet { musicAt = Date() }
+    }
+    private(set) var musicAt = Date()
+    @Published var queue: JSON = [:]
+    @Published var musicSettings: JSON = [:]
+    @Published var videoSettings: JSON = [:]
+    @Published var musicStatus: JSON = [:]
+    @Published var musicVersion = 0
+    @Published var genreVersion = 0
+    @Published var syncing = false
+    @Published var syncDone = 0
+    @Published var syncTotal = 0
+    @Published var syncError: String?
+    /// Songs whose favourite mark changed here (the lists' copies still have the old one).
+    @Published var favorites: [String: Bool] = [:]
+
     private var problemTask: Task<Void, Never>?
+    private var starting = false
+    private var askedSync = false
+    private var lookingUpGenres = false
+    private let voice: DjVoice
 
     init() {
+        voice = DjVoice()
         Core.shared.onEvent = { [weak self] type, data in
             guard let self else { return }
+            let d = data as? JSON ?? [:]
             switch type {
-            case "music.state": if let s = data as? JSON { self.music = s }
-            case "music.error", "video.error": if let m = (data as? JSON)?.s("message"), !m.isEmpty { self.say(m) }
-            case "video.state": if (data as? JSON)?.b("ended") == true { VideoWindow.shared.close() }
+            case "music.state": self.music = d
+            case "music.queue": self.queue = d
+            case "music.sync":
+                self.syncDone = d.i("done")
+                self.syncTotal = d.i("total")
+            case "music.error", "video.error":
+                if !d.s("message").isEmpty { self.say(d.s("message")) }
+            case "video.state":
+                if d.b("ended") { VideoWindow.shared.close() }
+            case "music.dj.say": self.voice.say(d)
             default: break
             }
         }
     }
 
-    var musicAccount: String {
-        libraries.first { $0.s("tab") == "music" }?.s("accountId") ?? accounts.first?.s("id") ?? ""
-    }
-    var mediaAccount: String {
-        libraries.first { $0.s("tab") == "movies_tv" }?.s("accountId") ?? accounts.first?.s("id") ?? ""
-    }
-    var song: JSON? { let s = music.o("song"); return s.isEmpty ? nil : s }
+    // ---------------------------------------------------------------- servers
 
-    func refresh() async {
+    var musicAccount: String? {
+        libraries.first { $0.s("tab") == "music" }?.s("accountId")
+    }
+
+    var mediaAccount: String? {
+        libraries.first { $0.s("tab") == "movies_tv" }?.s("accountId")
+    }
+
+    func libraries(_ tab: String) -> [JSON] {
+        libraries.filter { $0.s("tab") == tab }
+    }
+
+    func serverName(_ accountId: String) -> String {
+        accounts.first { $0.id == accountId }?.o("server").s("name") ?? "A server"
+    }
+
+    /// A DJ voice sample (from the DJ voice settings), said as the DJ's lines are.
+    func djSample(_ r: JSON) {
+        voice.say(r)
+    }
+
+    /// Everything from the core, then the servers are asked quietly for what changed.
+    func start() async {
+        guard !starting, !started else { return }
+        starting = true
         if let problem = Core.shared.startProblem { say(problem) }
-        accounts = (try? await Core.shared.call("accounts.list")) as? [JSON] ?? []
-        started = true
-        guard !accounts.isEmpty else { return }
-        libraries = (try? await Core.shared.obj("libraries.list"))?.a("libraries") ?? []
+        await loadAccounts()
+        about = (try? await Core.shared.obj("core.info")) ?? [:]
+        if let t = try? await Core.shared.obj("themes.get", ["id": "glass"]), !t.s("tagline").isEmpty { glassTagline = t.s("tagline") }
+        musicSettings = (try? await Core.shared.obj("music.settings.get")) ?? [:]
+        videoSettings = (try? await Core.shared.obj("video.settings.get")) ?? [:]
+        await loadLibraries(refresh: false)
         if let s = try? await Core.shared.obj("music.state") { music = s }
+        if let q = try? await Core.shared.obj("music.queue") { queue = q }
+        await loadSavedHome()
+        await loadMusicStatus()
+        started = true
+        if !accounts.isEmpty { await refresh() }
     }
 
-    func say(_ text: String) {
-        problem = text
-        problemTask?.cancel()
-        problemTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            if !Task.isCancelled { self?.problem = nil }
+    /// Asks the servers for the libraries and Media's home at the same time; the music copy catches up after.
+    func refresh() async {
+        guard !refreshing else { return }
+        refreshing = true
+        async let libs: Void = loadLibraries(refresh: true)
+        async let home: Void = loadHome()
+        _ = await (libs, home)
+        refreshing = false
+        await loadMusicStatus()
+        if musicAccount != nil, !musicNeverSynced { Task { await syncMusic() } }
+    }
+
+    func loadAccounts() async {
+        accounts = (try? await Core.shared.call("accounts.list")) as? [JSON] ?? []
+    }
+
+    func loadLibraries(refresh: Bool) async {
+        do {
+            let r = try await Core.shared.obj("libraries.list", ["refresh": refresh, "imageWidth": 640])
+            libraries = r.a("libraries")
+            libraryProblems = r.a("errors").map { "\(serverName($0.s("accountId"))): \($0.s("message"))" }
+        } catch {
+            libraryProblems = [error.localizedDescription]
         }
     }
 
-    func open(_ page: Page) {
-        detail = nil
-        self.page = page
+    /// Last time's rows from this Mac, so Media isn't empty while the servers are asked.
+    private func loadSavedHome() async {
+        guard homeRows.isEmpty, let r = try? await Core.shared.obj("home.rows", ["tab": "movies_tv", "cached": true]) else { return }
+        if !r.a("rows").isEmpty, homeRows.isEmpty {
+            homeRows = r.a("rows")
+            homeLoaded = true
+        }
     }
 
-    /// Runs a player command and keeps its state.
-    func player(_ method: String, _ params: JSON = [:]) {
+    func loadHome() async {
+        guard !accounts.isEmpty else { return }
+        do {
+            let r = try await Core.shared.obj("home.rows", ["tab": "movies_tv"])
+            homeRows = r.a("rows")
+            homeStale = r.b("stale")
+            homeProblems = r.a("errors").map { "\(serverName($0.s("accountId"))): \($0.s("message"))" }
+        } catch {
+            homeProblems = [error.localizedDescription]
+        }
+        homeLoaded = true
+    }
+
+    func signedIn() async {
+        await loadAccounts()
+        await loadLibraries(refresh: false)
+        addingServer = false
+        pages.removeAll()
+        homeRows = []
+        homeLoaded = false
+        await loadHome()
+        await loadMusicStatus()
+    }
+
+    func signOut(_ accountId: String) async {
+        _ = try? await Core.shared.call("accounts.remove", ["accountId": accountId])
+        await loadAccounts()
+        await loadLibraries(refresh: false)
+        pages.removeAll()
+        homeRows = []
+        homeLoaded = false
+        await loadHome()
+    }
+
+    // ---------------------------------------------------------------- music library
+
+    var musicNeverSynced: Bool { musicStatus.a("libraries").isEmpty }
+
+    func loadMusicStatus() async {
+        guard let account = musicAccount else { return }
+        musicStatus = (try? await Core.shared.obj("music.status", ["accountId": account])) ?? [:]
+    }
+
+    /// The first time Music opens, the library is copied to this Mac; after that, Refresh does it.
+    func musicOpened() async {
+        guard !askedSync, musicAccount != nil else { return }
+        askedSync = true
+        await loadMusicStatus()
+        if musicNeverSynced { await syncMusic() }
+    }
+
+    /// Brings the music library copy up to date (only what changed, unless [full]).
+    func syncMusic(full: Bool = false) async {
+        guard let account = musicAccount, !syncing else { return }
+        syncing = true
+        syncDone = 0
+        syncTotal = 0
+        syncError = nil
+        do {
+            musicStatus = try await Core.shared.obj("music.sync", ["accountId": account, "full": full])
+            musicVersion += 1
+            lookUpArtistGenres(account)
+            Task { _ = try? await Core.shared.obj("music.sound.sync", ["accountId": account]) }
+        } catch {
+            syncError = error.localizedDescription
+        }
+        syncing = false
+    }
+
+    /// What the well-known artists really play, from MusicBrainz, a batch at a time in the background.
+    private func lookUpArtistGenres(_ account: String) {
+        guard !lookingUpGenres else { return }
+        lookingUpGenres = true
+        Task {
+            var batches = 0
+            while true {
+                guard let r = try? await Core.shared.obj("music.artistGenres.fetch", ["accountId": account, "limit": 40]) else { break }
+                if r.i("fetched") > 0 { batches += 1 }
+                if r.i("left") == 0 || r.i("fetched") == 0 { break }
+                if batches % 5 == 0 { genreVersion += 1 }
+            }
+            if batches > 0 { genreVersion += 1 }
+            lookingUpGenres = false
+        }
+    }
+
+    // ---------------------------------------------------------------- where you are
+
+    func open(_ kind: PageKind) {
+        menu = nil
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { pages.append(PageEntry(kind: kind)) }
+    }
+
+    func back() {
+        guard !pages.isEmpty else { return }
+        menu = nil
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { _ = pages.removeLast() }
+    }
+
+    func choose(_ tab: Tab) {
+        menu = nil
+        withAnimation(.easeOut(duration: 0.2)) {
+            pages.removeAll { $0.kind != .nowPlaying }
+            self.tab = tab
+            barCompact = false
+        }
+    }
+
+    /// The tab's own settings (⌘,): Media's or Music's; Profile is settings itself.
+    func openSettings() {
+        switch tab {
+        case .media: open(.settings("media"))
+        case .music: open(.settings("music"))
+        case .profile: break
+        }
+    }
+
+    /// Where clicking a film, show, season, episode, collection or person goes.
+    func openItem(_ item: JSON) {
+        if item.s("type") == "season", !item.s("seriesId").isEmpty {
+            open(.details(item.s("accountId"), item.s("seriesId"), item.id))
+        } else {
+            open(.details(item.s("accountId"), item.id, ""))
+        }
+    }
+
+    func say(_ text: String) {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { problem = text }
+        problemTask?.cancel()
+        problemTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { self?.problem = nil } }
+        }
+    }
+
+    // ---------------------------------------------------------------- playing music
+
+    var song: JSON? {
+        let s = music.o("song")
+        return s.isEmpty ? nil : s
+    }
+
+    var playing: Bool { music.b("playing") }
+
+    /// Where the song is now: the core's position moved on by the time since it said.
+    func position() -> Double {
+        let at = music.d("positionMs")
+        guard playing else { return at }
+        let speed = music["speed"] == nil ? 1 : music.d("speed")
+        let now = at + Date().timeIntervalSince(musicAt) * 1000 * speed
+        let duration = music.d("durationMs")
+        return duration > 0 ? min(duration, now) : now
+    }
+
+    /// Runs a player command and keeps the state (and the queue) it answers with.
+    func command(_ method: String, _ params: JSON = [:], thenQueue: Bool = false) {
         Task {
             do {
                 let r = try await Core.shared.call(method, params)
-                if let s = r as? JSON, s["playing"] != nil { music = s }
+                if let s = r as? JSON {
+                    if s["playing"] != nil { music = s }
+                    if s["entries"] != nil { queue = s }
+                }
+                if thenQueue, let q = try? await Core.shared.obj("music.queue") { queue = q }
             } catch {
                 say(error.localizedDescription)
             }
         }
     }
 
-    func play(ids: [String], start: String? = nil, shuffle: Bool = false) {
-        var p: JSON = ["accountId": musicAccount, "ids": ids, "shuffle": shuffle]
-        if let start { p["startId"] = start }
-        player("music.play", p)
+    /// Plays songs: `albumId`, `artistId` or `ids` in [what].
+    func playMusic(_ what: JSON, startId: String? = nil, shuffle: Bool = false) {
+        guard let account = musicAccount else { return }
+        var p = what
+        p["accountId"] = account
+        p["shuffle"] = shuffle
+        if let startId, !startId.isEmpty { p["startId"] = startId }
+        command("music.play", p, thenQueue: true)
     }
 
-    func playVideo(_ item: JSON) {
-        let start = item.o("userData").i("positionMs")
+    /// Plays a list of songs from [start] (a window of a long list around it: the queue doesn't need all of it).
+    func playSongs(_ songs: [JSON], start: JSON? = nil, shuffle: Bool = false) {
+        var list = songs
+        if list.count > 500 {
+            let at = start.flatMap { s in list.firstIndex { $0.id == s.id } } ?? 0
+            list = Array(list[max(0, at - 50)..<min(list.count, max(0, at - 50) + 500)])
+        }
+        playMusic(["ids": list.map { $0.id }], startId: start?.id, shuffle: shuffle)
+    }
+
+    func addToQueue(_ what: JSON, next: Bool) {
+        guard let account = musicAccount else { return }
+        var p = what
+        p["accountId"] = account
+        p["next"] = next
+        command("music.queue.add", p)
+    }
+
+    func cycleRepeat() {
+        let next: String
+        switch music.s("repeat") {
+        case "all": next = "one"
+        case "one": next = "off"
+        default: next = "all"
+        }
+        command("music.setRepeat", ["mode": next])
+    }
+
+    /// The whole library shuffled (up to 1000 songs picked at random).
+    func shuffleLibrary() {
+        guard let account = musicAccount else { return }
+        Task {
+            do {
+                let r = try await Core.shared.obj("music.songs", ["accountId": account, "sortBy": "random", "limit": 1000])
+                if !r.a("items").isEmpty { playMusic(["ids": r.a("items").map { $0.id }]) }
+            } catch { say(error.localizedDescription) }
+        }
+    }
+
+    func setMusicSetting(_ key: String, _ value: Any) {
+        musicSettings[key] = value
+        Task {
+            do { musicSettings = try await Core.shared.obj("music.settings.set", [key: value]) } catch { say(error.localizedDescription) }
+        }
+    }
+
+    func setSound(_ key: String, _ value: Any) {
+        var sound = musicSettings.o("sound")
+        sound[key] = value
+        setMusicSetting("sound", sound)
+    }
+
+    func setEq(_ key: String, _ value: Any) {
+        var eq = musicSettings.o("sound").o("eq")
+        eq[key] = value
+        setSound("eq", eq)
+    }
+
+    func setVideoSetting(_ key: String, _ value: Any) {
+        videoSettings[key] = value
+        Task {
+            do { videoSettings = try await Core.shared.obj("video.settings.set", [key: value]) } catch { say(error.localizedDescription) }
+        }
+    }
+
+    func isFavorite(_ song: JSON) -> Bool {
+        favorites[song.id] ?? song.o("userData").b("favorite")
+    }
+
+    func setFavorite(_ song: JSON) {
+        guard let account = musicAccount else { return }
+        let want = !isFavorite(song)
+        favorites[song.id] = want
+        Task {
+            do {
+                _ = try await Core.shared.obj("music.setFavorite", ["accountId": account, "id": song.id, "favorite": want])
+            } catch {
+                favorites[song.id] = !want
+                say(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Leaves a song or its artist out of every mix and song radio (undone on the taste page).
+    func block(_ song: JSON, artist: Bool) {
+        guard let account = musicAccount else { return }
+        let name = artist ? (song.artistLine.components(separatedBy: ", ").first ?? "") : song.s("name")
+        Task {
+            do {
+                _ = try await Core.shared.obj("music.block", ["accountId": account, "kind": artist ? "artist" : "song",
+                                                               "id": artist ? name : song.id, "name": name])
+                musicVersion += 1
+            } catch { say(error.localizedDescription) }
+        }
+    }
+
+    func openRadio(_ song: JSON, instant: Bool) {
+        let name = song.s("name")
+        open(.mix(MixRef(id: song.id, title: instant ? "Instant mix" : "\(name) radio",
+                         subtitle: instant ? "From your server, like \(name)" : "Songs like \(name)",
+                         covers: [song.o("images").s("primary")], fetch: instant ? "music.instantMix" : "music.radio")))
+    }
+
+    func openSonicRadio(_ song: JSON) {
+        let name = song.s("name")
+        open(.mix(MixRef(id: song.id, title: "\(name) sonic radio", subtitle: "Songs that sound like \(name)",
+                         covers: [song.o("images").s("primary")], fetch: "music.sonicRadio")))
+    }
+
+    /// A song's menu: queue it, go to its album or artist, like it, add it to a playlist, radio, leave it out.
+    func songMenu(_ song: JSON, showAlbum: Bool, onRemove: (() -> Void)? = nil) -> [MenuEntry] {
+        var e: [MenuEntry] = []
+        e.append(MenuEntry("Play next", "text.line.first.and.arrowtriangle.forward") { self.addToQueue(["ids": [song.id]], next: true) })
+        e.append(MenuEntry("Add to queue", "text.append") { self.addToQueue(["ids": [song.id]], next: false) })
+        if showAlbum, !song.s("albumId").isEmpty {
+            e.append(MenuEntry("Go to album", "square.stack") { self.open(.album(song.s("albumId"))) })
+        }
+        let artistId = song.a("albumArtists").first?.id ?? ""
+        if !artistId.isEmpty {
+            e.append(MenuEntry("Go to artist", "person") { self.open(.artist(artistId)) })
+        }
+        let fav = isFavorite(song)
+        e.append(MenuEntry(fav ? "Remove from favorites" : "Add to favorites", fav ? "heart.fill" : "heart") { self.setFavorite(song) })
+        e.append(MenuEntry("Add to playlist…", "text.badge.plus") { self.dialog = Dialog(kind: .playlists([song.id])) })
+        e.append(MenuEntry("Song radio", "dot.radiowaves.left.and.right") { self.openRadio(song, instant: false) })
+        e.append(MenuEntry("Sonic radio", "waveform") { self.openSonicRadio(song) })
+        e.append(MenuEntry("Instant mix", "sparkles") { self.openRadio(song, instant: true) })
+        e.append(MenuEntry("Don't play this song", "nosign") { self.block(song, artist: false) })
+        e.append(MenuEntry("Don't play this artist", "person.crop.circle.badge.xmark") { self.block(song, artist: true) })
+        if let onRemove {
+            e.append(MenuEntry("Remove from this playlist", "minus.circle") { onRemove() })
+        }
+        return e
+    }
+
+    // ---------------------------------------------------------------- films and shows
+
+    /// Plays a film or episode in its own window; a show starts at its next episode.
+    func watch(_ item: JSON, fromStart: Bool = false) {
+        switch item.s("type") {
+        case "movie", "episode", "video", "music_video", "musicVideo":
+            playVideo(item, fromStart: fromStart)
+        case "series":
+            Task {
+                let r = try? await Core.shared.obj("tv.nextUp", ["accountId": item.s("accountId"), "seriesId": item.id])
+                if let next = r?.o("item"), !next.isEmpty { playVideo(next, fromStart: false) } else { openItem(item) }
+            }
+        default:
+            openItem(item)
+        }
+    }
+
+    func playVideo(_ item: JSON, fromStart: Bool) {
+        let start = fromStart ? 0 : item.o("userData").i("positionMs")
+        let account = item.s("accountId").isEmpty ? (mediaAccount ?? "") : item.s("accountId")
         VideoWindow.shared.show()
         Task {
             do {
-                _ = try await Core.shared.call("video.open", ["accountId": item.s("accountId").isEmpty ? mediaAccount : item.s("accountId"),
-                                                              "itemId": item.id, "startMs": start])
+                _ = try await Core.shared.call("video.open", ["accountId": account, "itemId": item.id, "startMs": start])
+                if let s = try? await Core.shared.obj("music.state") { music = s }
             } catch {
                 say(error.localizedDescription)
                 VideoWindow.shared.close()
@@ -148,16 +619,98 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Plays a film or episode; a show starts at its next episode.
-    func watch(_ item: JSON) {
-        switch item.s("type") {
-        case "movie", "episode", "video", "musicVideo": playVideo(item)
-        case "series":
-            Task {
-                let r = try? await Core.shared.obj("tv.nextUp", ["accountId": item.s("accountId"), "seriesId": item.id])
-                if let next = r?.a("items").first { playVideo(next) } else { say("Nothing up next in \(item.s("name"))") }
+    /// After a film or episode closes: positions and watched marks have changed.
+    func afterVideo() {
+        watchVersion += 1
+        Task { await loadHome() }
+    }
+
+    // ---------------------------------------------------------------- the keyboard
+
+    /// Escape goes back, Space plays and pauses (not while typing), ⌘F searches. True when it was used.
+    func key(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        let typing = event.window?.firstResponder is NSTextView
+        if VideoWindow.shared.owns(event.window) {
+            guard mods.isEmpty, !typing else { return false }
+            switch event.keyCode {
+            case 49: command("video.toggle")
+            case 123: command("video.seek", ["offsetMs": -10_000])
+            case 124: command("video.seek", ["offsetMs": 10_000])
+            default: return false
             }
-        default: break
+            return true
         }
+        switch event.keyCode {
+        case 53:  // Escape
+            if dialog != nil { dialog = nil; return true }
+            if menu != nil { menu = nil; return true }
+            if typing {
+                _ = event.window?.makeFirstResponder(nil)
+                return true
+            }
+            if !pages.isEmpty { back(); return true }
+            return false
+        case 49:  // Space
+            guard mods.isEmpty, !typing, song != nil else { return false }
+            command("music.toggle")
+            return true
+        default:
+            if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
+                menu = nil
+                if !pages.isEmpty {
+                    withAnimation(.easeOut(duration: 0.2)) { pages.removeAll() }
+                }
+                if tab == .profile { tab = .media }
+                searchTick += 1
+                return true
+            }
+            return false
+        }
+    }
+}
+
+/// The DJ's lines: the PC voice's file when it made the line in time, else this Mac's own voice; the music is
+/// turned down while it talks.
+@MainActor
+final class DjVoice: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
+    private let speech = AVSpeechSynthesizer()
+    private var player: AVAudioPlayer?
+
+    override init() {
+        super.init()
+        speech.delegate = self
+    }
+
+    func say(_ line: JSON) {
+        let wav = line.s("wav")
+        if !wav.isEmpty, let p = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: wav)) {
+            duck(true)
+            player = p
+            p.delegate = self
+            p.play()
+            return
+        }
+        let text = line.s("text")
+        guard !text.isEmpty else { return }
+        duck(true)
+        speech.speak(AVSpeechUtterance(string: text))
+    }
+
+    /// A sample line ("Hey, I'm …"), from the DJ voice settings.
+    func sample(_ r: JSON) {
+        say(r)
+    }
+
+    private func duck(_ on: Bool) {
+        Task { _ = try? await Core.shared.obj("music.duck", ["on": on]) }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.duck(false) }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in self.duck(false) }
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Finstack for the Mac.
@@ -10,82 +11,47 @@ struct FinstackApp: App {
         WindowGroup("Finstack") {
             ContentView()
                 .environmentObject(model)
-                .frame(minWidth: 960, minHeight: 620)
                 .preferredColorScheme(.dark)
-                .task { await model.refresh() }
+                .tint(G.accent)
+                .task { await model.start() }
         }
+        .defaultSize(width: 1280, height: 820)
         .windowStyle(.hiddenTitleBar)
         .commands {
-            CommandMenu("Playback") {
-                Button(model.music.b("playing") ? "Pause" : "Play") { model.player("music.toggle") }
-                    .keyboardShortcut(.space, modifiers: [])
-                Button("Next Song") { model.player("music.next") }.keyboardShortcut(.rightArrow, modifiers: .command)
-                Button("Previous Song") { model.player("music.previous") }.keyboardShortcut(.leftArrow, modifiers: .command)
+            // Settings live in the window, on the tab's own page (as the phone's gear by Refresh).
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { model.openSettings() }.keyboardShortcut(",", modifiers: .command)
             }
-        }
-
-        Settings {
-            SettingsView().environmentObject(model).frame(width: 560, height: 520).preferredColorScheme(.dark)
+            CommandGroup(replacing: .newItem) {}
+            CommandMenu("Go") {
+                Button("Media") { model.choose(.media) }.keyboardShortcut("1", modifiers: .command)
+                Button("Music") { model.choose(.music) }.keyboardShortcut("2", modifiers: .command)
+                Button("Profile") { model.choose(.profile) }.keyboardShortcut("3", modifiers: .command)
+                Divider()
+                Button("Back") { model.back() }.keyboardShortcut("[", modifiers: .command).disabled(model.pages.isEmpty)
+            }
+            CommandMenu("Playback") {
+                Button(model.playing ? "Pause" : "Play") { model.command("music.toggle") }.disabled(model.song == nil)
+                Button("Next Song") { model.command("music.next") }.keyboardShortcut(.rightArrow, modifiers: .command)
+                Button("Previous Song") { model.command("music.previous") }.keyboardShortcut(.leftArrow, modifiers: .command)
+                Divider()
+                Button("Now Playing") { model.open(.nowPlaying) }.keyboardShortcut("p", modifiers: [.command, .shift]).disabled(model.song == nil)
+                Button("Queue") { model.open(.queue) }.keyboardShortcut("u", modifiers: [.command, .shift]).disabled(model.song == nil)
+            }
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var keys: Any?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Escape goes back, Space plays and pauses (not while typing), ⌘F searches.
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let used = MainActor.assumeIsolated { AppModel.shared.key(event) }
+            return used ? nil : event
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-}
-
-/// The window: the sidebar and the page over the backdrop, the player bar along the bottom (as the Sonicwave
-/// desktop app has it); server setup first when there's no server yet.
-struct ContentView: View {
-    @EnvironmentObject var model: AppModel
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            Backdrop()
-            if !model.started {
-                ProgressView()
-            } else if model.accounts.isEmpty {
-                ServerSetup()
-            } else {
-                VStack(spacing: 0) {
-                    NavigationSplitView {
-                        Sidebar()
-                            .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 300)
-                    } detail: {
-                        ZStack {
-                            Backdrop()
-                            Group {
-                                if let detail = model.detail {
-                                    DetailView(detail: detail)
-                                } else {
-                                    page
-                                }
-                            }
-                        }
-                    }
-                    if model.song != nil {
-                        PlayerBar().padding(.horizontal, 12).padding(.bottom, 12).padding(.top, 6)
-                    }
-                }
-            }
-            if let problem = model.problem {
-                Text(problem).padding(.horizontal, 18).padding(.vertical, 10).glassCapsule().padding(.top, 14)
-                    .onTapGesture { model.problem = nil }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(.easeOut(duration: 0.2), value: model.problem)
-        .sheet(isPresented: $model.showPlayer) {
-            NowPlaying().environmentObject(model).frame(minWidth: 860, minHeight: 560)
-        }
-    }
-
-    @ViewBuilder
-    private var page: some View {
-        switch model.page {
-        case .media: MediaHome()
-        case .settings: ScrollView { SettingsView().padding(24) }
-        default: MusicSection(page: model.page).id(model.page)
-        }
-    }
 }

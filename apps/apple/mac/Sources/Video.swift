@@ -35,10 +35,16 @@ final class VideoWindow: NSObject, NSWindowDelegate {
         window?.close()
     }
 
+    /// Whether a key press came in this window (Space and the arrows work the film there).
+    func owns(_ w: NSWindow?) -> Bool {
+        w != nil && w === window
+    }
+
     nonisolated func windowWillClose(_ notification: Notification) {
         Task { @MainActor in
             Core.shared.setVideoView(nil)
             _ = try? await Core.shared.call("video.stop")
+            AppModel.shared.afterVideo()
         }
     }
 
