@@ -8,6 +8,14 @@ On the phone, open **[the android-preview release](https://github.com/dxtchman/F
 tap the APK and allow the install when Android asks. CI replaces it with every push to `main` that passes all
 checks. Each build is signed with the same key, so new builds install over old ones and keep your sign-in.
 
+That key is Firefin's release key, kept in the repository's secrets (`FIREFIN_KEYSTORE_B64`, the PKCS12 key store;
+`FIREFIN_KEYSTORE_PASSWORD`, `FIREFIN_KEY_ALIAS`, `FIREFIN_KEY_PASSWORD`). CI decodes it to a file outside the
+checkout for the build and prints the APK's certificate SHA-256 in the "Signing certificate" step. Builds without
+the secrets (forks' pull requests, your own computer) are signed with the debug key in `keystore/`, and don't
+install over the release builds.
+
+Firefin is a separate app from the old Finstack (`com.andy.firefin`): install it fresh and sign in again.
+
 Every CI run (branches too) also keeps the APK as its **firefin-android** artifact on the Actions tab.
 
 ## What it does

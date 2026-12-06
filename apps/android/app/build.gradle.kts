@@ -10,6 +10,11 @@ plugins {
 val mediaRoot: String? = (findProperty("firefin.mediaRoot") as String?) ?: System.getenv("FIREFIN_MEDIA_ROOT")
 val mediaJniLibs = layout.buildDirectory.dir("media-jni-libs")
 
+// The release key: CI decodes it from the repository's secrets to a file outside the checkout and hands over its path
+// and passwords in FIREFIN_KEYSTORE_FILE, FIREFIN_KEYSTORE_PASSWORD, FIREFIN_KEY_ALIAS and FIREFIN_KEY_PASSWORD.
+// Without them (forks, pull requests, a build on your own computer) the release APK is signed with the debug key.
+val releaseKeyStore: File? = System.getenv("FIREFIN_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile }
+
 android {
     namespace = "com.andy.firefin"
     compileSdk = 35
@@ -52,7 +57,7 @@ android {
         }
     }
 
-    // A fixed key, so each new build installs as an update instead of needing an uninstall.
+    // Fixed keys, so each new build installs as an update instead of needing an uninstall.
     signingConfigs {
         getByName("debug") {
             storeFile = rootProject.file("keystore/debug.keystore")
@@ -60,15 +65,24 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        if (releaseKeyStore != null) {
+            create("release") {
+                storeFile = releaseKeyStore
+                storeType = "PKCS12"
+                storePassword = System.getenv("FIREFIN_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FIREFIN_KEY_ALIAS")
+                keyPassword = System.getenv("FIREFIN_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("debug")
         }
-        // The APK you install: same key (so it updates in place), unused code removed.
+        // The APK you install: the release key when CI has it (so it updates in place), unused code removed.
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

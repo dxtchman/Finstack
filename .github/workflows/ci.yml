@@ -9,13 +9,14 @@
 #   android-media   the Android app's media libraries: libmpv and the one LGPL FFmpeg it shares with Sonica
 #                   (core/video/cmake/build-libmpv.sh), cached until a build script changes, then checked the way
 #                   the phone will load them
-#   android   the Android app: the core and its players through the NDK, Kotlin + Compose; the APK is kept as a
-#             download
+#   android   the Android app: the core and its players through the NDK, Kotlin + Compose; the APK, signed with the
+#             release key when the repository's secrets are there (the debug key otherwise), is kept as a download
 #   android-preview   on main, when everything above passed: the APK as the "android-preview" pre-release, so the
 #                     phone can install it from one fixed link
 #
 # The Sonica engine's own full checks (FFmpeg on every platform, the Kotlin golden files, web) are in sonica.yml.
-# Only android-preview writes anything (the pre-release), with the workflow's own token.
+# Only android-preview writes anything (the pre-release), with the workflow's own token. Only android reads secrets
+# (the release key).
 name: CI
 
 on:
@@ -532,10 +533,28 @@ jobs:
           (yes 2>/dev/null || true) | "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_FULL_VERSION" > /dev/null
           test -x "$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
 
+      # The release key, when the repository's secrets are there (forks' pull requests don't get them): decoded to a
+      # file outside the checkout. Gradle finds it and its passwords in the environment; none of it is printed.
+      - name: Release key
+        env:
+          KEYSTORE_B64: ${{ secrets.FIREFIN_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "No release key here: the APK is signed with the debug key."
+            exit 0
+          fi
+          store="$RUNNER_TEMP/firefin-release.p12"
+          (umask 077 && printf '%s' "$KEYSTORE_B64" | base64 -d > "$store")
+          echo "FIREFIN_KEYSTORE_FILE=$store" >> "$GITHUB_ENV"
+
       # Maven Central sometimes rate-limits GitHub's runners (HTTP 429): try again after a pause, but only for
       # download failures, never for a real build error.
       - name: Unit tests and APK
         working-directory: apps/android
+        env:
+          FIREFIN_KEYSTORE_PASSWORD: ${{ secrets.FIREFIN_KEYSTORE_PASSWORD }}
+          FIREFIN_KEY_ALIAS: ${{ secrets.FIREFIN_KEY_ALIAS }}
+          FIREFIN_KEY_PASSWORD: ${{ secrets.FIREFIN_KEY_PASSWORD }}
         run: |
           for attempt in 1 2 3; do
             if gradle :app:testReleaseUnitTest :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
@@ -571,6 +590,33 @@ jobs:
           # Only the JNI functions may be visible.
           extra="$("$nm" -D --defined-only "$so" | grep -v ' T Java_com_andy_firefin_core_FirefinNative_' | grep -v ' T JNI_OnLoad' || true)"
           if [ -n "$extra" ]; then echo "::error::libfirefin.so exports more than its JNI functions:"; echo "$extra"; exit 1; fi
+
+      # Which key signed the APK, by its certificate's SHA-256. With the release key it must be that key's certificate.
+      - name: Signing certificate
+        env:
+          FIREFIN_KEYSTORE_PASSWORD: ${{ secrets.FIREFIN_KEYSTORE_PASSWORD }}
+          FIREFIN_KEY_ALIAS: ${{ secrets.FIREFIN_KEY_ALIAS }}
+        run: |
+          apk=apps/android/app/build/outputs/apk/release/app-release.apk
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          apksigner="$(ls -d "$sdk"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          "$apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/certs.txt"
+          sha="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")"
+          [ -n "$sha" ] || { echo "::error::apksigner printed no certificate"; exit 1; }
+          if [ -n "${FIREFIN_KEYSTORE_FILE:-}" ]; then
+            key="release key"
+            want="$(keytool -exportcert -keystore "$FIREFIN_KEYSTORE_FILE" -storetype PKCS12 \
+              -storepass:env FIREFIN_KEYSTORE_PASSWORD -alias "$FIREFIN_KEY_ALIAS" | sha256sum | cut -d' ' -f1)"
+            [ "$sha" = "$want" ] || { echo "::error::the APK isn't signed with the release key"; exit 1; }
+          else
+            key="debug key"
+          fi
+          echo "::notice title=APK signed with the $key::certificate SHA-256 $sha"
+          echo "The APK is signed with the $key: certificate SHA-256 \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the release key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firefin-release.p12"
 
       - name: Name the APK
         run: |
