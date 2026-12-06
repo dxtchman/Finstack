@@ -1,9 +1,9 @@
-# Finstack on every push and pull request.
+# Firefin on every push and pull request.
 #
 #   linux     GCC: the core with its music and video players (Ubuntu's FFmpeg and libmpv), its tests (with
-#             Sonica's sound and player tests), finstack-cli, and the Android JNI layer checked on the runner's
+#             Sonica's sound and player tests), firefin-cli, and the Android JNI layer checked on the runner's
 #             JVM (apps/android/hosttest)
-#   windows   MSVC, OpenSSL from vcpkg: the core without the players, its tests, finstack-cli
+#   windows   MSVC, OpenSSL from vcpkg: the core without the players, its tests, firefin-cli
 #   macos     Apple Silicon, Homebrew OpenSSL: the same
 #   ios       the core for the iPhone, built only (CI can't run iPhone code): proves it compiles and links
 #   android-media   the Android app's media libraries: libmpv and the one LGPL FFmpeg it shares with Sonica
@@ -56,7 +56,7 @@ jobs:
             libavformat-dev libavcodec-dev libswresample-dev libavutil-dev libmpv-dev
 
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFINSTACK_WITH_MEDIA=ON
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIREFIN_WITH_MEDIA=ON
 
       - name: Build
         run: cmake --build build
@@ -64,9 +64,9 @@ jobs:
       - name: Test
         run: ctest --test-dir build -V
 
-      - name: finstack-cli
+      - name: firefin-cli
         run: |
-          cli=build/tools/finstack-cli/finstack-cli
+          cli=build/tools/firefin-cli/firefin-cli
           "$cli" --data "$RUNNER_TEMP/cli" info
           "$cli" --data "$RUNNER_TEMP/cli" tabs
           # Nothing listens on port 1: a clear network error, not a crash.
@@ -77,8 +77,8 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: finstack-cli-linux-x64
-          path: build/tools/finstack-cli/finstack-cli
+          name: firefin-cli-linux-x64
+          path: build/tools/firefin-cli/firefin-cli
 
   windows:
     name: Windows (MSVC)
@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 60
     env:
       VCPKG_DEFAULT_BINARY_CACHE: 'C:\vcpkg-binary-cache'
-      # Static OpenSSL with the normal (DLL) C runtime: one finstack-cli.exe with nothing to ship beside it.
+      # Static OpenSSL with the normal (DLL) C runtime: one firefin-cli.exe with nothing to ship beside it.
       VCPKG_PACKAGE: "openssl:x64-windows-static-md"
     defaults:
       run:
@@ -152,17 +152,17 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           ctest --test-dir build -V
 
-      - name: finstack-cli
+      - name: firefin-cli
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $cli = "build\tools\finstack-cli\finstack-cli.exe"
+          $cli = "build\tools\firefin-cli\firefin-cli.exe"
           & $cli --data "$env:RUNNER_TEMP\cli" info
           & $cli --data "$env:RUNNER_TEMP\cli" tabs
 
       - uses: actions/upload-artifact@v7
         with:
-          name: finstack-cli-windows-x64
-          path: build/tools/finstack-cli/finstack-cli.exe
+          name: firefin-cli-windows-x64
+          path: build/tools/firefin-cli/firefin-cli.exe
 
   macos:
     name: Mac (Apple Silicon)
@@ -188,16 +188,16 @@ jobs:
       - name: Test
         run: ctest --test-dir build -V
 
-      - name: finstack-cli
+      - name: firefin-cli
         run: |
-          cli=build/tools/finstack-cli/finstack-cli
+          cli=build/tools/firefin-cli/firefin-cli
           "$cli" --data "$RUNNER_TEMP/cli" info
           "$cli" --data "$RUNNER_TEMP/cli" tabs
 
       - uses: actions/upload-artifact@v7
         with:
-          name: finstack-cli-macos-arm64
-          path: build/tools/finstack-cli/finstack-cli
+          name: firefin-cli-macos-arm64
+          path: build/tools/firefin-cli/firefin-cli
 
   desktop-linux:
     name: Linux app (Qt)
@@ -218,17 +218,17 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFINSTACK_WITH_MEDIA=ON -DFINSTACK_BUILD_LINUX_APP=ON \
-            -DFINSTACK_BUILD_TESTS=OFF -DFINSTACK_BUILD_TOOLS=OFF -DFINSTACK_BUILD_AUDIO_TESTS=OFF
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIREFIN_WITH_MEDIA=ON -DFIREFIN_BUILD_LINUX_APP=ON \
+            -DFIREFIN_BUILD_TESTS=OFF -DFIREFIN_BUILD_TOOLS=OFF -DFIREFIN_BUILD_AUDIO_TESTS=OFF
 
       - name: Build
-        run: cmake --build build --target finstack-desktop
+        run: cmake --build build --target firefin-desktop
 
       # The window loads and settles: a hang, a QML mistake or a name it can't find fails this.
       - name: Start it without a screen
         run: |
           set +e
-          QT_QPA_PLATFORM=offscreen FINSTACK_START_CHECK=1 HOME="$RUNNER_TEMP" timeout 30 build/apps/linux/finstack 2>&1 | tee start.log
+          QT_QPA_PLATFORM=offscreen FIREFIN_START_CHECK=1 HOME="$RUNNER_TEMP" timeout 30 build/apps/linux/firefin 2>&1 | tee start.log
           code=${PIPESTATUS[0]}
           if grep -E "qrc:.*(Error|error|is not a type|not installed|Unable to assign|ReferenceError|TypeError)" start.log; then exit 1; fi
           [ "$code" = 0 ] && grep -q "window ready" start.log
@@ -248,28 +248,28 @@ jobs:
           chmod +x linuxdeploy linuxdeploy-plugin-qt
           mv linuxdeploy-plugin-qt linuxdeploy-plugin-qt-x86_64.AppImage
           mkdir -p AppDir/usr/bin
-          cp build/apps/linux/finstack AppDir/usr/bin/
+          cp build/apps/linux/firefin AppDir/usr/bin/
           ./linuxdeploy --appdir AppDir --plugin qt --output appimage \
-            --desktop-file apps/linux/finstack.desktop --icon-file apps/linux/finstack.png
-          [ -f Finstack-x86_64.AppImage ] || mv Finstack*.AppImage Finstack-x86_64.AppImage
-          ls -la Finstack-x86_64.AppImage
+            --desktop-file apps/linux/firefin.desktop --icon-file apps/linux/firefin.png
+          [ -f Firefin-x86_64.AppImage ] || mv Firefin*.AppImage Firefin-x86_64.AppImage
+          ls -la Firefin-x86_64.AppImage
 
       # The AppImage itself starts with only what it carries.
       - name: Start the AppImage without a screen
         run: |
           set +e
-          QT_QPA_PLATFORM=offscreen FINSTACK_START_CHECK=1 APPIMAGE_EXTRACT_AND_RUN=1 HOME="$RUNNER_TEMP" \
-            timeout 60 ./Finstack-x86_64.AppImage 2>&1 | tee appimage.log
+          QT_QPA_PLATFORM=offscreen FIREFIN_START_CHECK=1 APPIMAGE_EXTRACT_AND_RUN=1 HOME="$RUNNER_TEMP" \
+            timeout 60 ./Firefin-x86_64.AppImage 2>&1 | tee appimage.log
           code=${PIPESTATUS[0]}
           if grep -E "qrc:.*(Error|error|is not a type|not installed|Unable to assign|ReferenceError|TypeError)|Could not find the Qt platform plugin|could not be loaded" appimage.log; then exit 1; fi
           [ "$code" = 0 ] && grep -q "window ready" appimage.log
 
       - uses: actions/upload-artifact@v7
         with:
-          name: finstack-desktop-linux-x64
+          name: firefin-desktop-linux-x64
           path: |
-            Finstack-x86_64.AppImage
-            build/apps/linux/finstack
+            Firefin-x86_64.AppImage
+            build/apps/linux/firefin
 
   mac-app:
     name: Mac app (SwiftUI)
@@ -299,28 +299,28 @@ jobs:
           PKG_CONFIG_ALLOW_SYSTEM_CFLAGS: 1
           PKG_CONFIG_ALLOW_SYSTEM_LIBS: 1
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFINSTACK_WITH_MEDIA=ON -DFINSTACK_BUILD_MAC_APP=ON \
-            -DFINSTACK_BUILD_TESTS=OFF -DFINSTACK_BUILD_TOOLS=OFF -DFINSTACK_BUILD_AUDIO_TESTS=OFF \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DFIREFIN_WITH_MEDIA=ON -DFIREFIN_BUILD_MAC_APP=ON \
+            -DFIREFIN_BUILD_TESTS=OFF -DFIREFIN_BUILD_TOOLS=OFF -DFIREFIN_BUILD_AUDIO_TESTS=OFF \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" \
             -DCMAKE_C_FLAGS="-isystem $BREW/include" -DCMAKE_CXX_FLAGS="-isystem $BREW/include" \
             -DCMAKE_EXE_LINKER_FLAGS="-L$BREW/lib"
 
       - name: Build
-        run: cmake --build build --target finstack-mac
+        run: cmake --build build --target firefin-mac
 
       # FFmpeg, mpv and OpenSSL go inside the app, then it's signed (ad hoc) so Apple Silicon runs it.
       - name: Bundle
         run: |
-          app=build/apps/apple/mac/Finstack.app
+          app=build/apps/apple/mac/Firefin.app
           rm -f "$app/Contents/MacOS/"*.d   # the Swift compiler's dependency list, not part of the app
-          dylibbundler -od -b -x "$app/Contents/MacOS/Finstack" -d "$app/Contents/Frameworks" -p @executable_path/../Frameworks/
+          dylibbundler -od -b -x "$app/Contents/MacOS/Firefin" -d "$app/Contents/Frameworks" -p @executable_path/../Frameworks/
           codesign --force --deep --sign - "$app"
-          cd build/apps/apple/mac && ditto -c -k --keepParent Finstack.app Finstack-mac.zip
+          cd build/apps/apple/mac && ditto -c -k --keepParent Firefin.app Firefin-mac.zip
 
       - uses: actions/upload-artifact@v7
         with:
-          name: finstack-mac
-          path: build/apps/apple/mac/Finstack-mac.zip
+          name: firefin-mac
+          path: build/apps/apple/mac/Firefin-mac.zip
 
   ios:
     name: iPhone (built only)
@@ -341,7 +341,7 @@ jobs:
             -DCMAKE_MACOSX_BUNDLE=OFF
 
       - name: Build
-        run: cmake --build build-ios --target finstack_core
+        run: cmake --build build-ios --target firefin_core
 
       - name: What was built
         run: find build-ios -name '*.a' -not -path '*/CMakeFiles/*' -print0 | xargs -0 file
@@ -414,7 +414,7 @@ jobs:
           nm="$bin/llvm-nm"
           cat "$dir/versions.txt"
           libs="libmpv.so libavcodec.so libavformat.so libavutil.so libavfilter.so libswscale.so libswresample.so"
-          # What libfinstack.so and libmpv.so may need on the phone: these libraries and Android's own.
+          # What libfirefin.so and libmpv.so may need on the phone: these libraries and Android's own.
           allowed="$libs libc.so libm.so libdl.so liblog.so libandroid.so libEGL.so libGLESv2.so libGLESv3.so
             libmediandk.so libOpenSLES.so libaaudio.so libz.so libnativewindow.so"
           failed=0
@@ -492,7 +492,7 @@ jobs:
 
       - name: Media libraries
         run: |
-          echo "FINSTACK_MEDIA_ROOT=$RUNNER_TEMP/android-media" >> "$GITHUB_ENV"
+          echo "FIREFIN_MEDIA_ROOT=$RUNNER_TEMP/android-media" >> "$GITHUB_ENV"
           cat "$RUNNER_TEMP/android-media/versions.txt"
 
       - uses: actions/setup-java@v6
@@ -534,7 +534,7 @@ jobs:
           apk="$(find apps/android/app/build/outputs/apk/release -name '*.apk' -print -quit)"
           if [ -z "$apk" ]; then echo "::error::no APK was built"; exit 1; fi
           ls -l "$apk"
-          unzip -l "$apk" | grep -E 'lib/.*/libfinstack\.so'
+          unzip -l "$apk" | grep -E 'lib/.*/libfirefin\.so'
           # The players' libraries ride along.
           for lib in libmpv.so libavcodec.so libavformat.so libavutil.so libavfilter.so libswscale.so libswresample.so; do
             unzip -l "$apk" | grep -q "lib/arm64-v8a/$lib" || { echo "::error::$lib is not in the APK"; exit 1; }
@@ -542,24 +542,24 @@ jobs:
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           readelf="$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           nm="$sdk/ndk/$NDK_FULL_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-          unzip -o -q "$apk" 'lib/arm64-v8a/libfinstack.so' -d "$RUNNER_TEMP/apk"
-          so="$RUNNER_TEMP/apk/lib/arm64-v8a/libfinstack.so"
+          unzip -o -q "$apk" 'lib/arm64-v8a/libfirefin.so' -d "$RUNNER_TEMP/apk"
+          so="$RUNNER_TEMP/apk/lib/arm64-v8a/libfirefin.so"
           # Android 15+ phones with 16 KB pages refuse libraries aligned for 4 KB.
           if "$readelf" -lW "$so" | awk '$1=="LOAD" && $NF!="0x4000"' | grep -q .; then
-            echo "::error::libfinstack.so has a LOAD segment not aligned to 16 KB"; exit 1
+            echo "::error::libfirefin.so has a LOAD segment not aligned to 16 KB"; exit 1
           fi
           # Only the JNI functions may be visible.
-          extra="$("$nm" -D --defined-only "$so" | grep -v ' T Java_com_andy_finstack_core_FinstackNative_' | grep -v ' T JNI_OnLoad' || true)"
-          if [ -n "$extra" ]; then echo "::error::libfinstack.so exports more than its JNI functions:"; echo "$extra"; exit 1; fi
+          extra="$("$nm" -D --defined-only "$so" | grep -v ' T Java_com_andy_firefin_core_FirefinNative_' | grep -v ' T JNI_OnLoad' || true)"
+          if [ -n "$extra" ]; then echo "::error::libfirefin.so exports more than its JNI functions:"; echo "$extra"; exit 1; fi
 
       - name: Name the APK
         run: |
           mkdir -p dist
-          cp apps/android/app/build/outputs/apk/release/app-release.apk "dist/Finstack-0.1.${GITHUB_RUN_NUMBER}.apk"
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "dist/Firefin-0.1.${GITHUB_RUN_NUMBER}.apk"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: finstack-android
+          name: firefin-android
           path: dist/*.apk
 
   android-preview:
@@ -573,7 +573,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: finstack-android
+          name: firefin-android
           path: dist
 
       - name: Replace the android-preview pre-release
@@ -587,4 +587,4 @@ jobs:
 
           Open this page on the phone, tap the APK, and allow the install when Android asks. New builds install over old ones and keep your sign-in."
           gh release create android-preview "$apk" --prerelease --target "$GITHUB_SHA" \
-            --title "Android preview $(basename "$apk" .apk | sed 's/Finstack-//')" --notes "$notes"
+            --title "Android preview $(basename "$apk" .apk | sed 's/Firefin-//')" --notes "$notes"

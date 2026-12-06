@@ -1,14 +1,14 @@
 // The server-neutral item model as JSON, and the connector calls a server type doesn't have.
-#include "finstack/media.hpp"
+#include "firefin/media.hpp"
 
 #include <array>
 #include <utility>
 
-#include "finstack/connector.hpp"
-#include "finstack/error.hpp"
-#include "finstack/playback.hpp"
+#include "firefin/connector.hpp"
+#include "firefin/error.hpp"
+#include "firefin/playback.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 constexpr std::array<std::pair<ItemType, const char*>, 13> kTypes{{
@@ -319,4 +319,4 @@ void Connector::reportCapabilities(const Session&) {}
 std::string Connector::socketUrl(const Session&) { return {}; }
 Headers Connector::socketHeaders(const Session&) { return {}; }
 
-} // namespace finstack
+} // namespace firefin

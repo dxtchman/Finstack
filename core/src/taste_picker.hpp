@@ -9,9 +9,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "finstack/json.hpp"
+#include "firefin/json.hpp"
 
-namespace finstack::taste_picker {
+namespace firefin::taste_picker {
 
 constexpr int kMinFans = 3000;      // Deezer undercounts electronic artists, so it's kept low
 constexpr double kMinShare = 0.3;   // share of an artist's songs that must be in a genre for them to play it
@@ -71,4 +71,4 @@ std::vector<const Artist*> searchArtists(const std::vector<Artist>& artists, con
 // The most popular well-known artists, when no genre was picked.
 std::vector<const Artist*> topArtists(const std::vector<Artist>& artists, size_t limit = 60);
 
-} // namespace finstack::taste_picker
+} // namespace firefin::taste_picker

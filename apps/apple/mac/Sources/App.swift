@@ -1,14 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// Finstack for the Mac.
+/// Firefin for the Mac.
 @main
-struct FinstackApp: App {
+struct FirefinApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var model = AppModel.shared
 
     var body: some Scene {
-        WindowGroup("Finstack") {
+        WindowGroup("Firefin") {
             ContentView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)

@@ -1,11 +1,11 @@
 # The native library calls into these classes by name (JNI): keep them and their members as they are.
--keep class com.andy.finstack.core.FinstackNative { *; }
--keep class com.andy.finstack.core.HttpBridge { *; }
--keep class com.andy.finstack.core.HttpResult { *; }
--keep class com.andy.finstack.core.SecretBridge { *; }
--keep class com.andy.finstack.core.StreamBridge { *; }
--keep class com.andy.finstack.core.StreamResult { *; }
--keep class com.andy.finstack.core.StreamRead { *; }
--keep class com.andy.finstack.core.EventBridge { *; }
--keep class com.andy.finstack.core.SocketBridge { *; }
--keep class com.andy.finstack.core.SocketConn { *; }
+-keep class com.andy.firefin.core.FirefinNative { *; }
+-keep class com.andy.firefin.core.HttpBridge { *; }
+-keep class com.andy.firefin.core.HttpResult { *; }
+-keep class com.andy.firefin.core.SecretBridge { *; }
+-keep class com.andy.firefin.core.StreamBridge { *; }
+-keep class com.andy.firefin.core.StreamResult { *; }
+-keep class com.andy.firefin.core.StreamRead { *; }
+-keep class com.andy.firefin.core.EventBridge { *; }
+-keep class com.andy.firefin.core.SocketBridge { *; }
+-keep class com.andy.firefin.core.SocketConn { *; }

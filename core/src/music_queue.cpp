@@ -5,10 +5,10 @@
 #include <cmath>
 #include <algorithm>
 
-#include "finstack/music.hpp"
+#include "firefin/music.hpp"
 #include "sonica/automix.hpp"
 
-namespace finstack {
+namespace firefin {
 
 const char* repeatId(MusicQueue::Repeat r) {
     switch (r) {
@@ -250,4 +250,4 @@ void MusicQueue::load(const Json& saved) {
     }
 }
 
-} // namespace finstack
+} // namespace firefin

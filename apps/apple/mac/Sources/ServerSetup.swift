@@ -18,7 +18,7 @@ struct ServerSetup: View {
         let canCancel = !model.accounts.isEmpty
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Finstack").font(.system(size: 40, weight: .bold)).tracking(-0.6).foregroundStyle(G.text)
+                Text("Firefin").font(.system(size: 40, weight: .bold)).tracking(-0.6).foregroundStyle(G.text)
                 Text(canCancel ? "Add another server" : "Connect your media server").font(.titleMedium).foregroundStyle(G.dim)
                     .padding(.top, 4).padding(.bottom, 28)
                 FieldLabel(text: "Server address")
@@ -241,7 +241,7 @@ struct QuickConnectCard: View {
     }
 }
 
-/// The first-run setup: what Finstack calls you (the DJ and the other smart features use it), the look (Glass, with
+/// The first-run setup: what Firefin calls you (the DJ and the other smart features use it), the look (Glass, with
 /// a backdrop, changing as you pick), and folders of music on this Mac. Asked once; all of it can be changed later
 /// in Profile and Music's Local section.
 struct Welcome: View {
@@ -264,8 +264,8 @@ struct Welcome: View {
                 switch step {
                 case 0:
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Welcome to Finstack").font(.system(size: 28, weight: .bold)).foregroundStyle(G.text)
-                        Text("Your films, shows and music in one place. First, what should Finstack call you? The DJ and the other smart features use it.")
+                        Text("Welcome to Firefin").font(.system(size: 28, weight: .bold)).foregroundStyle(G.text)
+                        Text("Your films, shows and music in one place. First, what should Firefin call you? The DJ and the other smart features use it.")
                             .font(.bodyLarge).foregroundStyle(G.dim).padding(.top, 8).padding(.bottom, 20)
                             .fixedSize(horizontal: false, vertical: true)
                         GlassField(text: $name, placeholder: "Your name").onSubmit(next)
@@ -283,7 +283,7 @@ struct Welcome: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Image(systemName: "music.note.house.fill").font(.system(size: 36)).foregroundStyle(G.accent)
                         Text("Music on this Mac").font(.system(size: 28, weight: .bold)).foregroundStyle(G.text).padding(.top, 12)
-                        Text("Finstack can also play the songs saved on this Mac, in the Local section of Music. It only reads the folders you pick, nothing else on this Mac. You can do this later too.")
+                        Text("Firefin can also play the songs saved on this Mac, in the Local section of Music. It only reads the folders you pick, nothing else on this Mac. You can do this later too.")
                             .font(.bodyLarge).foregroundStyle(G.dim).padding(.top, 8)
                             .fixedSize(horizontal: false, vertical: true)
                     }

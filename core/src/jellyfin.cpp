@@ -10,14 +10,14 @@
 #include <cmath>
 #include <functional>
 
-#include "finstack/connector.hpp"
-#include "finstack/error.hpp"
-#include "finstack/json.hpp"
-#include "finstack/log.hpp"
-#include "finstack/url.hpp"
+#include "firefin/connector.hpp"
+#include "firefin/error.hpp"
+#include "firefin/json.hpp"
+#include "firefin/log.hpp"
+#include "firefin/url.hpp"
 #include "lyrics.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 // Artwork widths in pixels: sharp on a 1440p phone without wasting data.
@@ -982,7 +982,7 @@ private:
         return d;
     }
 
-    // MediaBrowser Client="Finstack", Device="...", DeviceId="...", Version="...", Token="..."
+    // MediaBrowser Client="Firefin", Device="...", DeviceId="...", Version="...", Token="..."
     // Values are URL-encoded, which Jellyfin and Emby decode, so names with quotes or commas are safe.
     std::string authorization(const std::string& token) const {
         std::string s = "MediaBrowser Client=\"" + urlEncode(id_.clientName) + "\", Device=\"" +
@@ -1253,7 +1253,7 @@ private:
         for (const char* f : {"ass", "ssa", "srt", "subrip", "vtt", "webvtt", "sub"})
             subtitles.push_back(Json{{"Format", f}, {"Method", "External"}});
         return Json{
-            {"Name", "Finstack"},
+            {"Name", "Firefin"},
             {"MaxStreamingBitrate", maxBitrate},
             {"MaxStaticBitrate", maxBitrate},
             {"MusicStreamingTranscodingBitrate", 320000},
@@ -1284,7 +1284,7 @@ private:
     ClientIdentity id_;
 };
 
-// Other servers answer these, so discovery can name what it found even before Finstack supports it.
+// Other servers answer these, so discovery can name what it found even before Firefin supports it.
 std::optional<ServerInfo> probeOther(HttpTransport& http, const std::string& base) {
     const auto fetch = [&](const std::string& path) {
         HttpRequest req;
@@ -1361,9 +1361,9 @@ ServerInfo discoverServer(HttpTransport& http, const ClientIdentity& identity, c
     }
     if (firstOther)
         throw Error(ErrorCode::Unsupported,
-                    "Something answered at that address, but it isn't a media server Finstack knows yet");
+                    "Something answered at that address, but it isn't a media server Firefin knows yet");
     throw Error(ErrorCode::Network, "Couldn't reach a server at \"" + typed + "\". Check the address and that the "
                                     "server is running. (" + std::string(firstNetwork ? firstNetwork->what() : "") + ")");
 }
 
-} // namespace finstack
+} // namespace firefin

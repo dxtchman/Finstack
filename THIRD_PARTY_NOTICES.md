@@ -1,6 +1,6 @@
 # Third-party code
 
-Finstack is licensed under the Mozilla Public License 2.0 (`LICENSE`). It includes the following code from
+Firefin is licensed under the Mozilla Public License 2.0 (`LICENSE`). It includes the following code from
 other projects, each under its own license.
 
 | Project | Where | License |

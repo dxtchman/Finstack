@@ -1,20 +1,20 @@
-# Finstack for Android
+# Firefin for Android
 
-Kotlin + Jetpack Compose screens on top of the C++ core (`libfinstack.so`).
+Kotlin + Jetpack Compose screens on top of the C++ core (`libfirefin.so`).
 
 ## Install
 
-On the phone, open **[the android-preview release](https://github.com/dxtchman/finstack/releases/tag/android-preview)**,
+On the phone, open **[the android-preview release](https://github.com/dxtchman/Firefin/releases/tag/android-preview)**,
 tap the APK and allow the install when Android asks. CI replaces it with every push to `main` that passes all
 checks. Each build is signed with the same key, so new builds install over old ones and keep your sign-in.
 
-Every CI run (branches too) also keeps the APK as its **finstack-android** artifact on the Actions tab.
+Every CI run (branches too) also keeps the APK as its **firefin-android** artifact on the Actions tab.
 
 ## What it does
 
 - **Sign in to Jellyfin** (or Silo): type the address the way you would anywhere (`192.168.1.20`,
   `nas.local`, `media.example.com` or a full URL), then a password or a Quick Connect code approved from
-  another device. Finstack tries the likely addresses and names what it finds.
+  another device. Firefin tries the likely addresses and names what it finds.
 - **The bottom bar fills itself** from your libraries: Movies/TV, Music, Books, Games, Photos, then Profile.
 - **Movies/TV**: Continue watching, Next up and Latest; libraries with sort, filters and the letter bar; details
   for films, shows, seasons, episodes, collections and people; search; played and favourite marks.
@@ -33,8 +33,8 @@ Every CI run (branches too) also keeps the APK as its **finstack-android** artif
 
 | Piece | Where | What it does |
 |---|---|---|
-| `FinstackCore` | `app/src/main/java/com/andy/finstack/core/FinstackCore.kt` | Starts the core once per process; `call("command", params)` off the main thread |
-| `FinstackNative` | `.../core/FinstackNative.kt` | The JNI functions; strings cross as UTF-8 byte arrays |
+| `FirefinCore` | `app/src/main/java/com/andy/firefin/core/FirefinCore.kt` | Starts the core once per process; `call("command", params)` off the main thread |
+| `FirefinNative` | `.../core/FirefinNative.kt` | The JNI functions; strings cross as UTF-8 byte arrays |
 | `HttpBridge` | `.../core/HttpBridge.kt` | The core's HTTP, through HttpURLConnection, so the phone's certificates (including ones you installed for your server), proxies and network rules apply |
 | `SecretBridge` | `.../core/SecretBridge.kt` | Sign-in tokens, encrypted with a key in the Android Keystore |
 | `StreamBridge` | `.../core/StreamBridge.kt` | The players read films and songs through it, a range at a time, over the phone's HTTP |
@@ -42,7 +42,7 @@ Every CI run (branches too) also keeps the APK as its **finstack-android** artif
 | `Playback` | `.../ui/Playback.kt` | What's playing, music and video, for the screens and the media session |
 | Screens | `.../ui/` | `SignInScreen`, `HomeScreen`, `MoviesTv`, `DetailsScreen`, `Player` (video), `Music`, `Settings`, themes from the core's theme files |
 | Media session | `.../playback/` | `PlaybackService` (notification, lock screen, background), `CorePlayer` (the core's player as a Media3 player), `AudioGuard` (audio focus, headphones unplugged) |
-| JNI | `native/jni/finstack_jni.cpp` | `libfinstack.so`: only the JNI functions are exported |
+| JNI | `native/jni/firefin_jni.cpp` | `libfirefin.so`: only the JNI functions are exported |
 | Host test | `hosttest/run.sh` | Builds the JNI layer for a desktop JVM and drives it from Java stand-ins for the Kotlin classes |
 
 Gradle builds the C++ through the repository's top-level `CMakeLists.txt` (NDK r28, arm64-v8a, 16 KB pages).

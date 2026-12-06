@@ -12,10 +12,10 @@
 #include <unordered_map>
 #include <vector>
 
-#include "finstack/json.hpp"
+#include "firefin/json.hpp"
 #include "mixes.hpp"
 
-namespace finstack::dj {
+namespace firefin::dj {
 
 // One DJ session: what it played and where it went.
 struct Session {
@@ -63,4 +63,4 @@ std::vector<std::string> tempoOrder(const std::vector<std::string>& ids, size_t 
 // What the DJ says after "Switch it up": an opener, why this set, and the first song (Sonicwave's lines, about 11 s).
 std::string switchLine(const Set& set, const std::string& firstTitle, const std::string& firstArtist, std::mt19937& rng);
 
-} // namespace finstack::dj
+} // namespace firefin::dj

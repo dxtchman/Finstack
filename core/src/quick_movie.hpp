@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "finstack/media.hpp"
+#include "firefin/media.hpp"
 
-namespace finstack::quick_movie {
+namespace firefin::quick_movie {
 
 struct Ask {
     std::vector<std::string> genres;  // the server's own genre names
@@ -38,4 +38,4 @@ std::string franchise(const std::string& name);
 // The line offered with the film: "How about The Mask (1994)? A 101-minute comedy, rated 6.9."
 std::string reply(const Ask& a, const MediaItem& m);
 
-} // namespace finstack::quick_movie
+} // namespace firefin::quick_movie

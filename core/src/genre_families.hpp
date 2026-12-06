@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-namespace finstack::genres {
+namespace firefin::genres {
 
 struct Family {
     std::string id, name;
@@ -57,4 +57,4 @@ std::vector<std::string> familiesOf(const std::vector<std::pair<std::string, dou
 // "#ff232526" style colour for JSON.
 std::string colour(uint32_t argb);
 
-} // namespace finstack::genres
+} // namespace firefin::genres

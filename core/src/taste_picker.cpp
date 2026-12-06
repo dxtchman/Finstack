@@ -7,7 +7,7 @@
 
 #include "genre_families.hpp"
 
-namespace finstack::taste_picker {
+namespace firefin::taste_picker {
 namespace {
 
 // Latin-1 Supplement and Latin Extended-A letters without their accents (U+00C0 to U+017F). Letters with no
@@ -209,4 +209,4 @@ std::vector<const Artist*> topArtists(const std::vector<Artist>& artists, size_t
     return out;
 }
 
-} // namespace finstack::taste_picker
+} // namespace firefin::taste_picker

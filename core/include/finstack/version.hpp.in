@@ -1,7 +1,0 @@
-#pragma once
-
-// Generated from core/include/finstack/version.hpp.in by CMake.
-#define FINSTACK_VERSION "@PROJECT_VERSION@"
-#define FINSTACK_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
-#define FINSTACK_VERSION_MINOR @PROJECT_VERSION_MINOR@
-#define FINSTACK_VERSION_PATCH @PROJECT_VERSION_PATCH@

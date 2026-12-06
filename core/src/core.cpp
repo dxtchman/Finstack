@@ -1,4 +1,4 @@
-#include "finstack/core.hpp"
+#include "firefin/core.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -7,10 +7,10 @@
 #include <set>
 #include <thread>
 
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
-#include "finstack/theme.hpp"
-#include "finstack/version.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
+#include "firefin/theme.hpp"
+#include "firefin/version.hpp"
 #include "connect.hpp"
 #include "params.hpp"
 #include "sonica/sonica.h"
@@ -19,7 +19,7 @@
 #include <TargetConditionals.h>
 #endif
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 const char* kTag = "core";
@@ -91,7 +91,7 @@ std::string supportNote(ServerKind kind) {
     case ServerKind::Navidrome:
     case ServerKind::Plex: return "";
     case ServerKind::Audiobookshelf: return "Audiobookshelf support arrives with the Books tab in Phase 4";
-    case ServerKind::Unknown: return "Finstack doesn't know this server yet";
+    case ServerKind::Unknown: return "Firefin doesn't know this server yet";
     }
     return "";
 }
@@ -117,8 +117,8 @@ CoreConfig CoreConfig::fromJson(const Json& j) {
     c.platform = optString(j, "platform", platformName());
     c.deviceName = optString(j, "deviceName");
     c.deviceId = optString(j, "deviceId");
-    c.clientName = optString(j, "clientName", "Finstack");
-    c.clientVersion = optString(j, "clientVersion", FINSTACK_VERSION);
+    c.clientName = optString(j, "clientName", "Firefin");
+    c.clientVersion = optString(j, "clientVersion", FIREFIN_VERSION);
     c.audioOutput = optString(j, "audioOutput", "default");
     c.videoOutput = optString(j, "videoOutput", "auto");
     c.videoDir = optString(j, "videoDir", "");
@@ -132,7 +132,7 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
     if (config_.dataDir != ":memory:") {
         std::error_code ec;
         std::filesystem::create_directories(config_.dataDir, ec);
-        dbPath = (std::filesystem::path(config_.dataDir) / "finstack.db").string();
+        dbPath = (std::filesystem::path(config_.dataDir) / "firefin.db").string();
     }
     db_ = std::make_unique<Database>(dbPath);
 
@@ -145,8 +145,8 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
             setSetting("device.id", config_.deviceId);
         }
     }
-    if (config_.deviceName.empty()) config_.deviceName = std::string("Finstack on ") + config_.platform;
-    if (config_.clientVersion.empty()) config_.clientVersion = FINSTACK_VERSION;
+    if (config_.deviceName.empty()) config_.deviceName = std::string("Firefin on ") + config_.platform;
+    if (config_.clientVersion.empty()) config_.clientVersion = FIREFIN_VERSION;
 
     identity_.clientName = config_.clientName;
     identity_.clientVersion = config_.clientVersion;
@@ -161,7 +161,7 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
     musicLibrary_ = std::make_unique<MusicLibrary>(*db_);
     musicLibrary_->setRetryDelay(std::chrono::milliseconds(std::max(0, config_.retryDelayMs)));
     registerCommands();
-    log::info(kTag, "Finstack core " + std::string(FINSTACK_VERSION) + " started on " + config_.platform);
+    log::info(kTag, "Firefin core " + std::string(FIREFIN_VERSION) + " started on " + config_.platform);
 }
 
 Core::~Core() { stopDj(); }
@@ -217,7 +217,7 @@ void Core::emit(const std::string& type, const Json& data) {
 
 HttpTransport& Core::http() {
     std::lock_guard<std::mutex> lock(setupMutex_);
-    if (!http_) throw Error(ErrorCode::Internal, "No HTTP client: the app must supply one (fs_core_set_http)");
+    if (!http_) throw Error(ErrorCode::Internal, "No HTTP client: the app must supply one (ff_core_set_http)");
     return *http_;
 }
 
@@ -424,7 +424,7 @@ std::string Core::callText(const std::string& method, const std::string& paramsJ
 void Core::registerCommands() {
     // ---- about
     commands_["core.info"] = [this](const Json&) {
-        return Json{{"version", FINSTACK_VERSION},
+        return Json{{"version", FIREFIN_VERSION},
                     {"platform", config_.platform},
                     {"deviceName", identity_.deviceName},
                     {"deviceId", identity_.deviceId},
@@ -643,4 +643,4 @@ void Core::registerCommands() {
     };
 }
 
-} // namespace finstack
+} // namespace firefin

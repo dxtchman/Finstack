@@ -10,10 +10,10 @@
 #include <thread>
 
 #include "fake_server.hpp"
-#include "finstack/core.hpp"
-#include "finstack/video.hpp"
+#include "firefin/core.hpp"
+#include "firefin/video.hpp"
 
-using namespace finstack;
+using namespace firefin;
 
 namespace {
 
@@ -102,14 +102,14 @@ TEST_CASE("playback settings stay within bounds") {
     CHECK(core.call("video.settings.get", Json::object())["result"]["subtitleScale"] == 1.5);
 }
 
-#ifdef FINSTACK_HAS_MPV
+#ifdef FIREFIN_HAS_MPV
 
 namespace {
 
 // Serves the clip for the server's stream addresses (direct and converted) and the French subtitles.
 struct ClipStreams : StreamTransport {
-    std::string clip = fstest::fixture("video/clip.mkv");
-    std::string subtitles = fstest::fixture("video/clip.fre.srt");
+    std::string clip = fftest::fixture("video/clip.mkv");
+    std::string subtitles = fftest::fixture("video/clip.fre.srt");
     std::atomic<int> videoOpens{0};
     std::atomic<int> subtitleOpens{0};
 
@@ -168,7 +168,7 @@ bool waitFor(Fn&& fn, int ms) {
 }
 
 struct VideoFixture {
-    fstest::FakeJellyfin server;
+    fftest::FakeJellyfin server;
     std::unique_ptr<Core> core;
     ClipStreams* streams = nullptr;
     std::string accountId;
@@ -183,7 +183,7 @@ struct VideoFixture {
         c.audioOutput = "null";
         c.videoOutput = "null";
         core = std::make_unique<Core>(c);
-        core->setHttp(std::make_unique<fstest::Forward>(server));
+        core->setHttp(std::make_unique<fftest::Forward>(server));
         auto s = std::make_unique<ClipStreams>();
         streams = s.get();
         core->setStreams(std::move(s));

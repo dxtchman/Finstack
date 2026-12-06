@@ -1,9 +1,9 @@
-#include "finstack/model.hpp"
+#include "firefin/model.hpp"
 
-#include "finstack/database.hpp"
-#include "finstack/secrets.hpp"
+#include "firefin/database.hpp"
+#include "firefin/secrets.hpp"
 
-namespace finstack {
+namespace firefin {
 
 const std::vector<Tab>& allTabs() {
     static const std::vector<Tab> tabs = {Tab::MoviesTv, Tab::Music,  Tab::Books,  Tab::Games,
@@ -91,4 +91,4 @@ void DatabaseSecretStore::put(const std::string& key, const std::string& value) 
 
 void DatabaseSecretStore::remove(const std::string& key) { db_.run("DELETE FROM secrets WHERE key = ?", {key}); }
 
-} // namespace finstack
+} // namespace firefin

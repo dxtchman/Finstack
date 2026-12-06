@@ -1,4 +1,4 @@
-// The core through its command bus and through finstack.h, the way the apps use it.
+// The core through its command bus and through firefin.h, the way the apps use it.
 #include <doctest.h>
 
 #include <cstring>
@@ -6,15 +6,15 @@
 #include <map>
 
 #include "fake_server.hpp"
-#include "finstack/core.hpp"
-#include "finstack/finstack.h"
+#include "firefin/core.hpp"
+#include "firefin/firefin.h"
 
-using namespace finstack;
+using namespace firefin;
 
 namespace {
 
 struct Fixture {
-    fstest::FakeJellyfin server;
+    fftest::FakeJellyfin server;
     std::unique_ptr<Core> core;
 
     Fixture() {
@@ -23,7 +23,7 @@ struct Fixture {
         c.platform = "test";
         c.deviceName = "Test phone";
         core = std::make_unique<Core>(c);
-        core->setHttp(std::make_unique<fstest::Forward>(server));
+        core->setHttp(std::make_unique<fftest::Forward>(server));
     }
 
     Json ok(const std::string& method, const Json& params = Json::object()) {
@@ -55,7 +55,7 @@ std::vector<std::string> tabIds(const Json& tabs) {
 TEST_CASE("core.info and unknown commands") {
     Fixture f;
     Json info = f.ok("core.info");
-    CHECK(info["version"] == FINSTACK_VERSION_STRING_FOR_TESTS);
+    CHECK(info["version"] == FIREFIN_VERSION_STRING_FOR_TESTS);
     CHECK(info["schema"] == 9);
     CHECK(info["audioEngine"].get<std::string>().rfind("Sonica ", 0) == 0);
     CHECK(info["deviceId"].get<std::string>().size() == 32);
@@ -143,7 +143,7 @@ TEST_CASE("Emby: signed in with its own headers, asked by its own routes first")
         CHECK(r.url.find("/UserItems/") == std::string::npos);
         bool token = false;
         for (const auto& [k, v] : r.headers)
-            if (k == "X-Emby-Token" && v == fstest::FakeJellyfin::kToken) token = true;
+            if (k == "X-Emby-Token" && v == fftest::FakeJellyfin::kToken) token = true;
         CHECK(token);
     }
     // No Quick Connect on Emby.
@@ -183,7 +183,7 @@ TEST_CASE("settings and themes") {
 }
 
 TEST_CASE("the device id is kept between starts") {
-    const auto dir = std::filesystem::temp_directory_path() / "finstack-core-test";
+    const auto dir = std::filesystem::temp_directory_path() / "firefin-core-test";
     std::filesystem::remove_all(dir);
     CoreConfig c;
     c.dataDir = dir.string();
@@ -199,12 +199,12 @@ TEST_CASE("the device id is kept between starts") {
     std::filesystem::remove_all(dir);
 }
 
-// ---------------------------------------------------------------- finstack.h
+// ---------------------------------------------------------------- firefin.h
 
 namespace {
 
-void hostHttp(void* user, const fs_http_request* req, fs_http_reply* reply) {
-    auto* server = static_cast<fstest::FakeJellyfin*>(user);
+void hostHttp(void* user, const ff_http_request* req, ff_http_reply* reply) {
+    auto* server = static_cast<fftest::FakeJellyfin*>(user);
     HttpRequest r;
     r.method = req->method;
     r.url = req->url;
@@ -212,45 +212,45 @@ void hostHttp(void* user, const fs_http_request* req, fs_http_reply* reply) {
     if (req->body) r.body.assign(req->body, req->body_len);
     HttpResponse res = server->send(r);
     if (!res.answered()) {
-        fs_http_reply_fail(reply, res.error.c_str());
+        ff_http_reply_fail(reply, res.error.c_str());
         return;
     }
     const std::string headers = joinHeaderLines(res.headers);
-    fs_http_reply_set(reply, res.status, headers.c_str(), res.body.data(), res.body.size());
+    ff_http_reply_set(reply, res.status, headers.c_str(), res.body.data(), res.body.size());
 }
 
 std::map<std::string, std::string> g_secrets;
-void secretGet(void*, const char* key, fs_secret_reply* reply) {
+void secretGet(void*, const char* key, ff_secret_reply* reply) {
     auto it = g_secrets.find(key);
-    if (it != g_secrets.end()) fs_secret_reply_set(reply, it->second.c_str());
+    if (it != g_secrets.end()) ff_secret_reply_set(reply, it->second.c_str());
 }
 void secretPut(void*, const char* key, const char* value) { g_secrets[key] = value; }
 void secretRemove(void*, const char* key) { g_secrets.erase(key); }
 
-Json callC(fs_core* core, const char* method, const Json& params) {
-    char* out = fs_core_call(core, method, params.dump().c_str());
+Json callC(ff_core* core, const char* method, const Json& params) {
+    char* out = ff_core_call(core, method, params.dump().c_str());
     Json j = Json::parse(out);
-    fs_string_free(out);
+    ff_string_free(out);
     return j;
 }
 
 } // namespace
 
-TEST_CASE("finstack.h with the host's HTTP and secret store") {
+TEST_CASE("firefin.h with the host's HTTP and secret store") {
     char* err = nullptr;
-    CHECK(fs_core_create("{not json", &err) == nullptr);
+    CHECK(ff_core_create("{not json", &err) == nullptr);
     REQUIRE(err != nullptr);
-    fs_string_free(err);
+    ff_string_free(err);
 
-    fs_core* core = fs_core_create(R"({"dataDir":":memory:","platform":"android","deviceName":"S25"})", &err);
+    ff_core* core = ff_core_create(R"({"dataDir":":memory:","platform":"android","deviceName":"S25"})", &err);
     REQUIRE(core != nullptr);
-    CHECK(std::strcmp(fs_version(), FINSTACK_VERSION_STRING_FOR_TESTS) == 0);
+    CHECK(std::strcmp(ff_version(), FIREFIN_VERSION_STRING_FOR_TESTS) == 0);
 
-    fstest::FakeJellyfin server;
-    fs_core_set_http(core, hostHttp, &server);
+    fftest::FakeJellyfin server;
+    ff_core_set_http(core, hostHttp, &server);
     g_secrets.clear();
-    fs_secret_store store{nullptr, secretGet, secretPut, secretRemove};
-    fs_core_set_secrets(core, &store);
+    ff_secret_store store{nullptr, secretGet, secretPut, secretRemove};
+    ff_core_set_secrets(core, &store);
 
     Json found = callC(core, "server.discover", {{"address", "192.168.1.20"}});
     REQUIRE(found["ok"] == true);
@@ -263,16 +263,16 @@ TEST_CASE("finstack.h with the host's HTTP and secret store") {
     CHECK(libs["result"]["libraries"].size() == 4);
 
     // Bad JSON params and a NULL method come back as errors, not crashes.
-    char* bad = fs_core_call(core, "core.info", "{oops");
+    char* bad = ff_core_call(core, "core.info", "{oops");
     CHECK(Json::parse(bad)["error"]["code"] == "invalid_argument");
-    fs_string_free(bad);
-    char* none = fs_core_call(core, nullptr, nullptr);
+    ff_string_free(bad);
+    char* none = ff_core_call(core, nullptr, nullptr);
     CHECK(Json::parse(none)["ok"] == false);
-    fs_string_free(none);
+    ff_string_free(none);
 
     callC(core, "accounts.remove", {{"accountId", id}});
     CHECK(g_secrets.empty());
-    fs_core_destroy(core);
+    ff_core_destroy(core);
 }
 
 TEST_CASE("Quick Connect: show a code, approve it elsewhere, signed in") {

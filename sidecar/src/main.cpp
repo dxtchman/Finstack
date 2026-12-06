@@ -1,10 +1,10 @@
-// finstack-sidecar: the PC companion (docs/sidecar.md).
+// firefin-sidecar: the PC companion (docs/sidecar.md).
 //
-//   finstack-sidecar [--port 8097] [--host 127.0.0.1] [--data DIR] [--voices DIR] [--sound DIR]
+//   firefin-sidecar [--port 8097] [--host 127.0.0.1] [--data DIR] [--voices DIR] [--sound DIR]
 //                    [--writer LLAMA_SERVER --writer-model MODEL.gguf] [--threads N]
 //                    [--chatterbox-python PYTHON --chatterbox-model DIR --chatterbox-voices DIR]
 //
-// Settings can also come from ~/.config/finstack-sidecar/config.json (the same names without the dashes).
+// Settings can also come from ~/.config/firefin-sidecar/config.json (the same names without the dashes).
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -20,9 +20,9 @@ int main(int argc, char** argv) {
     sidecar::Config cfg;
     const char* home = std::getenv("HOME");
     const std::string h = home ? home : ".";
-    cfg.dataDir = h + "/.local/share/finstack-sidecar";
+    cfg.dataDir = h + "/.local/share/firefin-sidecar";
     // Settings file first, then the command line over it.
-    const fs::path settings = fs::path(h) / ".config/finstack-sidecar/config.json";
+    const fs::path settings = fs::path(h) / ".config/firefin-sidecar/config.json";
     if (fs::exists(settings)) {
         try {
             std::ifstream in(settings);

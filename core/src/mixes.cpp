@@ -14,11 +14,11 @@
 #include <tuple>
 #include <unordered_map>
 
-#include "finstack/error.hpp"
+#include "firefin/error.hpp"
 #include "genre_families.hpp"
 #include "sonic.hpp"
 
-namespace finstack::mixes {
+namespace firefin::mixes {
 namespace {
 
 std::string lower(std::string s) {
@@ -341,7 +341,7 @@ void Taste::learnNeighbours(const Inputs& in, const sonic::SoundMap* map) {
             if (it != genre.end() && it->second > 0) g += static_cast<double>(n) / w.songs * it->second / 10;
             if (n > topN) top = f, topN = n;
         }
-        const auto* fam = finstack::genres::family(top);
+        const auto* fam = firefin::genres::family(top);
         // Among the many in your genres: the ones with more songs here, and the ones you've started on, first.
         const double size = std::min(1.0, std::log1p(w.songs) / std::log(50.0));
         const auto own = artist.find(key);
@@ -524,9 +524,9 @@ Json Taste::summary(const Inputs& in, const std::unordered_map<std::string, std:
         return j;
     };
     const auto genreJson = [&](const std::string& id) {
-        const auto* f = finstack::genres::family(id);
+        const auto* f = firefin::genres::family(id);
         Json j{{"id", id}, {"name", f ? f->name : id}};
-        if (f) j["c1"] = finstack::genres::colour(f->c1), j["c2"] = finstack::genres::colour(f->c2);
+        if (f) j["c1"] = firefin::genres::colour(f->c1), j["c2"] = firefin::genres::colour(f->c2);
         return j;
     };
     std::unordered_map<std::string, double> likedArtists;
@@ -821,7 +821,7 @@ std::vector<Mix> forYou(const std::vector<Song>& all, const Taste& taste, const 
         int made = 0;
         for (const auto& g : taste.pickedGenres) {
             if (made == 4) break;
-            const auto* f = finstack::genres::family(g);
+            const auto* f = firefin::genres::family(g);
             if (!f) continue;
             std::vector<const Song*> picked, rest, favs;
             for (const Song* s : songs) {
@@ -845,8 +845,8 @@ std::vector<Mix> forYou(const std::vector<Song>& all, const Taste& taste, const 
             const size_t before = out.size();
             add("genre_" + g, "genre", f->name + " Mix", "From the genres you picked", spreadList, 10);
             if (out.size() > before) {
-                out.back().c1 = finstack::genres::colour(f->c1);
-                out.back().c2 = finstack::genres::colour(f->c2);
+                out.back().c1 = firefin::genres::colour(f->c1);
+                out.back().c2 = firefin::genres::colour(f->c2);
                 made++;
             }
         }
@@ -1037,7 +1037,7 @@ Json genreArtists(const Inputs& in, const Taste& taste, const Clock& clock, size
             if (i >= list->size() || row.size() >= rowSize) continue;
             const std::string& key = (*list)[i].second;
             Json j = entry(key, whyOf(key, list == &liked ? "liked" : "might"));
-            const auto* fam = finstack::genres::family(mainFamily(who[key]));
+            const auto* fam = firefin::genres::family(mainFamily(who[key]));
             j["genre"] = fam ? fam->name : "";
             row.push_back(std::move(j));
         }
@@ -1049,4 +1049,4 @@ Json genreArtists(const Inputs& in, const Taste& taste, const Clock& clock, size
 std::string artistKeyOf(const std::string& name) { return normArtist(name); }
 std::vector<std::string> genresOf(const std::string& list) { return splitGenres(list); }
 
-} // namespace finstack::mixes
+} // namespace firefin::mixes

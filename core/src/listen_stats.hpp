@@ -7,10 +7,10 @@
 #include <string>
 #include <unordered_map>
 
-#include "finstack/json.hpp"
+#include "firefin/json.hpp"
 #include "mixes.hpp"
 
-namespace finstack::stats {
+namespace firefin::stats {
 
 // period: "week" (the last 7 days), "month" (the last 30), "year" (this calendar year) or "all". nowSec: now.
 // utcOffsetMin: local time as minutes from UTC, or INT_MIN for the device's own time zone. deviceNames: the other
@@ -18,4 +18,4 @@ namespace finstack::stats {
 Json compute(const mixes::Inputs& in, const std::string& period, long long nowSec, int utcOffsetMin,
              const std::unordered_map<std::string, std::string>& deviceNames);
 
-} // namespace finstack::stats
+} // namespace firefin::stats

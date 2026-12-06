@@ -11,13 +11,13 @@
 #include <utility>
 #include <vector>
 
-#include "finstack/json.hpp"
+#include "firefin/json.hpp"
 
-namespace finstack::sonic {
+namespace firefin::sonic {
 class SoundMap;
 }
 
-namespace finstack::mixes {
+namespace firefin::mixes {
 
 // A song as the mixes need it, from the library copy.
 struct Song {
@@ -138,4 +138,4 @@ Json genreArtists(const Inputs& in, const Taste& taste, const Clock& clock, size
 std::string artistKeyOf(const std::string& name);
 std::vector<std::string> genresOf(const std::string& pipeList);
 
-} // namespace finstack::mixes
+} // namespace firefin::mixes

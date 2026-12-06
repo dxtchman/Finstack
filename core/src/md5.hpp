@@ -7,7 +7,7 @@
 #include <cstring>
 #include <string>
 
-namespace finstack {
+namespace firefin {
 
 inline std::string md5Hex(const std::string& input) {
     static const uint32_t k[64] = {
@@ -78,4 +78,4 @@ inline std::string md5Hex(const std::string& input) {
     return out;
 }
 
-} // namespace finstack
+} // namespace firefin

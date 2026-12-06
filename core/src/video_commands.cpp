@@ -1,11 +1,11 @@
 // The video commands: open a film or episode, control it, change its tracks, and the Profile's playback
 // settings. See docs/core-commands.md.
-#include "finstack/core.hpp"
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
+#include "firefin/core.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
 #include "params.hpp"
 
-namespace finstack {
+namespace firefin {
 
 using namespace params;
 
@@ -169,4 +169,4 @@ void Core::registerVideoCommands() {
     };
 }
 
-} // namespace finstack
+} // namespace firefin

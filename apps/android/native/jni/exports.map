@@ -1,7 +1,7 @@
 {
   global:
     JNI_OnLoad;
-    Java_com_andy_finstack_core_FinstackNative_*;
+    Java_com_andy_firefin_core_FirefinNative_*;
   local:
     *;
 };

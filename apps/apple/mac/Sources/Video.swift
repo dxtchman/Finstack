@@ -12,7 +12,7 @@ final class VideoWindow: NSObject, NSWindowDelegate {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 720),
                              styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
-            w.title = "Finstack"
+            w.title = "Firefin"
             w.titlebarAppearsTransparent = true
             w.backgroundColor = .black
             w.collectionBehavior = [.fullScreenPrimary]

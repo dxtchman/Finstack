@@ -1,12 +1,12 @@
-#include "finstack/log.hpp"
+#include "firefin/log.hpp"
 
 #include <atomic>
 #include <cstdio>
 #include <mutex>
 
-#include "finstack/error.hpp"
+#include "firefin/error.hpp"
 
-namespace finstack {
+namespace firefin {
 
 const char* errorCodeName(ErrorCode code) {
     switch (code) {
@@ -62,4 +62,4 @@ void write(Level level, const char* tag, const std::string& message) {
 }
 
 } // namespace log
-} // namespace finstack
+} // namespace firefin

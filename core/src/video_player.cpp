@@ -1,4 +1,4 @@
-// The video player on libmpv. mpv reads the file through the app's own HTTP (a "fsv://" stream protocol backed
+// The video player on libmpv. mpv reads the file through the app's own HTTP (a "ffv://" stream protocol backed
 // by ByteStream), so on phones every byte goes through the platform's network stack. The server's track
 // numbers are matched to mpv's tracks once the file is open and before anything is decoded (the on_preloaded
 // hook), so the right audio and subtitles play from the first frame.
@@ -21,16 +21,16 @@
 #include <set>
 #include <thread>
 
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
-#include "finstack/video.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
+#include "firefin/video.hpp"
 
-#ifdef FINSTACK_HAS_MPV
+#ifdef FIREFIN_HAS_MPV
 #include <mpv/client.h>
 #include <mpv/stream_cb.h>
 #endif
 
-namespace finstack {
+namespace firefin {
 
 namespace {
 
@@ -160,7 +160,7 @@ TrackChoice chooseTracks(const MediaSource& source, const VideoSettings& setting
     return c;
 }
 
-#ifdef FINSTACK_HAS_MPV
+#ifdef FIREFIN_HAS_MPV
 
 namespace {
 
@@ -209,7 +209,7 @@ std::string seconds(int64_t ms) {
     return b;
 }
 
-// ---- the fsv:// protocol: mpv's reads, through ByteStream
+// ---- the ffv:// protocol: mpv's reads, through ByteStream
 
 int64_t streamRead(void* cookie, char* buf, uint64_t n) {
     const long long r = static_cast<ByteStream*>(cookie)->read(buf, static_cast<size_t>(n));
@@ -275,7 +275,7 @@ struct VideoPlayer::Impl {
     int64_t window = 0;
     int windowWidth = 0, windowHeight = 0;
 
-    // fsv:// addresses → what they read.
+    // ffv:// addresses → what they read.
     std::mutex streamsMutex;
     std::map<std::string, std::pair<std::string, Headers>> streams;
     uint64_t nextStream = 1;
@@ -330,7 +330,7 @@ struct VideoPlayer::Impl {
             throw Error(ErrorCode::Internal, "The video player couldn't start");
         }
         mpv_request_log_messages(mpv, "warn");
-        mpv_stream_cb_add_ro(mpv, "fsv", this, &Impl::openStream);
+        mpv_stream_cb_add_ro(mpv, "ffv", this, &Impl::openStream);
         mpv_observe_property(mpv, kPause, "pause", MPV_FORMAT_FLAG);
         mpv_observe_property(mpv, kCachePause, "paused-for-cache", MPV_FORMAT_FLAG);
         mpv_observe_property(mpv, kSeeking, "seeking", MPV_FORMAT_FLAG);
@@ -411,13 +411,13 @@ struct VideoPlayer::Impl {
         set("sub-scale", scale);
     }
 
-    // ---------------------------------------------------------------- the fsv:// protocol
+    // ---------------------------------------------------------------- the ffv:// protocol
 
     std::string streamUri(const std::string& url, const Headers& headers) {
         std::lock_guard<std::mutex> g(streamsMutex);
         for (const auto& [uri, target] : streams)
             if (target.first == url) return uri;
-        const std::string uri = "fsv://" + std::to_string(nextStream++);
+        const std::string uri = "ffv://" + std::to_string(nextStream++);
         streams[uri] = {url, headers};
         return uri;
     }
@@ -1226,4 +1226,4 @@ Json VideoPlayer::state() const { return Json::object(); }
 
 #endif
 
-} // namespace finstack
+} // namespace firefin

@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-namespace finstack::sonic {
+namespace firefin::sonic {
 
 // ---------------------------------------------------------------- songs
 
@@ -213,4 +213,4 @@ struct RadioInputs {
 // Never anything in avoid; nothing for an unknown mode.
 std::vector<std::string> radioMore(const std::string& mode, const RadioInputs& in, uint32_t seed);
 
-} // namespace finstack::sonic
+} // namespace firefin::sonic

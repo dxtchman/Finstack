@@ -954,7 +954,7 @@ struct LocalSection: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Image(systemName: "music.note.house.fill").font(.system(size: 28)).foregroundStyle(G.accent)
                         Text("Music on this Mac").font(.titleMedium).foregroundStyle(G.text).padding(.top, 10)
-                        Text("Play the songs saved on this Mac alongside your server's. Finstack only reads the folders you pick, nothing else on this Mac.")
+                        Text("Play the songs saved on this Mac alongside your server's. Firefin only reads the folders you pick, nothing else on this Mac.")
                             .font(.bodySmall).foregroundStyle(G.dim).padding(.top, 4).padding(.bottom, 12)
                             .fixedSize(horizontal: false, vertical: true)
                         WhitePill(text: "Add my music", icon: "folder.badge.plus") { picking = true }

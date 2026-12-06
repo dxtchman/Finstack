@@ -10,7 +10,7 @@ Eight phases. Nothing is called done until it has worked on a real device, not j
 | 3. Desktop, Sidecar 1.0, Jellyfin plugin 1.0 | Linux (Qt 6), Windows (WinUI 3), Mac (SwiftUI/AppKit); Sidecar's music analysis and mixes; settings sync through the plugin | PC and phone share settings; Sidecar has analysed the whole music library |
 | 4. iPhone, Books, Photos | The iPhone app with CarPlay; Books (ebooks, comics, audiobooks) and Photos everywhere; Sidecar subtitles and intro/credits detection | Runs on a real iPhone; Books and Photos work on Android, desktop and iPhone |
 | 5. Games, Drive, smart search | Games (libretro, Moonbase-compatible), Drive, smart search and recommendations, photo search; community theme gallery | All seven tabs work on Android, desktop and iPhone |
-| 6. TVs and web | Android/Google/Fire TV, Apple TV, Samsung and LG, Roku; Finstack web at /web/finstack | Each TV plays a 4K HDR movie and an album with only the remote |
+| 6. TVs and web | Android/Google/Fire TV, Apple TV, Samsung and LG, Roku; Firefin web at /web/firefin | Each TV plays a 4K HDR movie and an album with only the remote |
 | 7. Launch | Crash reporting (opt-in), accessibility, translations, security review, store releases | 1.0 in every store after a clean two-week public beta |
 
 ## Servers by tab
@@ -23,14 +23,14 @@ Eight phases. Nothing is called done until it has worked on a real device, not j
 | Music | Emby, Plex, Navidrome and any Subsonic server, Silo | 2 |
 | Books | Audiobookshelf, Silo, Kavita, Komga, Calibre-Web and OPDS, Jellyfin/Plex books, local files | 4 |
 | Photos | Immich, PhotoPrism, Jellyfin/Plex/Emby photos, Nextcloud Memories | 4 |
-| Games | Jellyfin with Moonbase or the Finstack plugin; built-in libretro emulation | 5 |
+| Games | Jellyfin with Moonbase or the Firefin plugin; built-in libretro emulation | 5 |
 | Drive | Nextcloud/ownCloud, WebDAV, SMB, Seafile, S3/Backblaze B2/MinIO | 5 |
 
 ## Phase 0 checklist
 
 - [x] Monorepo with the Sonica engine in `core/audio`
 - [x] CMake for the core; GitHub Actions for Android, Linux, Windows, Mac and an iPhone compile
-- [x] Core: `finstack.h`, HTTP (built-in on desktop, the host's on phones), JSON, SQLite, logging, settings
+- [x] Core: `firefin.h`, HTTP (built-in on desktop, the host's on phones), JSON, SQLite, logging, settings
 - [x] Theme format and Cinema, Glass, Wave
 - [x] Server-neutral model and the connector interface; Jellyfin connector
 - [x] The APK lists your Jellyfin libraries on the S25 Ultra

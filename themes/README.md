@@ -1,6 +1,6 @@
 # Themes
 
-A Finstack theme is one JSON file. Every platform reads the same file, so a theme looks the same on a phone, a
+A Firefin theme is one JSON file. Every platform reads the same file, so a theme looks the same on a phone, a
 computer and a TV. Themes change layout and motion as well as colours: Cinema has a full-bleed hero and a solid
 bar, Glass has a frosted floating bar, Wave has gradients and glow.
 

@@ -5,19 +5,19 @@ plugins {
 }
 
 // The players' libraries: FFmpeg and libmpv for arm64, as core/video/cmake/build-libmpv.sh installs them (CI builds
-// them and sets FINSTACK_MEDIA_ROOT; or pass -Pfinstack.mediaRoot=<dir>). Without them the app builds without
+// them and sets FIREFIN_MEDIA_ROOT; or pass -Pfirefin.mediaRoot=<dir>). Without them the app builds without
 // its music and video players.
-val mediaRoot: String? = (findProperty("finstack.mediaRoot") as String?) ?: System.getenv("FINSTACK_MEDIA_ROOT")
+val mediaRoot: String? = (findProperty("firefin.mediaRoot") as String?) ?: System.getenv("FIREFIN_MEDIA_ROOT")
 val mediaJniLibs = layout.buildDirectory.dir("media-jni-libs")
 
 android {
-    namespace = "com.andy.finstack"
+    namespace = "com.andy.firefin"
     compileSdk = 35
     // The NDK CI installs; r28 builds 16 KB page-aligned libraries (Android 15+ phones need them).
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.andy.finstack"
+        applicationId = "com.andy.firefin"
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
@@ -29,19 +29,19 @@ android {
         }
 
         // The C++ core: the repository's top-level CMakeLists builds core/, core/audio/ and
-        // apps/android/native/ (libfinstack.so) when it sees the Android toolchain.
+        // apps/android/native/ (libfirefin.so) when it sees the Android toolchain.
         externalNativeBuild {
             cmake {
                 arguments += listOf(
                     "-DANDROID_STL=c++_static",
-                    "-DFINSTACK_BUILD_TESTS=OFF",
-                    "-DFINSTACK_BUILD_TOOLS=OFF",
-                    "-DFINSTACK_BUILD_AUDIO_TESTS=OFF",
+                    "-DFIREFIN_BUILD_TESTS=OFF",
+                    "-DFIREFIN_BUILD_TOOLS=OFF",
+                    "-DFIREFIN_BUILD_AUDIO_TESTS=OFF",
                 )
                 if (mediaRoot != null) {
-                    arguments += listOf("-DFINSTACK_WITH_MEDIA=ON", "-DFINSTACK_MEDIA_ROOT=$mediaRoot")
+                    arguments += listOf("-DFIREFIN_WITH_MEDIA=ON", "-DFIREFIN_MEDIA_ROOT=$mediaRoot")
                 }
-                targets += "finstack"
+                targets += "firefin"
             }
         }
     }
@@ -82,7 +82,7 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    // libfinstack.so needs the players' libraries beside it in the APK.
+    // libfirefin.so needs the players' libraries beside it in the APK.
     sourceSets["main"].jniLibs.srcDir(mediaJniLibs)
 
     packaging {

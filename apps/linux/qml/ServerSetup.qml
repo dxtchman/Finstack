@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Dialogs
 
 // Setting up: your server (Jellyfin, Emby or Plex), signing in (a password, or a code with Quick Connect and Plex),
-// then, only if you want, folders of music on this computer. Finstack reads nothing else here: no access to all your
+// then, only if you want, folders of music on this computer. Firefin reads nothing else here: no access to all your
 // files, only the folders you pick.
 Item {
     id: setup
@@ -90,7 +90,7 @@ Item {
                 width: parent.width - 64
                 spacing: 14
                 Text {
-                    text: setup.step === 1 ? "Music on this computer" : setup.canCancel ? "Add a server" : "Welcome to Finstack"
+                    text: setup.step === 1 ? "Music on this computer" : setup.canCancel ? "Add a server" : "Welcome to Firefin"
                     color: Theme.text
                     font.pixelSize: 30
                     font.weight: Font.Bold
@@ -101,7 +101,7 @@ Item {
                     wrapMode: Text.WordWrap
                     color: Theme.dim
                     font.pixelSize: Theme.bodyMedium
-                    text: setup.step === 1 ? "Finstack can also play the songs saved on this computer, in the Local section of Music. Pick the folders they're in: Finstack reads only those, nothing else here."
+                    text: setup.step === 1 ? "Firefin can also play the songs saved on this computer, in the Local section of Music. Pick the folders they're in: Firefin reads only those, nothing else here."
                         : "Your films, shows and music from your own server, in one place. Where is it?"
                 }
                 // The server.

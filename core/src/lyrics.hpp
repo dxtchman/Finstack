@@ -6,10 +6,10 @@
 #include <string>
 #include <vector>
 
-#include "finstack/http.hpp"
-#include "finstack/json.hpp"
+#include "firefin/http.hpp"
+#include "firefin/json.hpp"
 
-namespace finstack::lyrics {
+namespace firefin::lyrics {
 
 // Where a timed word starts: a byte position in the line's text, and when.
 struct Cue {
@@ -40,4 +40,4 @@ std::string fromJellyfin(const Json& answer);
 std::string fromLrclib(HttpTransport& http, const std::string& title, const std::string& artist,
                        const std::string& albumArtist, const std::string& album, int64_t durationMs);
 
-} // namespace finstack::lyrics
+} // namespace firefin::lyrics

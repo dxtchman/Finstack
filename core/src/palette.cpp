@@ -9,7 +9,7 @@
 #include <map>
 #include <optional>
 
-namespace finstack::palette {
+namespace firefin::palette {
 namespace {
 
 struct Hsl {
@@ -325,4 +325,4 @@ std::vector<std::string> song(const std::vector<uint32_t>& pixels) {
     return three(show(m), show(mid ? *mid : between(m, f)), show(f));
 }
 
-} // namespace finstack::palette
+} // namespace firefin::palette

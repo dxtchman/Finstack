@@ -1,4 +1,4 @@
-import CFinstack
+import CFirefin
 import Foundation
 import SwiftUI
 
@@ -256,7 +256,7 @@ struct DevicesSheet: View {
                 VStack(spacing: 8) {
                     thisMac
                     if connect.others.isEmpty {
-                        Text("No other devices right now. Finstack, Jellyfin and other apps signed in to your server show up here while they're open.")
+                        Text("No other devices right now. Firefin, Jellyfin and other apps signed in to your server show up here while they're open.")
                             .font(.bodyMedium).foregroundStyle(G.dim).fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
                     }
@@ -314,7 +314,7 @@ struct DeviceCardView: View {
         let client = device.s("client")
         let action: String? = !song.isEmpty ? "Play here" : (canSend ? "Play there" : nil)
         DeviceCard(icon: deviceIcon(device.s("kind")), title: device.s("name").isEmpty ? client : device.s("name"),
-                   note: client.lowercased() == "finstack" ? nil : client, subtitle: subtitle,
+                   note: client.lowercased() == "firefin" ? nil : client, subtitle: subtitle,
                    cover: song.isEmpty ? nil : song.image, current: playing, busy: connect.busy == connect.key(device),
                    action: action) {
             if !song.isEmpty { connect.playHere(device) } else if canSend { connect.playThere(device) }
@@ -478,7 +478,7 @@ final class SocketConn: NSObject, URLSessionWebSocketDelegate, @unchecked Sendab
         defer { lock.unlock() }
         guard !closed else { return }
         if kind == 2 { closed = true }
-        fs_socket_event(socket, kind, text)
+        ff_socket_event(socket, kind, text)
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol proto: String?) {

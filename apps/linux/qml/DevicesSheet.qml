@@ -122,7 +122,7 @@ Item {
                     width: list.width
                     topPadding: 10
                     bottomPadding: 10
-                    text: "No other devices right now. Finstack, Jellyfin and other apps signed in to your server show up here while they're open."
+                    text: "No other devices right now. Firefin, Jellyfin and other apps signed in to your server show up here while they're open."
                     color: Theme.dim
                     font.pixelSize: Theme.bodyMedium
                     wrapMode: Text.WordWrap
@@ -141,7 +141,7 @@ Item {
                         icon: modelData.kind === "phone" ? "smartphone" : modelData.kind === "tablet" ? "tablet"
                               : modelData.kind === "tv" ? "tv" : modelData.kind === "browser" ? "language" : "computer"
                         title: modelData.name || modelData.client || "Device"
-                        note: modelData.client && String(modelData.client).toLowerCase() !== "finstack" ? modelData.client : ""
+                        note: modelData.client && String(modelData.client).toLowerCase() !== "firefin" ? modelData.client : ""
                         subtitle: song ? (modelData.playing ? "" : "Paused  ·  ") + (song.name || "") +
                                          (modelData.playing && Theme.artistOf(song) ? "  ·  " + Theme.artistOf(song) : "")
                                        : (modelData.canPlay ? "Ready to play" : (modelData.client || ""))

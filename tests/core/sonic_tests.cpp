@@ -14,7 +14,7 @@
 #include "../../core/src/prompt_mix.hpp"
 #include "../../core/src/sonic.hpp"
 
-using namespace finstack;
+using namespace firefin;
 using sonic::SoundMap;
 
 namespace {

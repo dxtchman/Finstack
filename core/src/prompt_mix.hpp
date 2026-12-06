@@ -13,7 +13,7 @@
 
 #include "sonic.hpp"
 
-namespace finstack::prompt_mix {
+namespace firefin::prompt_mix {
 
 // The same song the sound map uses (the app's MixSong): id, title, artist, albumArtist, album, genres with the genre
 // family ids added, year, durationMs, addedAt, bpm (0 unknown), energy (-1 unknown), plays, favorite, lastPlayedAt,
@@ -94,4 +94,4 @@ Result make(const Query& q, const std::vector<Song>& songs, long long nowSec, ui
 // A name for the playlist: the sentence, tidied ("Chill 90s hip hop for studying"), "My mix" when empty.
 std::string title(const std::string& text);
 
-} // namespace finstack::prompt_mix
+} // namespace firefin::prompt_mix

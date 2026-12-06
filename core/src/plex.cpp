@@ -10,13 +10,13 @@
 #include <chrono>
 #include <cstdio>
 
-#include "finstack/connector.hpp"
-#include "finstack/error.hpp"
-#include "finstack/json.hpp"
-#include "finstack/log.hpp"
-#include "finstack/url.hpp"
+#include "firefin/connector.hpp"
+#include "firefin/error.hpp"
+#include "firefin/json.hpp"
+#include "firefin/log.hpp"
+#include "firefin/url.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 constexpr const char* kPlexTv = "https://plex.tv";
@@ -453,11 +453,11 @@ public:
 private:
     Headers plexHeaders(const std::string& token) const {
         Headers h{{"Accept", "application/json"},
-                  {"X-Plex-Product", id_.clientName.empty() ? "Finstack" : id_.clientName},
+                  {"X-Plex-Product", id_.clientName.empty() ? "Firefin" : id_.clientName},
                   {"X-Plex-Version", id_.clientVersion},
-                  {"X-Plex-Client-Identifier", id_.deviceId.empty() ? "finstack" : id_.deviceId},
+                  {"X-Plex-Client-Identifier", id_.deviceId.empty() ? "firefin" : id_.deviceId},
                   {"X-Plex-Device-Name", id_.deviceName},
-                  {"X-Plex-Platform", "Finstack"}};
+                  {"X-Plex-Platform", "Firefin"}};
         if (!token.empty()) h.emplace_back("X-Plex-Token", token);
         return h;
     }
@@ -677,4 +677,4 @@ std::unique_ptr<Connector> makePlexConnector(HttpTransport& http, ClientIdentity
     return std::make_unique<PlexConnector>(http, std::move(identity));
 }
 
-} // namespace finstack
+} // namespace firefin

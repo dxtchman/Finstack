@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 The Sidecar's natural voices: Chatterbox Turbo (by Resemble, MIT) on the graphics card, each DJ voice cloned from a
-narrator's clip. finstack-sidecar starts this worker when a voice is needed and stops it after ten quiet minutes
+narrator's clip. firefin-sidecar starts this worker when a voice is needed and stops it after ten quiet minutes
 (docs/sidecar.md); nothing else talks to it. It listens on 127.0.0.1 only and does one thing at a time.
 
   GET  /health   {"ok", "loaded", "device", "voices": [{"id", "name", "v"}]}

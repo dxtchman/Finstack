@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Installs Finstack Sidecar for this user: the program, its service, and (with --models) the voice model.
+# Installs Firefin Sidecar for this user: the program, its service, and (with --models) the voice model.
 #   sidecar/install/install.sh [--models]
-# Build first: cmake -S . -B build-sidecar -DFINSTACK_BUILD_SIDECAR=ON -DFINSTACK_ONNXRUNTIME_ROOT=<onnxruntime dir>
-#              cmake --build build-sidecar --target finstack-sidecar
+# Build first: cmake -S . -B build-sidecar -DFIREFIN_BUILD_SIDECAR=ON -DFIREFIN_ONNXRUNTIME_ROOT=<onnxruntime dir>
+#              cmake --build build-sidecar --target firefin-sidecar
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
-data="${XDG_DATA_HOME:-$HOME/.local/share}/finstack-sidecar"
-config="${XDG_CONFIG_HOME:-$HOME/.config}/finstack-sidecar/config.json"
-install -Dm755 "$here/build-sidecar/sidecar/finstack-sidecar" "$HOME/.local/bin/finstack-sidecar"
-install -Dm644 "$here/sidecar/install/finstack-sidecar.service" "$HOME/.config/systemd/user/finstack-sidecar.service"
+data="${XDG_DATA_HOME:-$HOME/.local/share}/firefin-sidecar"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/firefin-sidecar/config.json"
+install -Dm755 "$here/build-sidecar/sidecar/firefin-sidecar" "$HOME/.local/bin/firefin-sidecar"
+install -Dm644 "$here/sidecar/install/firefin-sidecar.service" "$HOME/.config/systemd/user/firefin-sidecar.service"
 install -Dm644 "$here/sidecar/chatterbox/worker.py" "$data/chatterbox/worker.py"
 mkdir -p "$data/models" "$data/cache" "$data/sound" "$data/voices"
 
@@ -60,7 +60,7 @@ if [[ "${1:-}" == "--models" ]]; then
     rm -rf "$data/onnxruntime"
     mv "$tmp"/onnxruntime-linux-x64-glibc2_17-MinSizeRel-1.31.0 "$data/onnxruntime"
     rm -rf "$tmp"
-    echo "Now build with -DFINSTACK_ONNXRUNTIME_ROOT=$data/onnxruntime and run this again without --models."
+    echo "Now build with -DFIREFIN_ONNXRUNTIME_ROOT=$data/onnxruntime and run this again without --models."
 fi
 systemctl --user daemon-reload
-echo "Installed. Start it with: systemctl --user enable --now finstack-sidecar"
+echo "Installed. Start it with: systemctl --user enable --now firefin-sidecar"

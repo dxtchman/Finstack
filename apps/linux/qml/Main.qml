@@ -10,12 +10,12 @@ ApplicationWindow {
     id: win
     width: dev.width || 1280; height: dev.height || 820
     minimumWidth: 900; minimumHeight: 600
-    // Start options while working on the look (FINSTACK_DEV): {"hidden": true} keeps the window off the screen for
+    // Start options while working on the look (FIREFIN_DEV): {"hidden": true} keeps the window off the screen for
     // screenshots (and silent), and the rest picks the size, tab, section, a page, a song shown as playing, an open
     // menu or dialog, and clicks to try (see devOpen, devSong and the timers below).
     readonly property var dev: { try { return devOptions ? JSON.parse(devOptions) : ({}) } catch (e) { return ({}) } }
     visible: !dev.hidden
-    title: "Finstack"
+    title: "Firefin"
     color: Theme.base
 
     property var accounts: []
@@ -330,7 +330,7 @@ ApplicationWindow {
     // ------------------------------------------------------------ where you were
 
     // The tab, each tab's section and the page on top, kept as the setting ui.place as they change and opened again
-    // at the next start. While working on the look (FINSTACK_DEV) only {"restore": true} reads it, and nothing's kept.
+    // at the next start. While working on the look (FIREFIN_DEV) only {"restore": true} reads it, and nothing's kept.
     property var place: ({})
     property string musicSection: ""      // the Music tab's section (it tells us as it changes)
     property string mediaSection: ""      // the Media tab's: "home" or a library
@@ -445,7 +445,7 @@ ApplicationWindow {
             var a = r.items[0], b = r.items[1]
             showDevices([
                 { id: "", self: true, name: "This computer", kind: "computer", canControl: true, canPlay: true, item: null, playing: false },
-                { id: "s1", accountId: musicAccount, name: "Galaxy S25 Ultra", client: "Finstack", kind: "phone", canControl: true,
+                { id: "s1", accountId: musicAccount, name: "Galaxy S25 Ultra", client: "Firefin", kind: "phone", canControl: true,
                   canPlay: true, item: a, playing: true, positionMs: 61000, durationMs: a.runtimeMs || 200000 },
                 { id: "s2", accountId: musicAccount, name: "Living room", client: "Jellyfin Android TV", kind: "tv", canControl: true,
                   canPlay: true, item: null, playing: false },
@@ -701,7 +701,7 @@ ApplicationWindow {
     Window {
         id: videoWin
         width: 1280; height: 720
-        title: "Finstack"
+        title: "Firefin"
         color: "black"
         onClosing: core.call("video.stop", {}, function() {})
         onWidthChanged: if (visible) core.attachVideo(videoWin)

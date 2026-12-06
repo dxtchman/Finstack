@@ -6,10 +6,10 @@
 #include <string>
 #include <vector>
 
-#include "finstack/json.hpp"
+#include "firefin/json.hpp"
 #include "sonica/autoeq.hpp"
 
-namespace finstack::autoeq {
+namespace firefin::autoeq {
 
 constexpr const char* kRaw = "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/";
 
@@ -32,4 +32,4 @@ std::vector<Entry> matches(const std::vector<Entry>& all, const std::string& que
 Json toJson(const sonica::AutoEqProfile& p);
 std::optional<sonica::AutoEqProfile> profileFrom(const Json& j);
 
-} // namespace finstack::autoeq
+} // namespace firefin::autoeq

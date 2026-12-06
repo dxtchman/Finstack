@@ -14,32 +14,32 @@
 #include <QWindow>
 #include <QDir>
 
-#include "finstack/core.hpp"
+#include "firefin/core.hpp"
 
 namespace {
 
-QVariant toVariant(const finstack::Json& j) {
+QVariant toVariant(const firefin::Json& j) {
     // Wrapped so a bare value (a string, a number) parses too.
-    const QByteArray text = QByteArray::fromStdString(finstack::Json{{"v", j}}.dump());
+    const QByteArray text = QByteArray::fromStdString(firefin::Json{{"v", j}}.dump());
     return QJsonDocument::fromJson(text).object().value("v").toVariant();
 }
 
-finstack::Json toJson(const QVariant& v) {
-    if (!v.isValid() || v.isNull()) return finstack::Json::object();
+firefin::Json toJson(const QVariant& v) {
+    if (!v.isValid() || v.isNull()) return firefin::Json::object();
     QVariant plain = v;
     if (plain.userType() == qMetaTypeId<QJSValue>()) plain = plain.value<QJSValue>().toVariant();
     const QJsonDocument doc = QJsonDocument::fromVariant(QVariantMap{{"v", plain}});
     try {
-        return finstack::Json::parse(doc.toJson(QJsonDocument::Compact).toStdString()).value("v", finstack::Json::object());
+        return firefin::Json::parse(doc.toJson(QJsonDocument::Compact).toStdString()).value("v", firefin::Json::object());
     } catch (const std::exception&) {
-        return finstack::Json::object();
+        return firefin::Json::object();
     }
 }
 
 } // namespace
 
 Bridge::Bridge(QObject* parent) : QObject(parent) {
-    finstack::CoreConfig c;
+    firefin::CoreConfig c;
     const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(data);
     c.dataDir = data.toStdString();
@@ -49,13 +49,13 @@ Bridge::Bridge(QObject* parent) : QObject(parent) {
     c.platform = "linux";
 #endif
     c.deviceName = QSysInfo::machineHostName().toStdString();
-    c.clientName = "Finstack";
-    c.clientVersion = FINSTACK_DESKTOP_VERSION;
-    core_ = std::make_unique<finstack::Core>(c);
+    c.clientName = "Firefin";
+    c.clientVersion = FIREFIN_DESKTOP_VERSION;
+    core_ = std::make_unique<firefin::Core>(c);
     core_->setEventSink([this](const std::string& type, const std::string& json) {
         QVariant data;
         try {
-            data = toVariant(finstack::Json::parse(json));
+            data = toVariant(firefin::Json::parse(json));
         } catch (const std::exception&) {
         }
         const QString t = QString::fromStdString(type);
@@ -78,7 +78,7 @@ void Bridge::keepAwake(bool on) {
     const QString service = QStringLiteral("org.freedesktop.ScreenSaver"), path = QStringLiteral("/org/freedesktop/ScreenSaver");
     if (on) {
         QDBusMessage ask = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Inhibit"));
-        ask << QStringLiteral("Finstack") << QStringLiteral("Now playing is open and music is playing");
+        ask << QStringLiteral("Firefin") << QStringLiteral("Now playing is open and music is playing");
         const QDBusMessage reply = bus.call(ask, QDBus::Block, 2000);
         if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty())
             awakeCookie_ = reply.arguments().first().toUInt();
@@ -102,16 +102,16 @@ void Bridge::call(const QString& method, const QVariant& params, const QJSValue&
     const int id = nextId_++;
     if (callback.isCallable()) callbacks_.insert(id, callback);
     const std::string m = method.toStdString();
-    const finstack::Json p = toJson(params);
+    const firefin::Json p = toJson(params);
     pool_.start([this, id, m, p] {
-        finstack::Json r;
+        firefin::Json r;
         try {
             r = core_->call(m, p);
         } catch (const std::exception& e) {
-            r = finstack::Json{{"ok", false}, {"error", {{"message", e.what()}}}};
+            r = firefin::Json{{"ok", false}, {"error", {{"message", e.what()}}}};
         }
         const bool ok = r.value("ok", false);
-        const QVariant value = toVariant(ok ? r.value("result", finstack::Json()) : r.value("error", finstack::Json::object()));
+        const QVariant value = toVariant(ok ? r.value("result", firefin::Json()) : r.value("error", firefin::Json::object()));
         QMetaObject::invokeMethod(this, [this, id, ok, value] {
             auto it = callbacks_.find(id);
             if (it == callbacks_.end()) return;
@@ -123,8 +123,8 @@ void Bridge::call(const QString& method, const QVariant& params, const QJSValue&
 }
 
 QVariant Bridge::callNow(const QString& method, const QVariant& params) {
-    const finstack::Json r = core_->call(method.toStdString(), toJson(params));
-    return toVariant(r.value("ok", false) ? r.value("result", finstack::Json()) : finstack::Json());
+    const firefin::Json r = core_->call(method.toStdString(), toJson(params));
+    return toVariant(r.value("ok", false) ? r.value("result", firefin::Json()) : firefin::Json());
 }
 
 void Bridge::attachVideo(QWindow* window) {

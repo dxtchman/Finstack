@@ -5,7 +5,7 @@
 #include <array>
 #include <vector>
 
-namespace finstack::viz {
+namespace firefin::viz {
 
 // Levels that lean on what changes (a beat, a drop) more than on how loud it is overall, so loud, heavily mastered
 // songs still pulse instead of sitting at full.
@@ -29,4 +29,4 @@ private:
 // fill the whole height, and every song keeps headroom for the pulse).
 std::vector<double> shape(const std::vector<double>& wave);
 
-} // namespace finstack::viz
+} // namespace firefin::viz

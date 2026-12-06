@@ -8,7 +8,7 @@
 #include <string>
 #include <system_error>
 
-namespace finstack {
+namespace firefin {
 
 // The bundle file to load, or "" to leave it to OpenSSL (not Linux, or SSL_CERT_DIR names a folder to use).
 inline const std::string& caBundleFile() {
@@ -39,4 +39,4 @@ inline const std::string& caBundleFile() {
     return path;
 }
 
-} // namespace finstack
+} // namespace firefin

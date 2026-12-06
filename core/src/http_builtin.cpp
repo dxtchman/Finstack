@@ -1,8 +1,8 @@
 // The desktop HTTP client and WebSockets: cpp-httplib with OpenSSL. Phones and the web use the host's own instead.
-#include "finstack/http.hpp"
-#include "finstack/socket.hpp"
+#include "firefin/http.hpp"
+#include "firefin/socket.hpp"
 
-#ifdef FINSTACK_HAS_HTTPLIB
+#ifdef FIREFIN_HAS_HTTPLIB
 
 #ifndef CPPHTTPLIB_OPENSSL_SUPPORT
 #define CPPHTTPLIB_OPENSSL_SUPPORT
@@ -10,7 +10,7 @@
 #include <httplib.h>
 
 #include "ca_bundle.hpp"
-#include "finstack/url.hpp"
+#include "firefin/url.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -18,7 +18,7 @@
 #include <mutex>
 #include <thread>
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 bool isContentType(const std::string& name) {
@@ -176,13 +176,13 @@ public:
 std::unique_ptr<HttpTransport> makeBuiltinTransport() { return std::make_unique<HttplibTransport>(); }
 std::unique_ptr<SocketTransport> makeBuiltinSocketTransport() { return std::make_unique<HttplibSockets>(); }
 
-} // namespace finstack
+} // namespace firefin
 
 #else
 
-namespace finstack {
+namespace firefin {
 std::unique_ptr<HttpTransport> makeBuiltinTransport() { return nullptr; }
 std::unique_ptr<SocketTransport> makeBuiltinSocketTransport() { return nullptr; }
-} // namespace finstack
+} // namespace firefin
 
 #endif

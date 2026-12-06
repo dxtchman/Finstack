@@ -6,7 +6,7 @@
 namespace sidecar {
 
 Ort::Env& ortEnv() {
-    static Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "finstack-sidecar"};
+    static Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "firefin-sidecar"};
     return env;
 }
 

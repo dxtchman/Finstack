@@ -10,7 +10,7 @@
 #include <mutex>
 #include <unordered_set>
 
-namespace finstack::sonic {
+namespace firefin::sonic {
 namespace {
 
 // ---------------------------------------------------------------- text
@@ -781,4 +781,4 @@ std::vector<std::string> radioMore(const std::string& mode, const RadioInputs& i
     return out;
 }
 
-} // namespace finstack::sonic
+} // namespace firefin::sonic

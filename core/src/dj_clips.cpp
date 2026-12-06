@@ -5,15 +5,15 @@
 #include <mutex>
 #include <thread>
 
-#include "finstack/error.hpp"
+#include "firefin/error.hpp"
 
-#ifdef FINSTACK_HAS_MPV
+#ifdef FIREFIN_HAS_MPV
 #include <mpv/client.h>
 #endif
 
-namespace finstack {
+namespace firefin {
 
-#ifdef FINSTACK_HAS_MPV
+#ifdef FIREFIN_HAS_MPV
 struct DjClips::Impl {
     std::function<void(bool)> duck;
     mpv_handle* mpv = nullptr;
@@ -96,4 +96,4 @@ void DjClips::play(const std::string&, bool) {}
 void DjClips::stop() {}
 #endif
 
-} // namespace finstack
+} // namespace firefin

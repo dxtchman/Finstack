@@ -13,21 +13,21 @@
 #include <optional>
 #include <set>
 
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
-#include "finstack/music.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
+#include "firefin/music.hpp"
 #include "autoeq.hpp"
 #include "sonica/automix.hpp"
 #include "sonica/dsp/eq_math.hpp"
 #include "sound.hpp"
 
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
-#define FINSTACK_MUSIC_PLAYER 1
+#define FIREFIN_MUSIC_PLAYER 1
 #include "sonica/decoder.hpp"
 #include "sonica/player.hpp"
 #endif
 
-namespace finstack {
+namespace firefin {
 namespace {
 // Songs up to this size come down whole in the background (in memory), so seeking is instant.
 constexpr long long kWholeSongBytes = 160LL * 1024 * 1024;
@@ -187,7 +187,7 @@ sonica::SoundSettings soundFrom(const Json& j) {
     return s;
 }
 
-#ifdef FINSTACK_MUSIC_PLAYER
+#ifdef FIREFIN_MUSIC_PLAYER
 
 namespace {
 
@@ -1537,4 +1537,4 @@ Json MusicPlayer::queue() const { return Json::object(); }
 
 #endif
 
-} // namespace finstack
+} // namespace firefin

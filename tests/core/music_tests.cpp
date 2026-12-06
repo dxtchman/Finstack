@@ -14,10 +14,10 @@
 #include <thread>
 
 #include "fake_server.hpp"
-#include "finstack/core.hpp"
-#include "finstack/music.hpp"
+#include "firefin/core.hpp"
+#include "firefin/music.hpp"
 
-using namespace finstack;
+using namespace firefin;
 
 namespace {
 
@@ -184,7 +184,7 @@ TEST_CASE("the queue is saved and loaded back") {
 namespace {
 
 struct MusicFixture {
-    fstest::FakeJellyfin server;
+    fftest::FakeJellyfin server;
     std::unique_ptr<Core> core;
     std::string accountId;
     std::mutex eventsMutex;
@@ -198,7 +198,7 @@ struct MusicFixture {
         c.audioOutput = "null";
         c.retryDelayMs = 1;
         core = std::make_unique<Core>(c);
-        core->setHttp(std::make_unique<fstest::Forward>(server));
+        core->setHttp(std::make_unique<fftest::Forward>(server));
         core->setEventSink([this](const std::string& type, const std::string& json) {
             std::lock_guard<std::mutex> g(eventsMutex);
             events.emplace_back(type, Json::parse(json));
@@ -252,12 +252,12 @@ TEST_CASE("the music library is copied and browsed") {
     CHECK(status["albums"] == 30);
     CHECK(status["songs"] == 630);
     REQUIRE(status["libraries"].size() == 1);
-    CHECK(status["libraries"][0]["libraryId"] == fstest::FakeJellyfin::kMusicLibrary);
+    CHECK(status["libraries"][0]["libraryId"] == fftest::FakeJellyfin::kMusicLibrary);
     CHECK(status["libraries"][0]["syncedAt"].get<int64_t>() > 1700000000);
     // 630 songs came in four pages of 200, asking only for what the lists need, with a minute to answer each.
     CHECK(f.server.count("/Items?") >= 5);
     CHECK(f.eventCount("music.sync") == 4);
-    finstack::HttpRequest songsPage;
+    firefin::HttpRequest songsPage;
     for (const auto& r : f.server.seen)
         if (r.url.find("includeItemTypes=Audio") != std::string::npos) songsPage = r;
     CHECK(songsPage.timeoutMs == 60000);
@@ -697,15 +697,15 @@ TEST_CASE("the first-run picker: genres, then artists, then mixes made from them
 }
 
 TEST_CASE("the DJ's voices from the PC: the list, a sample, lines kept on the phone") {
-    const std::string dir = (std::filesystem::temp_directory_path() / "finstack-djvoice").string();
+    const std::string dir = (std::filesystem::temp_directory_path() / "firefin-djvoice").string();
     std::filesystem::remove_all(dir);
     {
-        fstest::FakeJellyfin server;
+        fftest::FakeJellyfin server;
         CoreConfig c;
         c.dataDir = dir;
         c.audioOutput = "null";
         Core core(c);
-        core.setHttp(std::make_unique<fstest::Forward>(server));
+        core.setHttp(std::make_unique<fftest::Forward>(server));
         Json found = core.call("server.discover", {{"address", "192.168.1.20"}})["result"];
         const std::string accountId =
             core.call("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["result"]["id"];
@@ -752,17 +752,17 @@ TEST_CASE("the DJ's voices from the PC: the list, a sample, lines kept on the ph
 }
 
 TEST_CASE("the DJ voice picker with Sidecar: last time's list at once, Sidecar's own samples, its fallback not kept") {
-    const std::string dir = (std::filesystem::temp_directory_path() / "finstack-djpicker").string();
+    const std::string dir = (std::filesystem::temp_directory_path() / "firefin-djpicker").string();
     std::filesystem::remove_all(dir);
     {
-        fstest::FakeJellyfin server;
+        fftest::FakeJellyfin server;
         server.analyzer = true;
         server.sidecar = true;
         CoreConfig c;
         c.dataDir = dir;
         c.audioOutput = "null";
         Core core(c);
-        core.setHttp(std::make_unique<fstest::Forward>(server));
+        core.setHttp(std::make_unique<fftest::Forward>(server));
         Json found = core.call("server.discover", {{"address", "192.168.1.20"}})["result"];
         const std::string accountId =
             core.call("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["result"]["id"];
@@ -933,7 +933,7 @@ bool waitFor(Fn&& fn, int ms) {
     return fn();
 }
 
-int countPath(fstest::FakeJellyfin& s, const std::string& path, const std::string& bodyPart = "") {
+int countPath(fftest::FakeJellyfin& s, const std::string& path, const std::string& bodyPart = "") {
     std::lock_guard<std::mutex> lock(s.mutex);
     int n = 0;
     for (const auto& r : s.seen) {
@@ -1114,16 +1114,16 @@ TEST_CASE("the queue is changed through the command bus while playing") {
 }
 
 TEST_CASE("the queue and the audio settings come back after a restart") {
-    const std::string dir = (std::filesystem::temp_directory_path() / "finstack-music-restart").string();
+    const std::string dir = (std::filesystem::temp_directory_path() / "firefin-music-restart").string();
     std::filesystem::remove_all(dir);
     std::string accountId;
     {
-        fstest::FakeJellyfin server;
+        fftest::FakeJellyfin server;
         CoreConfig c;
         c.dataDir = dir;
         c.audioOutput = "null";
         Core core(c);
-        core.setHttp(std::make_unique<fstest::Forward>(server));
+        core.setHttp(std::make_unique<fftest::Forward>(server));
         core.setStreams(std::make_unique<WavStreams>(5.0));
         Json found = core.call("server.discover", {{"address", "192.168.1.20"}})["result"];
         accountId = core.call("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["result"]["id"];
@@ -1134,12 +1134,12 @@ TEST_CASE("the queue and the audio settings come back after a restart") {
         REQUIRE(core.call("music.pause", Json::object())["ok"] == true);
     }
     {
-        fstest::FakeJellyfin server;
+        fftest::FakeJellyfin server;
         CoreConfig c;
         c.dataDir = dir;
         c.audioOutput = "null";
         Core core(c);
-        core.setHttp(std::make_unique<fstest::Forward>(server));
+        core.setHttp(std::make_unique<fftest::Forward>(server));
         Json settings = core.call("music.settings.get", Json::object())["result"];
         CHECK(settings["crossfadeSec"] == 4);
         CHECK(settings["volume"] == 0.5);
@@ -1203,7 +1203,7 @@ TEST_CASE("an Automix blend shows in the state: the two songs, the style and wha
     // Two 6-second songs on the phone: Automix fits a 2-second blend from 4 s (no beats measured: not beat-matched).
     const auto dir = std::filesystem::temp_directory_path();
     std::vector<std::string> paths;
-    for (const char* name : {"finstack_automix_a.wav", "finstack_automix_b.wav"}) {
+    for (const char* name : {"firefin_automix_a.wav", "firefin_automix_b.wav"}) {
         const std::string path = (dir / name).string();
         std::ofstream(path, std::ios::binary) << WavStreams::make(6.0, 2);
         paths.push_back(path);
