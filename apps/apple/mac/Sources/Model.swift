@@ -190,6 +190,10 @@ final class AppModel: ObservableObject {
             case "video.state":
                 if d.b("ended") { VideoWindow.shared.close() }
             case "music.dj.say": self.voice.say(d)
+            case "connect.devices": ConnectModel.shared.show(d)
+            // Another device sent a film or an episode here.
+            case "connect.playVideo":
+                self.playVideo(["id": d.s("itemId"), "accountId": d.s("accountId"), "userData": ["positionMs": d.i("startMs")]], fromStart: false)
             default: break
             }
         }
@@ -231,6 +235,7 @@ final class AppModel: ObservableObject {
         await loadLibraries(refresh: false)
         if let s = try? await Core.shared.obj("music.state") { music = s }
         if let q = try? await Core.shared.obj("music.queue") { queue = q }
+        ConnectModel.shared.start()
         await loadSavedHome()
         await loadMusicStatus()
         started = true

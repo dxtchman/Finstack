@@ -101,6 +101,25 @@ final class Core: @unchecked Sendable {
                 Keychain.remove(String(cString: key))
             })
         fs_core_set_secrets(core, &store)
+
+        // Remote control's WebSockets through URLSession too (SocketConn, in Connect.swift).
+        var sockets = fs_socket_host(
+            user: me,
+            open: { _, url, headers, socket in
+                guard let url, let socket, let address = URL(string: String(cString: url)) else { return nil }
+                let conn = SocketConn(socket: socket)
+                conn.start(address, headers: headers.map { String(cString: $0) } ?? "")
+                return Unmanaged.passRetained(conn).toOpaque()
+            },
+            send: { _, handle, text in
+                guard let handle, let text else { return 0 }
+                return Unmanaged<SocketConn>.fromOpaque(handle).takeUnretainedValue().send(String(cString: text)) ? 1 : 0
+            },
+            close: { _, handle in
+                guard let handle else { return }
+                Unmanaged<SocketConn>.fromOpaque(handle).takeRetainedValue().close()
+            })
+        fs_core_set_sockets(core, &sockets)
     }
 
     /// Runs a command off the main thread; the answer's "result", or the core's message as the error.
