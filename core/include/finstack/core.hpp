@@ -81,6 +81,11 @@ private:
     void registerVideoCommands();
     MusicPlayer& musicPlayer();
     std::atomic<bool> metered_{false};  // the phone is on mobile data
+    // The DJ's session and the set it keeps ready for "Switch it up" (music.dj, music.dj.switch); its background work
+    // is waited for before anything else goes.
+    struct DjState;
+    std::shared_ptr<DjState> dj_;
+    void stopDj();
     VideoPlayer& videoPlayer();
     void pauseMusic();
     void pauseVideo();

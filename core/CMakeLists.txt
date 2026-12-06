@@ -65,6 +65,8 @@ add_library(finstack_core STATIC
     src/plex.cpp
     src/lyrics.cpp
     src/palette.cpp
+    src/dj.cpp
+    src/viz.cpp
     src/autoeq.cpp
     src/mixes.cpp
     src/quick_movie.cpp

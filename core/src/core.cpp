@@ -161,7 +161,7 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
     log::info(kTag, "Finstack core " + std::string(FINSTACK_VERSION) + " started on " + config_.platform);
 }
 
-Core::~Core() = default;
+Core::~Core() { stopDj(); }
 
 void Core::setHttp(std::unique_ptr<HttpTransport> http) {
     std::lock_guard<std::mutex> lock(setupMutex_);

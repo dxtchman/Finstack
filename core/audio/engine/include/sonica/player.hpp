@@ -133,6 +133,10 @@ public:
     /** The visualizer: how loud each of `bands` pitch bands (40 Hz to 16 kHz) is in what the speakers are playing
      *  now, 0..1. All zero while paused. */
     std::vector<float> spectrum(int bands) const;
+    /** The visualizer levels as the Sonica phone app reads them: `bands` pitch bands from 45 Hz to 10 kHz, each the
+     *  loudest part of it in dB mapped from -52..-6 dB to 0..1 (not scaled to the moment, so quiet music stays low).
+     *  Half-rate sound, 1024 points. All zero while paused. */
+    std::vector<float> levels(int bands) const;
     /** The output's sample rate (0 while none is open). */
     int outputRate() const;
 

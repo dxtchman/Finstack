@@ -130,6 +130,14 @@ fun SoundSettings(model: AppModel) {
         SettingSwitch("Lyrics from LRCLIB", "When your server has none for a song",
             s.optBoolean("onlineLyrics", true)) { model.setMusicSetting("onlineLyrics", it) }
     }
+    SettingsCard {
+        SettingSwitch("Keep the screen on", "While the player shows, the screen doesn't go dark by itself",
+            s.optBoolean("keepScreenOn", true)) { model.setMusicSetting("keepScreenOn", it) }
+        SettingSwitch("Visualizer", "Bars round the cover and waves round the play button, moving with the music (or hold the cover)",
+            s.optBoolean("vizPulse", true)) { model.setMusicSetting("vizPulse", it) }
+        SettingSwitch("Spinning record", "The song as a record that turns while it plays (or tap the cover)",
+            s.optBoolean("discArt", true)) { model.setMusicSetting("discArt", it) }
+    }
     EqCard(model)
     CorrectionCard(model)
     SingCard(model)

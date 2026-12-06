@@ -32,6 +32,8 @@
 #include "sound.hpp"
 #include "palette.hpp"
 #include "params.hpp"
+#include "dj.hpp"
+#include "viz.hpp"
 
 namespace finstack {
 namespace {
@@ -340,7 +342,139 @@ std::vector<Json> Core::songsFor(const std::string& accountId, const Json& p) {
     return songs;
 }
 
+// The DJ's session, and the set kept ready for "Switch it up": made in the background with its line already made in
+// the PC voice, so switching is instant (as Sonicwave's DJ keeps a spare set).
+struct Core::DjState {
+    std::mutex m;
+    dj::Session session;
+    std::string accountId;
+    std::string playingId;  // the song playing when the spare was asked for (its artist is left out)
+    uint64_t sessions = 0;
+    uint64_t version = 0;  // goes up whenever the session moves on: a spare made before then is no good
+    // A set made ahead: its songs, what the DJ says, and that line in the PC voice when there is one.
+    struct Plan {
+        dj::Set set;
+        int step = 0;
+        std::vector<Json> songs;
+        std::string line, wav;
+    };
+    std::optional<Plan> spare;
+    uint64_t spareVersion = 0;
+    std::thread worker;
+    bool working = false;    // the worker is making a spare
+    bool switching = false;  // a switch is being put together
+    std::atomic<bool> stopping{false};
+};
+
+void Core::stopDj() {
+    if (!dj_) return;
+    {
+        std::lock_guard<std::mutex> g(dj_->m);
+        dj_->stopping = true;
+    }
+    if (dj_->worker.joinable()) dj_->worker.join();
+}
+
+namespace {
+
+// Who a song is by, as the library copy keys it (mixes::artistKeyOf).
+std::string artistNameOf(const Json& s) {
+    std::string a = s.value("albumArtist", std::string());
+    if (a.empty())
+        for (const auto& x : s.value("artists", Json::array())) {
+            a = x.value("name", std::string());
+            break;
+        }
+    return a;
+}
+
+} // namespace
+
 void Core::registerMusicCommands() {
+    dj_ = std::make_shared<DjState>();
+    // A set for the DJ's session from the For You mixes, with its songs and what the DJ says before the first one.
+    // playingId: the song playing (a switch stays away from its artist).
+    const auto makeSet = [this](const std::string& accountId, const dj::Session& session, bool switching,
+                                const std::string& playingId) -> std::optional<DjState::Plan> {
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        const auto clock = mixes::Clock::now();
+        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
+        const auto all = mixes::forYou(in.songs, taste, in.listens, in.recent, clock);
+        std::unordered_map<std::string, const mixes::Song*> byId;
+        for (const auto& s : in.songs) byId[s.id] = &s;
+        std::set<std::string> avoidArtists;
+        if (auto it = byId.find(playingId); it != byId.end()) avoidArtists.insert(it->second->artistKey);
+        // Songs the DJ plays (looked at only as their mix comes up).
+        std::unordered_map<std::string, bool> okay;
+        const auto ok = [&](const std::string& id) {
+            if (auto it = okay.find(id); it != okay.end()) return it->second;
+            bool good = !in.disliked.count(id);
+            if (good) {
+                const Json found = musicLibrary_->songsById(accountId, {id});
+                good = found.is_array() && !found.empty() &&
+                       dj::playable(found[0].value("name", std::string()), found[0].value("runtimeMs", int64_t{0}));
+            }
+            return okay[id] = good;
+        };
+        std::mt19937 rng(std::random_device{}());
+        int step = session.step;
+        auto set = dj::next(session, all, byId, taste, ok, switching, "", avoidArtists, rng, &step);
+        if (!set) return std::nullopt;
+        DjState::Plan plan;
+        plan.songs = asList(musicLibrary_->songsById(accountId, set->songIds));
+        if (plan.songs.empty()) return std::nullopt;
+        plan.line = dj::switchLine(*set, plan.songs.front().value("name", std::string()), artistNameOf(plan.songs.front()), rng);
+        plan.set = std::move(*set);
+        plan.step = step;
+        return plan;
+    };
+    // Gets the next switch ready in the background (once per change of the session).
+    const auto prepareSpare = [this, makeSet](const std::string& playingId) {
+        auto st = dj_;
+        const MusicSettings ms = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+        std::lock_guard<std::mutex> g(st->m);
+        st->playingId = playingId;
+        if (st->stopping || st->working || st->accountId.empty() || (st->spare && st->spareVersion == st->version)) return;
+        if (st->worker.joinable()) st->worker.join();  // done already (working is false)
+        st->working = true;
+        st->worker = std::thread([this, st, makeSet, voice = ms.djVoice, mood = ms.djMood] {
+            // Made again when the session moved on meanwhile (a switch, the DJ restarted).
+            while (true) {
+                std::string accountId, playing;
+                dj::Session session;
+                uint64_t version = 0;
+                {
+                    std::lock_guard<std::mutex> lg(st->m);
+                    if (st->stopping || st->accountId.empty()) {
+                        st->working = false;
+                        return;
+                    }
+                    accountId = st->accountId;
+                    playing = st->playingId;
+                    session = st->session;
+                    version = st->version;
+                }
+                std::optional<DjState::Plan> plan;
+                try {
+                    plan = makeSet(accountId, session, true, playing);
+                    if (plan && !voice.empty() && !st->stopping) plan->wav = pcVoiceLine(accountId, voice, plan->line, 75000, mood);
+                } catch (const std::exception& e) {
+                    log::warn("music", std::string("The DJ couldn't get the next switch ready: ") + e.what());
+                }
+                std::lock_guard<std::mutex> lg(st->m);
+                if (version != st->version && !st->stopping) continue;
+                st->working = false;
+                if (plan && !st->stopping) {
+                    st->spare = std::move(plan);
+                    st->spareVersion = version;
+                }
+                return;
+            }
+        });
+    };
+
     // ---- the library copy
     commands_["music.sync"] = [this](const Json& p) {
         const std::string accountId = requireString(p, "accountId");
@@ -717,7 +851,7 @@ void Core::registerMusicCommands() {
         if (auto it = p.find("pixels"); it != p.end() && it->is_array())
             for (const Json& v : *it)
                 if (v.is_number_integer()) pixels.push_back(static_cast<uint32_t>(v.get<int64_t>()));
-        return Json{{"colors", palette::pick(pixels)}};
+        return Json{{"colors", palette::pick(pixels)}, {"song", palette::song(pixels)}};
     };
     commands_["music.search"] = [this](const Json& p) {
         return musicLibrary_->search(requireString(p, "accountId"), requireString(p, "query"),
@@ -1193,10 +1327,15 @@ void Core::registerMusicCommands() {
         }
     };
     // ---- the DJ: a set from today's daylist, every change blended, a line said as each song starts
-    commands_["music.dj"] = [this](const Json& p) {
+    commands_["music.dj"] = [this, prepareSpare](const Json& p) {
         const std::string accountId = requireString(p, "accountId");
         if (!optBool(p, "on", true)) {
             musicPlayer().setDj(false);
+            std::lock_guard<std::mutex> g(dj_->m);
+            dj_->session = dj::Session{};
+            dj_->accountId.clear();
+            dj_->spare.reset();
+            dj_->version++;
             return musicPlayer().state();
         }
         mixes::Inputs in;
@@ -1216,6 +1355,25 @@ void Core::registerMusicCommands() {
         pauseVideo();
         musicPlayer().setDj(true);
         musicPlayer().play(std::move(songs), 0, false);
+        musicPlayer().setDjSet(set->title);
+        {
+            // A new session that starts with this set: its first few songs and their artists, as a set of its own.
+            std::unordered_map<std::string, const mixes::Song*> byId;
+            for (const auto& s : in.songs) byId[s.id] = &s;
+            dj::Set first{set->kind, set->title, set->subtitle, set->songIds, std::min<size_t>(6, set->songIds.size()), {}};
+            for (size_t i = 0; i < first.picked; i++)
+                if (auto it = byId.find(first.songIds[i]); it != byId.end() &&
+                    std::find(first.artists.begin(), first.artists.end(), it->second->artistKey) == first.artists.end())
+                    first.artists.push_back(it->second->artistKey);
+            std::lock_guard<std::mutex> g(dj_->m);
+            dj_->session = dj::Session{};
+            dj_->session.id = ++dj_->sessions;
+            dj_->accountId = accountId;
+            dj::commit(dj_->session, first, false, 0);
+            dj_->spare.reset();
+            dj_->version++;
+        }
+        prepareSpare(set->songIds.front());
         const int h = clock.hour;
         const std::string hello = h < 5 ? "Up late? Let's keep it going." : h < 12 ? "Good morning." : h < 17 ? "Good afternoon." : "Good evening.";
         // "daylist • mellow indie Friday evening" → "mellow indie Friday evening".
@@ -1223,6 +1381,51 @@ void Core::registerMusicCommands() {
         const size_t at = set->title.find(mark);
         const std::string what = at == std::string::npos ? set->title : set->title.substr(at + mark.size());
         emit("music.dj.say", Json{{"text", hello + " Here's a set for your " + what + "."}});
+        return musicPlayer().state();
+    };
+    // "Switch it up": a different kind of set right away (the spare one when it's ready), the DJ saying so.
+    commands_["music.dj.switch"] = [this, makeSet, prepareSpare](const Json&) {
+        const Json now = musicPlayer().state();
+        if (!now.value("dj", false)) throw Error(ErrorCode::InvalidArgument, "The DJ isn't on");
+        const Json playing = now.value("song", Json(nullptr));
+        const std::string playingId = playing.is_object() ? playing.value("id", std::string()) : std::string();
+        auto st = dj_;
+        std::string accountId;
+        dj::Session session;
+        std::optional<DjState::Plan> plan;
+        uint64_t version = 0;
+        {
+            std::lock_guard<std::mutex> g(st->m);
+            if (st->accountId.empty()) throw Error(ErrorCode::InvalidArgument, "The DJ isn't on");
+            if (st->switching) return now;  // one at a time
+            st->switching = true;
+            accountId = st->accountId;
+            session = st->session;
+            version = st->version;
+            if (st->spare && st->spareVersion == st->version) plan = std::move(st->spare);
+            st->spare.reset();
+        }
+        struct Done {
+            std::shared_ptr<DjState> st;
+            ~Done() {
+                std::lock_guard<std::mutex> g(st->m);
+                st->switching = false;
+            }
+        } done{st};
+        if (!plan) plan = makeSet(accountId, session, true, playingId);
+        if (!plan) throw Error(ErrorCode::NotFound, "The DJ couldn't find a different set to switch to");
+        {
+            std::lock_guard<std::mutex> g(st->m);
+            if (st->version != version) return musicPlayer().state();  // turned off or restarted meanwhile
+            dj::commit(st->session, plan->set, true, plan->step);
+            st->version++;
+        }
+        const MusicSettings ms = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+        Json say{{"text", plan->line}, {"mood", ms.djMood}};
+        if (!plan->wav.empty()) say["wav"] = plan->wav;
+        const std::string first = plan->songs.front().value("id", std::string());
+        musicPlayer().djSwitch(std::move(plan->songs), plan->set.title, say);
+        prepareSpare(first);
         return musicPlayer().state();
     };
     commands_["music.duck"] = [this](const Json& p) {
@@ -1286,6 +1489,28 @@ void Core::registerMusicCommands() {
     // The visualizer: called many times a second while now playing shows.
     commands_["music.spectrum"] = [this](const Json& p) {
         return Json{{"bands", musicPlayer().spectrum(static_cast<int>(std::clamp<long long>(optInt(p, "bands", 48), 1, 128)))}};
+    };
+    // Now playing's moving parts (the waveform, the ring round the cover, the play button's ring): the music read as
+    // Sonicwave reads it, about 30 times a second while it shows.
+    struct VizState {
+        std::mutex m;
+        viz::Live live;
+        std::chrono::steady_clock::time_point last{};
+    };
+    commands_["music.viz"] = [this, vs = std::make_shared<VizState>()](const Json&) {
+        const Json state = musicPlayer().state();
+        const bool moving = state.value("playing", false);
+        const std::vector<float> spectrum = moving ? musicPlayer().levels(36) : std::vector<float>{};
+        std::lock_guard<std::mutex> g(vs->m);
+        const auto now = std::chrono::steady_clock::now();
+        const double dt = vs->last == std::chrono::steady_clock::time_point{}
+                              ? 33.0
+                              : std::chrono::duration<double, std::milli>(now - vs->last).count();
+        vs->last = now;
+        vs->live.update(spectrum, moving, dt);
+        return Json{{"levels", vs->live.levels()}, {"bass", vs->live.bass()}, {"energy", vs->live.energy()},
+                    {"playing", moving}, {"still", vs->live.still()}, {"positionMs", state.value("positionMs", int64_t{0})},
+                    {"blend", state.value("blend", Json(nullptr))}};
     };
     // Sing mode: the vocals turned down (to vocals, default 0, which is remembered) or back.
     commands_["music.sing"] = [this](const Json& p) {
@@ -1415,7 +1640,8 @@ Json Core::songWaveform(const std::string& accountId, const std::string& songId)
     }
     if (bars.empty() && musicLibrary_->waveRecord(accountId, songId) < 0)
         log::debug("music", "No waveform for " + songId + ": the music analyzer hasn't measured it");
-    return Json{{"bars", bars.empty() ? Json(nullptr) : Json(bars)}};
+    if (bars.empty()) return Json{{"bars", nullptr}, {"shaped", nullptr}};
+    return Json{{"bars", bars}, {"shaped", viz::shape(bars)}};
 }
 
 // The music analyzer's analysis.json (tempo, energy, beats and where each waveform is), when the server offers it

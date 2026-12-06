@@ -130,25 +130,48 @@ import kotlin.math.abs
 // as the seek bar, and synced lyrics (tap a line to go there). The colours, lyrics and waveform all come from the
 // core (music.palette, music.lyrics, music.waveform); the phone only shrinks the cover for it and draws.
 
-/** What the now-playing screen shows for one song, once the core has worked it out. */
+/**
+ * What the now-playing screen shows for one song, once the core has worked it out. [bars] is the waveform shaped for
+ * the moving waveform (music.waveform "shaped"); [song] the song's three colours for the waveform and the rings
+ * (music.palette "song").
+ */
 class SongExtras(
     val colors: List<Color> = emptyList(),
     val lyrics: List<LyricLine> = emptyList(),
     val timed: Boolean = false,
     val lyricsSource: String = "",
     val bars: List<Float>? = null,
-)
+    val song: List<Color> = emptyList(),
+) {
+    fun copy(colors: List<Color> = this.colors, lyrics: List<LyricLine> = this.lyrics, timed: Boolean = this.timed,
+             lyricsSource: String = this.lyricsSource, bars: List<Float>? = this.bars, song: List<Color> = this.song) =
+        SongExtras(colors, lyrics, timed, lyricsSource, bars, song)
+}
 
 class LyricLine(val timeMs: Long, val text: String)
 
 /** Kept for the last few songs, so going back and forth doesn't ask again. */
 private object Extras {
-    val colors = HashMap<String, List<Color>>()
+    val colors = HashMap<String, Pair<List<Color>, List<Color>>>()
     val lyrics = HashMap<String, Triple<List<LyricLine>, Boolean, String>>()
     val bars = HashMap<String, List<Float>?>()
     fun trim() {
         for (m in listOf(colors, lyrics, bars)) if (m.size > 40) m.clear()
     }
+}
+
+/** A song's waveform as the moving waveform draws it, or null when the analyzer hasn't measured it. */
+private suspend fun shapedWave(model: AppModel, accountId: String, id: String): List<Float>? {
+    Extras.bars[id]?.let { return it }
+    val bars = try {
+        model.core.obj("music.waveform", JSONObject().put("accountId", accountId).put("id", id))
+            .optJSONArray("shaped")?.let { a -> (0 until a.length()).map { a.optDouble(it).toFloat() } }
+    } catch (e: CoreException) {
+        null
+    }
+    // "None" isn't kept: the analyzer's results may still be on their way (they come with the library update).
+    if (bars != null) Extras.bars[id] = bars
+    return bars
 }
 
 private fun parseColor(hex: String): Color? = try {
@@ -157,10 +180,13 @@ private fun parseColor(hex: String): Color? = try {
     null
 }
 
-/** The cover's colours: its pixels, shrunk to 32 × 32 here, picked in the core. */
-private suspend fun coverColors(model: AppModel, url: String): List<Color> {
-    if (url.isBlank()) return emptyList()
-    val image = ImageLoader.load(url) ?: return emptyList()
+/**
+ * The cover's colours: its pixels, shrunk to 32 × 32 here, picked in the core. First the page's colours, then the
+ * song's three for the waveform and the rings.
+ */
+private suspend fun coverColors(model: AppModel, url: String): Pair<List<Color>, List<Color>> {
+    if (url.isBlank()) return emptyList<Color>() to emptyList()
+    val image = ImageLoader.load(url) ?: return emptyList<Color>() to emptyList()
     val small = Bitmap.createScaledBitmap(image.asAndroidBitmap(), 32, 32, true)
     val pixels = IntArray(32 * 32)
     small.getPixels(pixels, 0, 32, 0, 0, 32, 32)
@@ -168,9 +194,9 @@ private suspend fun coverColors(model: AppModel, url: String): List<Color> {
     for (p in pixels) list.put(p.toLong() and 0xffffffffL)
     return try {
         val r = model.core.obj("music.palette", JSONObject().put("pixels", list))
-        strings(r.optJSONArray("colors")).mapNotNull { parseColor(it) }
+        strings(r.optJSONArray("colors")).mapNotNull { parseColor(it) } to strings(r.optJSONArray("song")).mapNotNull { parseColor(it) }
     } catch (e: CoreException) {
-        emptyList()
+        emptyList<Color>() to emptyList()
     }
 }
 
@@ -180,23 +206,15 @@ fun rememberSongExtras(model: AppModel, accountId: String, song: Item?): SongExt
     LaunchedEffect(song?.id) {
         if (song == null) return@LaunchedEffect
         val id = song.id
-        extras = SongExtras(Extras.colors[id] ?: extras.colors, Extras.lyrics[id]?.first ?: emptyList(),
-            Extras.lyrics[id]?.second ?: false, Extras.lyrics[id]?.third ?: "", Extras.bars[id])
+        extras = SongExtras(Extras.colors[id]?.first ?: extras.colors, Extras.lyrics[id]?.first ?: emptyList(),
+            Extras.lyrics[id]?.second ?: false, Extras.lyrics[id]?.third ?: "", Extras.bars[id],
+            Extras.colors[id]?.second ?: extras.song)
         if (!Extras.colors.containsKey(id)) {
-            Extras.colors[id] = coverColors(model, song.primaryImage)
-            extras = SongExtras(Extras.colors[id]!!, extras.lyrics, extras.timed, extras.lyricsSource, extras.bars)
+            val found = coverColors(model, song.primaryImage)
+            Extras.colors[id] = found
+            extras = extras.copy(colors = found.first, song = found.second)
         }
-        if (!Extras.bars.containsKey(id)) {
-            val bars = try {
-                model.core.obj("music.waveform", JSONObject().put("accountId", accountId).put("id", id))
-                    .optJSONArray("bars")?.let { a -> (0 until a.length()).map { a.optDouble(it).toFloat() } }
-            } catch (e: CoreException) {
-                null
-            }
-            // "None" isn't kept: the analyzer's results may still be on their way (they come with the library update).
-            if (bars != null) Extras.bars[id] = bars
-            extras = SongExtras(extras.colors, extras.lyrics, extras.timed, extras.lyricsSource, bars)
-        }
+        if (!Extras.bars.containsKey(id)) extras = extras.copy(bars = shapedWave(model, accountId, id))
         if (!Extras.lyrics.containsKey(id)) {
             val found = try {
                 val r = model.core.obj("music.lyrics", JSONObject().put("accountId", accountId).put("id", id))
@@ -206,7 +224,7 @@ fun rememberSongExtras(model: AppModel, accountId: String, song: Item?): SongExt
                 Triple(emptyList<LyricLine>(), false, "")
             }
             Extras.lyrics[id] = found
-            extras = SongExtras(extras.colors, found.first, found.second, found.third, extras.bars)
+            extras = extras.copy(lyrics = found.first, timed = found.second, lyricsSource = found.third)
         }
         Extras.trim()
     }
@@ -279,6 +297,13 @@ fun NowPlayingScreen(model: AppModel) {
     val account = model.musicAccount ?: song?.accountId ?: ""
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    // The screen stays on while the player shows (a setting, on by default); it times out as usual elsewhere.
+    val view = androidx.compose.ui.platform.LocalView.current
+    val keepOn = model.musicSettings.optBoolean("keepScreenOn", true)
+    androidx.compose.runtime.DisposableEffect(keepOn) {
+        view.keepScreenOn = keepOn
+        onDispose { view.keepScreenOn = false }
+    }
     // The other looks (the click-wheel player, the VHS tape) are whole screens of their own.
     PlayerLook.load(context)
     if (PlayerLook.current != "standard") {
@@ -314,6 +339,15 @@ fun NowPlayingScreen(model: AppModel) {
     val main by animateColorAsState(extras.colors.getOrNull(0) ?: theme.accent.toColor(), tween(600), label = "main")
     val second by animateColorAsState(extras.colors.getOrNull(1) ?: main, tween(600), label = "second")
     val third by animateColorAsState(extras.colors.getOrNull(2) ?: second, tween(600), label = "third")
+    // The song's own colours (Sonicwave's song gradient) for the waveform, the ring round the cover and the play
+    // button's ring, gliding over when the song changes; the page's colours until they're worked out.
+    val song0 by animateColorAsState(extras.song.getOrNull(0) ?: main, tween(SONG_FADE_MS), label = "song0")
+    val song1 by animateColorAsState(extras.song.getOrNull(1) ?: second, tween(SONG_FADE_MS), label = "song1")
+    val song2 by animateColorAsState(extras.song.getOrNull(2) ?: third, tween(SONG_FADE_MS), label = "song2")
+    val songPalette = listOf(song0, song1, song2)
+    // One reading of the music for the waveform, the ring round the cover and the play button.
+    LiveVizDriver(model, playback.musicPlaying)
+    val pulse = model.musicSettings.optBoolean("vizPulse", true)
     val base = theme.background.toColor()
     val text = Color.White
     val dim = Color.White.copy(alpha = 0.62f)
@@ -343,9 +377,15 @@ fun NowPlayingScreen(model: AppModel) {
             GlassIcon(Icons.Filled.KeyboardArrowDown, "Close", size = 42.dp, iconSize = 28.dp) { model.back() }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 val live = song?.json?.optBoolean("radio") == true
-                val from = if (live) "INTERNET RADIO  •  LIVE" else
-                    (model.accounts.firstOrNull { it.id == account }?.serverKind?.uppercase() ?: "SERVER") + "  •  STREAMING"
-                Text(from, style = MaterialTheme.typography.labelMedium, color = dim, letterSpacing = 2.sp, maxLines = 1)
+                // With the DJ on, the set it's playing (as Sonicwave's tag: "DJ • ON REPEAT").
+                val djSet = music.optString("djSet").takeIf { music.optBoolean("dj") && it.isNotBlank() }
+                val from = when {
+                    live -> "INTERNET RADIO  •  LIVE"
+                    djSet != null -> "DJ  •  " + djSet.uppercase()
+                    else -> (model.accounts.firstOrNull { it.id == account }?.serverKind?.uppercase() ?: "SERVER") + "  •  STREAMING"
+                }
+                Text(from, style = MaterialTheme.typography.labelMedium, color = dim, letterSpacing = 2.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
                 if (music.optString("format").isNotBlank()) Text(music.optString("format").uppercase(), style = MaterialTheme.typography.labelSmall,
                     color = dim.copy(alpha = 0.45f), letterSpacing = 1.5.sp, maxLines = 1)
             }
@@ -366,15 +406,33 @@ fun NowPlayingScreen(model: AppModel) {
             AnimatedContent(showLyrics && extras.lyrics.isNotEmpty(), transitionSpec = { fadeIn() togetherWith fadeOut() },
                 label = "cover or lyrics") { lyrics ->
                 if (lyrics) LyricsView(extras, position, main) { playback.seekMusic(it) }
-                else CoverView(model, song.primaryImage, playback.musicPlaying, listOf(main, second, third))
+                else CoverView(model, song.primaryImage, playback.musicPlaying, songPalette, pulse,
+                    music.optDouble("speed", 1.0).toFloat())
             }
             if (!showLyrics) {
                 SideButton(Icons.Filled.Mic, "Sing", on = singing, color = main, modifier = Modifier.align(Alignment.BottomStart)) {
                     scope.launch { runCatching { model.core.obj("music.sing", JSONObject().put("on", !singing)) } }
                 }
-                SideButton(Icons.Filled.GraphicEq, if (djOn) "DJ on" else "Start DJ", on = djOn, color = main,
-                    modifier = Modifier.align(Alignment.BottomEnd)) {
-                    scope.launch { DjSetup.toggle(model, context, account, !djOn) }
+                // With the DJ on, the button switches it up (a different kind of set right away); held, it stops the
+                // DJ. Off, it starts the DJ.
+                var switching by remember { mutableStateOf(false) }
+                val stopDj: () -> Unit = { scope.launch { DjSetup.toggle(model, context, account, false) } }
+                SideButton(Icons.Filled.GraphicEq, when {
+                    !djOn -> "Start DJ"
+                    switching -> "Switching…"
+                    else -> "Switch It Up"
+                }, on = djOn, color = main, modifier = Modifier.align(Alignment.BottomEnd),
+                    onLongClick = if (djOn) stopDj else null) {
+                    if (!djOn) scope.launch { DjSetup.toggle(model, context, account, true) }
+                    else if (!switching) scope.launch {
+                        switching = true
+                        try {
+                            model.core.obj("music.dj.switch")
+                        } catch (e: CoreException) {
+                            playback.problem = e.message
+                        }
+                        switching = false
+                    }
                 }
             }
         }
@@ -422,33 +480,27 @@ fun NowPlayingScreen(model: AppModel) {
         }
 
         val duration = music.optLong("durationMs").coerceAtLeast(1)
-        var dragging by remember { mutableStateOf<Float?>(null) }
-        val shown = dragging?.toLong() ?: position
-        val bars = extras.bars
         val live = song.json.optBoolean("radio")
+        // During an Automix blend the old song's waveform slides away as this one's comes in (music.state's blend, read
+        // with the music about 30 times a second).
+        val blend by remember { androidx.compose.runtime.derivedStateOf {
+            LiveViz.frame
+            LiveViz.blend?.let { Triple(it.optString("fromEntryId"), it.optString("toEntryId"), it.optDouble("progress", 1.0).toFloat()) }
+        } }
+        val b = blend?.takeIf { it.second == music.optString("entryId") }
+        val fromSong = b?.let { x -> playback.queueEntries.firstOrNull { it.optString("entryId") == x.first }?.optJSONObject("song")?.optString("id") }
+        var fromWave by remember { mutableStateOf<Pair<String, List<Float>?>?>(null) }
+        LaunchedEffect(fromSong) {
+            if (fromSong != null && fromWave?.first != fromSong) fromWave = fromSong to shapedWave(model, account, fromSong)
+        }
+        val from = fromWave?.takeIf { it.first == fromSong }?.second
+        val blendText = LiveViz.blend?.takeIf { b != null }?.let { blendLabel(it) }
         if (live) {
             Text("LIVE  ·  ${formatClock(position)}", style = MaterialTheme.typography.labelLarge, color = main,
                 modifier = Modifier.padding(top = 16.dp, bottom = 8.dp))
-        } else if (bars != null && bars.isNotEmpty()) {
-            WaveformSeek(bars, shown, duration, listOf(main, second, third),
-                onDrag = { dragging = it }, onSeek = { playback.seekMusic(it); dragging = null })
         } else {
-            ThemedSlider(
-                value = shown.coerceIn(0, duration).toFloat(),
-                onValueChange = { dragging = it },
-                onValueChangeFinished = {
-                    dragging?.let { playback.seekMusic(it.toLong()) }
-                    dragging = null
-                },
-                valueRange = 0f..duration.toFloat(),
-                accent = main,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            )
-        }
-        if (!live) Row(Modifier.fillMaxWidth()) {
-            Text(formatClock(shown), style = MaterialTheme.typography.labelLarge, color = dim)
-            Spacer(Modifier.weight(1f))
-            Text("-" + formatClock(duration - shown), style = MaterialTheme.typography.labelLarge, color = dim)
+            SeekWave(playback, position, duration, extras.bars?.takeIf { it.isNotEmpty() }, from, b?.third ?: 1f, blendText,
+                songPalette, dim)
         }
 
         // The transport.
@@ -463,18 +515,31 @@ fun NowPlayingScreen(model: AppModel) {
             IconButton(onClick = { playback.previousSong() }, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = text, modifier = Modifier.size(44.dp))
             }
+            // The play button (glass in the Glass theme) with Sonicwave's ring round it, swirling with the music, and
+            // swelling a little with the bass. Hold it to turn the visualizer off or on.
             val playPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-            Box(Modifier.size(80.dp).glassPress(playPress)
-                .then(if (theme.glass) Modifier.shadow(14.dp, CircleShape).liquidGlass(CircleShape, Color.White.copy(alpha = 0.16f), bend = 18.dp, edge = 1.3f)
-                      else Modifier.clip(CircleShape).background(lerp(Color.White, main, 0.12f)))
-                .clickable(interactionSource = playPress, indication = null) { playback.toggleMusic() }, contentAlignment = Alignment.Center) {
-                val onPlay = if (theme.glass) Color.White else Color(0xFF111111)
-                if (music.optBoolean("buffering")) {
-                    CircularProgressIndicator(Modifier.size(30.dp), color = onPlay, strokeWidth = 2.dp)
-                } else {
-                    Icon(if (playback.musicPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (playback.musicPlaying) "Pause" else "Play", tint = onPlay,
-                        modifier = Modifier.size(42.dp))
+            val ringOn = pulse && playback.musicPlaying
+            Box(Modifier.size(96.dp), contentAlignment = Alignment.Center) {
+                if (ringOn) PlayRing(songPalette, 80.dp, Modifier.fillMaxSize())
+                Box(Modifier.size(80.dp).glassPress(playPress)
+                    .graphicsLayer {
+                        val k = 1f + 0.05f * (if (ringOn) LiveViz.frame.let { LiveViz.bass } else 0f)
+                        scaleX = k
+                        scaleY = k
+                    }
+                    .then(if (theme.glass) Modifier.shadow(14.dp, CircleShape).liquidGlass(CircleShape, Color.White.copy(alpha = 0.16f), bend = 18.dp, edge = 1.3f)
+                          else Modifier.clip(CircleShape).background(lerp(theme.playButton.toColor(), main, 0.12f)))
+                    .combinedClickable(interactionSource = playPress, indication = null,
+                        onLongClick = { toggleViz(model, context, pulse) }) { playback.toggleMusic() },
+                    contentAlignment = Alignment.Center) {
+                    val onPlay = if (theme.glass) Color.White else theme.onPlayButton.toColor()
+                    if (music.optBoolean("buffering")) {
+                        CircularProgressIndicator(Modifier.size(30.dp), color = onPlay, strokeWidth = 2.dp)
+                    } else {
+                        Icon(if (playback.musicPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (playback.musicPlaying) "Pause" else "Play", tint = onPlay,
+                            modifier = Modifier.size(42.dp))
+                    }
                 }
             }
             IconButton(onClick = { playback.nextSong() }, enabled = music.optBoolean("hasNext"), modifier = Modifier.size(56.dp)) {
@@ -589,19 +654,90 @@ private fun GlassIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
     }
 }
 
-/** Sing and the DJ, either side of the record: an icon over its name. */
+/**
+ * Sing and the DJ, either side of the record: an icon over its name. Glass in the Glass theme; elsewhere on a disc of
+ * the theme's surface, so it stays clear over the cover.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SideButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, color: Color,
-                       modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(6.dp),
+                       modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    Column(modifier.clip(RoundedCornerShape(if (theme.glass) 14.dp else theme.buttonRadius.coerceAtMost(14f).dp))
+        .combinedClickable(onLongClick = onLongClick, onClick = onClick).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        val theme = LocalTheme.current
-        Box(Modifier.size(50.dp).then(if (theme.glass) Modifier.liquidGlass(CircleShape, Color.White.copy(alpha = 0.08f)) else Modifier),
+        Box(Modifier.size(50.dp).then(if (theme.glass) Modifier.liquidGlass(CircleShape, Color.White.copy(alpha = 0.08f))
+                else Modifier.clip(CircleShape).background(theme.surfaceHigh.toColor().copy(alpha = 0.88f))),
             contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = if (on) color else Color.White, modifier = Modifier.size(26.dp))
         }
         Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) color else Color.White.copy(alpha = 0.75f),
-            modifier = Modifier.padding(top = 4.dp))
+            maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+/** Hold the cover or the play button: the visualizer round them off or on (as in Sonicwave). */
+private fun toggleViz(model: AppModel, context: android.content.Context, on: Boolean) {
+    model.setMusicSetting("vizPulse", !on)
+    android.widget.Toast.makeText(context, if (on) "Cover and play button visualizer off" else "Cover and play button visualizer on",
+        android.widget.Toast.LENGTH_SHORT).show()
+}
+
+/**
+ * The seek bar, as Sonicwave has it: the song's moving waveform when the analyzer has measured it (else a slider), the
+ * time either side. While you drag, the time is the song's colour; after letting go it shows where you let go until
+ * the song is there. During a blend, what kind it is between the times.
+ */
+@Composable
+private fun SeekWave(playback: Playback, positionMs: Long, durationMs: Long, wave: List<Float>?, from: List<Float>?, morph: Float,
+                     blendText: String?, palette: List<Color>, dim: Color) {
+    var dragging by remember { mutableStateOf(false) }
+    var value by remember { mutableFloatStateOf(0f) }
+    // After a seek, keep showing where you let go until the player has actually moved there.
+    var pending by remember { mutableStateOf<Long?>(null) }
+    val target = pending
+    LaunchedEffect(positionMs) {
+        val t = pending
+        if (t != null && abs(positionMs - t) < 1500) pending = null
+    }
+    LaunchedEffect(target) {
+        if (target != null) {
+            delay(2500)
+            pending = null
+        }
+    }
+    val dur = durationMs.coerceAtLeast(1)
+    val shownMs = when {
+        dragging -> (value * dur).toLong()
+        target != null -> target
+        else -> positionMs
+    }
+    val shown = if (dragging) value else (shownMs.toFloat() / dur).coerceIn(0f, 1f)
+    val played = (positionMs.toFloat() / dur).coerceIn(0f, 1f)
+    val onChange: (Float) -> Unit = { dragging = true; value = it }
+    val onDone: () -> Unit = {
+        val ms = (value * dur).toLong()
+        pending = ms
+        playback.seekMusic(ms)
+        dragging = false
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        if (wave != null) {
+            WaveBar(wave, shown, if (dragging) played else null, playback.musicPlaying, onChange, onDone, from, morph, palette = palette)
+        } else {
+            ThemedSlider(value = shown, onValueChange = onChange, onValueChangeFinished = onDone, accent = palette.first(),
+                modifier = Modifier.fillMaxWidth())
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(formatClock(shownMs), style = MaterialTheme.typography.labelLarge, color = if (dragging) palette.first() else dim,
+                fontWeight = if (dragging) FontWeight.Bold else null, modifier = Modifier.weight(1f))
+            if (blendText != null && morph < 1f) {
+                Text(blendText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                    color = palette.first().copy(alpha = (1f - morph * morph).coerceIn(0.3f, 1f)), maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp))
+            }
+            Text("-" + formatClock((dur - shownMs).coerceAtLeast(0)), style = MaterialTheme.typography.labelLarge, color = dim)
+        }
     }
 }
 
@@ -736,55 +872,6 @@ private fun SleepDialog(model: AppModel, accent: Color, onDone: () -> Unit) {
     )
 }
 
-/** The song's loudness as bars: what has played in the song's colours, the rest dim. Tap or drag to seek. */
-@Composable
-private fun WaveformSeek(bars: List<Float>, positionMs: Long, durationMs: Long, colors: List<Color>,
-                         onDrag: (Float) -> Unit, onSeek: (Long) -> Unit) {
-    val dim = LocalTheme.current.textDim.toColor().copy(alpha = 0.28f)
-    var width by remember { mutableFloatStateOf(1f) }
-    fun at(x: Float): Float = (x / width).coerceIn(0f, 1f) * durationMs
-    Canvas(
-        Modifier.fillMaxWidth().height(56.dp).padding(top = 12.dp)
-            .pointerInput(durationMs) {
-                detectTapGestures { onSeek(at(it.x).toLong()) }
-            }
-            .pointerInput(durationMs) {
-                var last = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { last = at(it.x); onDrag(last) },
-                    onDragEnd = { onSeek(last.toLong()) },
-                    onHorizontalDrag = { change, _ ->
-                        change.consume()
-                        last = at(change.position.x)
-                        onDrag(last)
-                    },
-                )
-            },
-    ) {
-        width = size.width
-        val n = bars.size
-        val slot = size.width / n
-        val barWidth = (slot * 0.62f).coerceAtLeast(1f)
-        val played = positionMs.toFloat() / durationMs.coerceAtLeast(1)
-        for (i in 0 until n) {
-            val h = (bars[i].coerceIn(0.04f, 1f) * size.height).coerceAtLeast(2f)
-            val x = i * slot + (slot - barWidth) / 2
-            val f = i.toFloat() / (n - 1).coerceAtLeast(1)
-            val color = if (f <= played) along(colors, f) else dim
-            drawRoundRect(color, topLeft = Offset(x, (size.height - h) / 2), size = Size(barWidth, h),
-                cornerRadius = CornerRadius(barWidth / 2, barWidth / 2))
-        }
-    }
-}
-
-/** A colour part way along [stops] (0 = the first, 1 = the last). */
-private fun along(stops: List<Color>, f: Float): Color {
-    if (stops.size == 1) return stops[0]
-    val x = f.coerceIn(0f, 1f) * (stops.size - 1)
-    val i = x.toInt().coerceAtMost(stops.size - 2)
-    return lerp(stops[i], stops[i + 1], x - i)
-}
-
 /** Lyrics in place of the cover: timed ones follow the song (tap a line to go there); words-only ones just scroll. */
 @Composable
 private fun LyricsView(extras: SongExtras, positionMs: Long, accent: Color, onSeek: (Long) -> Unit) {
@@ -831,122 +918,34 @@ private fun LyricsView(extras: SongExtras, positionMs: Long, accent: Color, onSe
 private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 
-/** Whether the cover shows as a spinning disc (tap the cover to switch). Kept for the session. */
-private object CoverStyle {
-    var disc by mutableStateOf(true)
-}
-
 /**
- * The cover as Sonica shows it: a record that spins while the song plays, with the visualizer as a ring of bars
- * around it; or square, with the bars beneath. Tap to switch; swipe sideways to change songs.
+ * The cover as Sonicwave shows it: a record that spins while the song plays, or the square cover, with the visualizer
+ * round it (a ring of bars round the record, a border of bars round the square) when it's on. A square that always
+ * fits its space, a little under the full width. Tap to switch between the record and the square, hold to turn the
+ * visualizer off or on; swipe sideways to change songs.
  */
 @Composable
-private fun CoverView(model: AppModel, url: String, playing: Boolean, colors: List<Color>) {
+private fun CoverView(model: AppModel, url: String, playing: Boolean, palette: List<Color>, pulse: Boolean, speed: Float) {
     val playback = model.playback
-    val bands = rememberSpectrum(model, playing)
-    var angle by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(playing, CoverStyle.disc) {
-        if (!playing || !CoverStyle.disc) return@LaunchedEffect
-        var last = System.nanoTime()
-        while (true) {
-            androidx.compose.runtime.withFrameNanos { now ->
-                angle = (angle + (now - last) / 1e9f * 360f / 8f) % 360f  // a turn every 8 seconds
-                last = now
-            }
+    val theme = LocalTheme.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val disc = model.musicSettings.optBoolean("discArt", true)
+    // Sonicwave's rounded square; the theme's own corners where they're squarer (Cinema).
+    val corner = if (theme.glass) 18.dp else theme.cardRadius.coerceAtMost(18f).dp
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val side = minOf(maxWidth * 0.88f, maxHeight) - (if (pulse) 28.dp else 0.dp)
+        if (pulse) {
+            if (disc) DiscVizRing(side, palette, Modifier.size(side + 28.dp))
+            else ArtVizBorder(side, palette, Modifier.size(side + 28.dp), corner)
         }
+        CoverArt(url, playing, disc,
+            Modifier.size(side)
+                .pointerInput(disc, pulse) {
+                    detectTapGestures(onTap = { model.setMusicSetting("discArt", !disc) }, onLongPress = { toggleViz(model, context, pulse) })
+                }
+                .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() }),
+            corner = corner, speed = speed)
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Box(Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true)
-            .swipeSongs(onNext = { playback.nextSong() }, onPrevious = { playback.previousSong() })
-            .clickable { CoverStyle.disc = !CoverStyle.disc }, contentAlignment = Alignment.Center) {
-            if (CoverStyle.disc) {
-                // The visualizer: a thin ring just outside the record, its ticks reaching out with the music.
-                Canvas(Modifier.fillMaxSize()) {
-                    val n = bands.size
-                    if (n == 0) return@Canvas
-                    val c = center
-                    val disc = size.minDimension * 0.80f / 2
-                    val ring = disc + size.minDimension * 0.022f
-                    val reach = size.minDimension * 0.075f
-                    val ringColor = colors.first()
-                    drawCircle(ringColor.copy(alpha = 0.55f), radius = ring, center = c, style = Stroke(width = 1.2.dp.toPx()))
-                    val total = n * 3
-                    for (i in 0 until total) {
-                        // Mirrored, so the low notes sit at the top on both sides.
-                        val k = (i.toFloat() / total * 2 * n).toInt().let { if (it < n) it else 2 * n - 1 - it }.coerceIn(0, n - 1)
-                        val b = bands[k]
-                        val a = (i.toFloat() / total) * 2 * Math.PI.toFloat() - Math.PI.toFloat() / 2
-                        val start = ring + 3.dp.toPx()
-                        val len = 2.dp.toPx() + b * reach
-                        val dx = kotlin.math.cos(a)
-                        val dy = kotlin.math.sin(a)
-                        drawLine(ringColor.copy(alpha = 0.45f + 0.5f * b), Offset(c.x + dx * start, c.y + dy * start),
-                            Offset(c.x + dx * (start + len), c.y + dy * (start + len)), strokeWidth = 1.6.dp.toPx(),
-                            cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    }
-                }
-                // The record: the cover all the way round, turning, with fine grooves and a small spindle hole.
-                Box(Modifier.fillMaxSize(0.80f).shadow(18.dp, CircleShape).graphicsLayer { rotationZ = angle }.clip(CircleShape)
-                    .background(Color(0xFF0E0E0E)), contentAlignment = Alignment.Center) {
-                    MusicCover(url, size = null, round = true, modifier = Modifier.fillMaxSize())
-                    Canvas(Modifier.fillMaxSize()) {
-                        val r = size.minDimension / 2
-                        var g = 0.16f
-                        while (g < 0.99f) {
-                            drawCircle(Color.Black.copy(alpha = 0.07f), radius = r * g, style = Stroke(width = 1f))
-                            g += 0.035f
-                        }
-                        drawCircle(Color.Black.copy(alpha = 0.55f), radius = r, style = Stroke(width = 3.dp.toPx()))
-                        drawCircle(Color.Black.copy(alpha = 0.25f), radius = r * 0.11f, style = Stroke(width = 1.dp.toPx()))
-                        drawCircle(Color(0xFF0B0B0B), radius = r * 0.045f)
-                    }
-                }
-                // Light on the vinyl: it stays put while the record turns.
-                Canvas(Modifier.fillMaxSize(0.80f)) {
-                    drawCircle(Brush.sweepGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent,
-                        Color.Transparent, Color.White.copy(alpha = 0.07f), Color.Transparent)), radius = size.minDimension / 2)
-                }
-            } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    MusicCover(url, size = null, modifier = Modifier.weight(1f).aspectRatio(1f))
-                    Canvas(Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp)) {
-                        val n = bands.size
-                        if (n == 0) return@Canvas
-                        val w = size.width / n
-                        for (i in 0 until n) {
-                            val h = 3f + bands[i] * size.height
-                            drawRoundRect(along(colors, i.toFloat() / n), topLeft = Offset(i * w + w * 0.2f, size.height - h),
-                                size = Size(w * 0.6f, h), cornerRadius = CornerRadius(w * 0.3f, w * 0.3f))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** The visualizer's bands, asked of the core about 30 times a second while playing, eased so they move smoothly. */
-@Composable
-private fun rememberSpectrum(model: AppModel, playing: Boolean): List<Float> {
-    var bands by remember { mutableStateOf(List(48) { 0f }) }
-    LaunchedEffect(playing) {
-        if (!playing) {
-            bands = List(48) { 0f }
-            return@LaunchedEffect
-        }
-        while (true) {
-            val fresh = try {
-                val a = model.core.obj("music.spectrum", JSONObject().put("bands", 48)).optJSONArray("bands")
-                if (a == null) null else (0 until a.length()).map { a.optDouble(it).toFloat() }
-            } catch (e: CoreException) {
-                null
-            }
-            if (fresh != null && fresh.size == bands.size)
-                bands = bands.mapIndexed { i, old -> if (fresh[i] > old) fresh[i] else old * 0.8f + fresh[i] * 0.2f }
-            delay(33)
-        }
-    }
-    return bands
 }
 
 /** A blur on Android 12 and later (earlier ones can't blur a view; the dimming over it is enough there). */

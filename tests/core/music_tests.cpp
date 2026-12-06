@@ -2,6 +2,7 @@
 // search) and, on builds with the players, playing an album through the command bus with the plays reported to
 // the server.
 #include <map>
+#include <set>
 #include <doctest.h>
 
 #include <atomic>
@@ -467,6 +468,12 @@ TEST_CASE("now playing: lyrics from the server or LRCLIB, the analyzer's wavefor
     REQUIRE(wave["bars"].is_array());
     CHECK(wave["bars"].size() == 140);
     CHECK(wave["bars"][0] == 1.0);
+    // And as the moving waveform draws it: scaled to the song, 14% to 60% of the height.
+    REQUIRE(wave["shaped"].size() == 140);
+    for (const auto& v : wave["shaped"]) {
+        CHECK(v.get<double>() >= 0.14 - 1e-9);
+        CHECK(v.get<double>() <= 0.60 + 1e-9);
+    }
     CHECK(f.ok("music.waveform", f.with({{"id", "song-0201"}}))["bars"].is_null());  // not measured
     // A second copy of the library sends the ETag; the unchanged file isn't read again.
     f.ok("music.sync", f.with({}));
@@ -874,6 +881,75 @@ TEST_CASE("an album plays through the queue, and the server hears about it") {
     // Songs start straight from the file (no PlaybackInfo first), with a play session of the phone's own.
     CHECK(countPath(f.server, "/Sessions/Playing", "\"ItemId\":\"song-0102\"") == 1);
     CHECK(countPath(f.server, "/Sessions/Playing", "\"PlaySessionId\":\"\"") == 0);
+}
+
+TEST_CASE("the DJ: Switch it up plays a different kind of set right away, and the DJ says so") {
+    MusicFixture f;
+    f.server.songTicks = 2400000000;  // four minutes: the DJ leaves out songs under 1:40
+    f.core->setStreams(std::make_unique<WavStreams>(30.0));
+    f.ok("music.sync", f.with({}));
+    CHECK(f.fail("music.dj.switch")["code"] == "invalid_argument");  // the DJ isn't on
+
+    Json on = f.ok("music.dj", f.with({{"on", true}}));
+    CHECK(on["dj"] == true);
+    REQUIRE(on["djSet"].is_string());
+    CHECK(on["djSet"].get<std::string>().rfind("daylist", 0) == 0);
+    std::vector<std::string> sets{on["djSet"]};
+    std::set<std::string> heard{on["song"]["id"]};
+    const int said = f.eventCount("music.dj.say");
+    for (int i = 0; i < 3; i++) {
+        Json s = f.ok("music.dj.switch");
+        CHECK(s["dj"] == true);
+        CHECK(s["playing"] == true);
+        sets.push_back(s["djSet"]);
+        CHECK(sets.back() != sets[sets.size() - 2]);
+        // A song not played yet this session, the rest of the old set gone from the queue.
+        CHECK(heard.insert(s["song"]["id"]).second);
+        Json q = f.ok("music.queue");
+        CHECK(q["entries"].size() >= static_cast<size_t>(q["index"].get<int>() + 4));
+    }
+    // Never back to the last two kinds it switched to.
+    CHECK(sets[1] != sets[3]);
+    CHECK(f.eventCount("music.dj.say") == said + 3);
+    {
+        std::lock_guard<std::mutex> g(f.eventsMutex);
+        for (const auto& e : f.events)
+            if (e.first == "music.dj.say") CHECK_FALSE(e.second["text"].get<std::string>().empty());
+    }
+    f.ok("music.dj", f.with({{"on", false}}));
+    CHECK_FALSE(f.ok("music.state").contains("djSet"));
+    CHECK(f.fail("music.dj.switch")["code"] == "invalid_argument");
+    f.ok("music.stop");
+}
+
+TEST_CASE("now playing's visualizer: the music as Sonicwave reads it, and the song's colours") {
+    MusicFixture f;
+    f.core->setStreams(std::make_unique<WavStreams>(20.0));
+    f.ok("music.sync", f.with({}));
+    Json still = f.ok("music.viz");
+    REQUIRE(still["levels"].size() == 24);
+    CHECK(still["playing"] == false);
+    CHECK(still["still"] == true);
+    f.ok("music.play", f.with({{"ids", {"song-0101"}}}));
+    REQUIRE(waitFor([&] { return f.ok("music.state")["playing"] == true; }, 5000));
+    Json moving = f.ok("music.viz");
+    CHECK(moving["playing"] == true);
+    CHECK(moving["bass"].get<double>() >= 0);
+    f.ok("music.stop");
+
+    Json colors = f.ok("music.palette", {{"pixels", Json::array({0xffe02020u, 0xffe02020u, 0xff2040e0u})}});
+    CHECK(colors["colors"].size() >= 2);
+    CHECK(colors["song"].size() == 3);
+    // Now playing's settings: on by default, kept.
+    Json s = f.ok("music.settings.get");
+    CHECK(s["keepScreenOn"] == true);
+    CHECK(s["discArt"] == true);
+    CHECK(s["vizPulse"] == true);
+    f.ok("music.settings.set", {{"keepScreenOn", false}, {"discArt", false}});
+    s = f.ok("music.settings.get");
+    CHECK(s["keepScreenOn"] == false);
+    CHECK(s["discArt"] == false);
+    CHECK(s["vizPulse"] == true);
 }
 
 TEST_CASE("Sing mode: the PC's vocals swap in when ready, the on-phone filter until then") {

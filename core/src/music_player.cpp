@@ -81,6 +81,9 @@ MusicSettings MusicSettings::fromJson(const Json& j) {
     s.streamKbps = std::clamp(static_cast<int>(num(j, "streamKbps", 0)), 0, 10000);
     s.mobileKbps = std::clamp(static_cast<int>(num(j, "mobileKbps", 192)), 0, 10000);
     s.onlineLyrics = flagOf(j, "onlineLyrics", true);
+    s.keepScreenOn = flagOf(j, "keepScreenOn", true);
+    s.discArt = flagOf(j, "discArt", true);
+    s.vizPulse = flagOf(j, "vizPulse", true);
     return s;
 }
 
@@ -102,7 +105,10 @@ Json MusicSettings::toJson() const {
                 {"skipSilence", skipSilence},
                 {"streamKbps", streamKbps},
                 {"mobileKbps", mobileKbps},
-                {"onlineLyrics", onlineLyrics}};
+                {"onlineLyrics", onlineLyrics},
+                {"keepScreenOn", keepScreenOn},
+                {"discArt", discArt},
+                {"vizPulse", vizPulse}};
 }
 
 sonica::SoundSettings soundFrom(const Json& j) {
@@ -222,6 +228,7 @@ struct MusicPlayer::Impl {
     int sleepMinutes = 0;
     float vocals = 1.f;  // sing mode
     bool dj = false;
+    std::string djSet;  // the DJ's set playing now
     bool ducked = false;
     int djSaid = 0;  // lines so far this set, to vary what's said
     // The line for the song lined up next, being made in the PC voice ahead of time.
@@ -496,6 +503,7 @@ struct MusicPlayer::Impl {
         j["vocals"] = vocals;
         if (vocals < 0.999f && !singStatus.empty()) j["singStatus"] = singStatus;
         j["dj"] = dj;
+        if (dj && !djSet.empty()) j["djSet"] = djSet;
         j["speed"] = settings.speed;
         j["pitch"] = settings.pitch;
         j["entryId"] = cur ? cur->id : std::string();
@@ -1157,13 +1165,58 @@ void MusicPlayer::setSettings(const MusicSettings& settings) {
 
 std::vector<float> MusicPlayer::spectrum(int bands) const { return impl_->player->spectrum(bands); }
 
+std::vector<float> MusicPlayer::levels(int bands) const { return impl_->player->levels(bands); }
+
 void MusicPlayer::setDj(bool on) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
     i.dj = on;
     i.djSaid = 0;
+    if (!on) i.djSet.clear();
     i.setNextLocked();
     i.emitState();
+}
+
+void MusicPlayer::setDjSet(const std::string& title) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    i.djSet = title;
+    i.emitState();
+}
+
+void MusicPlayer::djSwitch(std::vector<Json> songs, const std::string& set, Json say) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    if (songs.empty()) return;
+    i.djSet = set;
+    // What was coming up goes; the new set follows the song playing and starts now (playing even if paused).
+    std::vector<std::string> drop;
+    bool after = false;
+    const MusicQueue::Entry* cur = i.queue.current();
+    for (const auto* e : i.queue.order()) {
+        if (after) drop.push_back(e->id);
+        if (cur && e->id == cur->id) after = true;
+    }
+    for (const auto& id : drop) i.queue.remove(id);
+    if (!cur) {
+        i.queue.set(std::move(songs), 0, false);
+    } else {
+        i.queue.add(std::move(songs), true);
+        const auto repeat = i.queue.repeat();
+        if (repeat == MusicQueue::Repeat::One) i.queue.setRepeat(MusicQueue::Repeat::All);
+        i.queue.advance();
+        i.queue.setRepeat(repeat);
+    }
+    i.radioFor.clear();
+    i.djNext.reset();
+    i.startCurrentLocked(0);
+    i.saveLocked(0);
+    if (i.dj && i.host.emit && !say.value("text", std::string()).empty()) {
+        i.lastDjLine = Clock::now();
+        i.host.emit("music.dj.say", say);
+    }
+    i.emitState();
+    i.emitQueue();
 }
 
 void MusicPlayer::setDuck(bool on) {
@@ -1255,8 +1308,11 @@ void MusicPlayer::setSettings(const MusicSettings&) {}
 void MusicPlayer::setSleep(int, bool) {}
 void MusicPlayer::setVocals(float) {}
 void MusicPlayer::setDj(bool) {}
+void MusicPlayer::setDjSet(const std::string&) {}
+void MusicPlayer::djSwitch(std::vector<Json>, const std::string&, Json) {}
 void MusicPlayer::setDuck(bool) {}
 std::vector<float> MusicPlayer::spectrum(int bands) const { return std::vector<float>(static_cast<size_t>(std::max(bands, 1)), 0.f); }
+std::vector<float> MusicPlayer::levels(int bands) const { return std::vector<float>(static_cast<size_t>(std::max(bands, 1)), 0.f); }
 MusicSettings MusicPlayer::settings() const { return {}; }
 Json MusicPlayer::state() const { return Json::object(); }
 Json MusicPlayer::queue() const { return Json::object(); }

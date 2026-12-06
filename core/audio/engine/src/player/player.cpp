@@ -1281,6 +1281,59 @@ std::vector<float> Player::spectrum(int bands) const {
     return out;
 }
 
+std::vector<float> Player::levels(int bands) const {
+    const Impl& m = *impl_;
+    constexpr int N = 1024;
+    constexpr double kPi = 3.14159265358979323846;
+    std::vector<float> out(static_cast<size_t>(std::clamp(bands, 1, 128)), 0.f);
+    std::vector<double> re(N), im(N, 0.0);
+    int rate = 0;
+    {
+        std::lock_guard<std::mutex> g(m.lock);
+        rate = m.outRate / 2;
+        if (m.paused || !m.cur || rate <= 0) return out;
+        // Every other frame of the window that ends where the speakers are now (the phone app's half rate).
+        const int64_t end = std::min(m.playedFrame, m.written);
+        if (end < 2 * N) return out;
+        for (int i = 0; i < N; i++) {
+            const double w = 0.5 - 0.5 * std::cos(2 * kPi * i / (N - 1));  // Hann
+            re[i] = m.history[static_cast<size_t>((end - 2 * N + 2 * i) % Impl::kHistory)] * w;
+        }
+    }
+    for (int i = 1, j = 0; i < N; i++) {
+        int bit = N >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) std::swap(re[i], re[j]), std::swap(im[i], im[j]);
+    }
+    for (int len = 2; len <= N; len <<= 1) {
+        const double a = -2 * kPi / len;
+        for (int i = 0; i < N; i += len)
+            for (int k = 0; k < len / 2; k++) {
+                const double cr = std::cos(a * k), ci = std::sin(a * k);
+                const double xr = re[i + k + len / 2] * cr - im[i + k + len / 2] * ci;
+                const double xi = re[i + k + len / 2] * ci + im[i + k + len / 2] * cr;
+                re[i + k + len / 2] = re[i + k] - xr, im[i + k + len / 2] = im[i + k] - xi;
+                re[i + k] += xr, im[i + k] += xi;
+            }
+    }
+    // Bands evenly spaced in pitch, each the loudest bin in it (low bands one bin each, where the bins are wider).
+    const int n = static_cast<int>(out.size());
+    const double binHz = static_cast<double>(rate) / N;
+    const double fMin = 45.0, fMax = std::min(10000.0, rate / 2.0 * 0.95);
+    int lo = std::max(1, static_cast<int>(fMin / binHz));
+    for (int b = 0; b < n; b++) {
+        const double fHi = fMin * std::pow(fMax / fMin, static_cast<double>(b + 1) / n);
+        const int hi = std::clamp(static_cast<int>(fHi / binHz), lo + 1, N / 2);
+        double peak = 0;
+        for (int k = lo; k < hi; k++) peak = std::max(peak, re[k] * re[k] + im[k] * im[k]);
+        const double db = 20 * std::log10(std::sqrt(peak) / (N / 4.0) + 1e-6);
+        out[b] = static_cast<float>(std::clamp((db + 52) / 46, 0.0, 1.0));
+        lo = std::min(hi, N / 2 - 1);
+    }
+    return out;
+}
+
 int Player::outputRate() const {
     std::lock_guard<std::mutex> g(impl_->lock);
     return impl_->outRate;

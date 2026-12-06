@@ -245,6 +245,11 @@ struct MusicSettings {
     int mobileKbps = 192;
     // Lyrics may be looked for on LRCLIB when the server has none.
     bool onlineLyrics = true;
+    // Now playing: the screen stays on while it shows; the song as a spinning record (else its square cover); the
+    // visualizer round the cover and the play button.
+    bool keepScreenOn = true;
+    bool discArt = true;
+    bool vizPulse = true;
     // The sound chain, as Sonica's SoundSettings: eq {on, bands[10], preamp, bass, treble}, mono, balance, width,
     // crossfeed.
     Json sound = Json::object();
@@ -330,9 +335,16 @@ public:
     // The DJ: every change blends, and as each song starts the DJ has something to say about it ("music.dj.say"
     // events with the text, for the app to speak). Ducking turns the music down while it talks.
     void setDj(bool on);
+    // The DJ's set playing now (music.state "djSet", its title).
+    void setDjSet(const std::string& title);
+    // "Switch it up": everything queued after the song playing makes way for songs, the first of which plays now, and
+    // the DJ says `say` ("music.dj.say": text, and wav when the PC voice made it) as it starts.
+    void djSwitch(std::vector<Json> songs, const std::string& set, Json say);
     void setDuck(bool on);
     // The visualizer: bands (40 Hz–16 kHz) of what's playing now, 0..1.
     std::vector<float> spectrum(int bands) const;
+    // The visualizer's levels as Sonicwave reads them (45 Hz–10 kHz, not scaled to the moment), 0..1.
+    std::vector<float> levels(int bands) const;
     MusicSettings settings() const;
 
     Json state() const;

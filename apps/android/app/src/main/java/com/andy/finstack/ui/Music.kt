@@ -936,14 +936,16 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
     val glass = theme.glass
     // Floating, it lines up with the tab bar under it: the same width and height (and shrinks with it in Glass).
     val floating = theme.floatingBar
-    val miniShape = if (glass) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
+    // Glass: a pill; elsewhere the theme's own corners (Cinema's are nearly square).
+    val miniShape = if (glass) RoundedCornerShape(50) else RoundedCornerShape(theme.cardRadius.coerceIn(0f, 14f).dp)
     val height by androidx.compose.animation.core.animateDpAsState(
         if (glass && model.barCompact) BarHeightCompact else BarHeight, label = "mini height")
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
         // Floating: the same gap above the bar's handle as the handle has to the bar.
         modifier.fillMaxWidth().padding(horizontal = if (floating) BarSideGap else 8.dp).padding(top = 4.dp, bottom = if (floating) 0.dp else 4.dp)
-            .then(if (floating) Modifier.height(height) else Modifier)
+            // A set height either way (solid, under the page, it was as tall as the screen would let it be).
+            .height(if (floating) height else BarHeight)
             .glassPress(press)
             .then(if (glass) Modifier.shadow(16.dp, miniShape, ambientColor = Color.Black.copy(alpha = 0.45f),
                 spotColor = Color.Black.copy(alpha = 0.45f)) else Modifier)
@@ -957,7 +959,7 @@ fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
                 .padding(start = if (glass) 7.dp else 8.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.fillMaxHeight().aspectRatio(1f).clip(if (glass) CircleShape else RoundedCornerShape(8.dp))) {
+            Box(Modifier.fillMaxHeight().aspectRatio(1f).clip(if (glass) CircleShape else RoundedCornerShape(theme.cardRadius.coerceIn(0f, 8f).dp))) {
                 MusicCover(song.primaryImage, size = null, round = glass, modifier = Modifier.fillMaxSize())
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {

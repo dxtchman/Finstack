@@ -8,6 +8,13 @@
 #include "finstack/url.hpp"
 #include "../../core/src/lyrics.hpp"
 #include "../../core/src/palette.hpp"
+#include "../../core/src/viz.hpp"
+#include "../../core/src/dj.hpp"
+#include "../../core/src/mixes.hpp"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <unordered_map>
 #include "../../core/src/autoeq.hpp"
 #include "../../core/src/genre_families.hpp"
 #include "../../core/src/taste_picker.hpp"
@@ -228,6 +235,126 @@ TEST_CASE("colours from a cover: the vivid one first, lifted when dark, never al
     CHECK(one.size() == 3);
     CHECK(pick({}).empty());
     CHECK(pick(std::vector<uint32_t>(10, 0x00ffffffu)).empty()); // all see-through
+}
+
+TEST_CASE("the song's colours: a sweep from the cover's most vivid colour, chrome for black and white") {
+    using finstack::palette::song;
+    const auto hue = [](const std::string& hex) {
+        const auto v = [&](int at) { return std::stoi(hex.substr(static_cast<size_t>(at), 2), nullptr, 16) / 255.0; };
+        const double r = v(1), g = v(3), b = v(5), mx = std::max({r, g, b}), d = mx - std::min({r, g, b});
+        if (d <= 0) return -1.0;
+        const double h = mx == r ? 60 * std::fmod((g - b) / d, 6.0) : mx == g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+        return std::fmod(h + 360, 360.0);
+    };
+    // Red and orange-yellow: from the red, through a shade between, to the yellow.
+    std::vector<uint32_t> cover(1000, 0xff101010u);
+    for (int i = 0; i < 400; i++) cover[i] = 0xffe02020u;
+    for (int i = 400; i < 700; i++) cover[i] = 0xffe0b020u;
+    auto c = song(cover);
+    REQUIRE(c.size() == 3);
+    CHECK(hue(c[0]) < 10);
+    CHECK(hue(c[1]) > hue(c[0]));
+    CHECK(hue(c[2]) > hue(c[1]));
+    CHECK(hue(c[2]) == doctest::Approx(43).epsilon(0.1));
+    // One colour: on to its neighbours round the wheel (25° and 50° along).
+    auto one = song(std::vector<uint32_t>(100, 0xff2060e0u));
+    REQUIRE(one.size() == 3);
+    CHECK(hue(one[1]) == doctest::Approx(hue(one[0]) + 25).epsilon(0.05));
+    // Black and white, or nothing to go on: cool steel to pearl to champagne.
+    const auto chrome = song(std::vector<uint32_t>(100, 0xff808080u));
+    CHECK(chrome == song({}));
+    CHECK(chrome.size() == 3);
+    CHECK(hue(chrome[0]) == doctest::Approx(212).epsilon(0.02));
+}
+
+TEST_CASE("the visualizer: levels lean on what changes, waveforms scaled to the song") {
+    finstack::viz::Live live;
+    const std::vector<float> loud(36, 0.9f), quiet(36, 0.f);
+    live.update(loud, true, 33);
+    const float first = live.levels()[0];
+    CHECK(first > 0.5f);                 // a hit jumps
+    for (int i = 0; i < 300; i++) live.update(loud, true, 33);
+    CHECK(live.levels()[0] < first);     // the same loudness for long stops punching
+    CHECK(live.levels()[0] > 0.3f);
+    // Read less often, it moves the same: one 66 ms step is about two 33 ms ones.
+    finstack::viz::Live a, b;
+    a.update(loud, true, 66);
+    b.update(loud, true, 33);
+    b.update(loud, true, 33);
+    CHECK(a.levels()[5] == doctest::Approx(b.levels()[5]).epsilon(0.08));
+    // Paused: everything settles back to rest.
+    for (int i = 0; i < 200; i++) live.update(quiet, false, 33);
+    CHECK(live.still());
+    CHECK(live.bass() == doctest::Approx(0).epsilon(0.01));
+
+    std::vector<double> wave(140);
+    for (size_t i = 0; i < wave.size(); i++) wave[i] = 0.5 + 0.5 * std::sin(i * 0.1);
+    const auto shaped = finstack::viz::shape(wave);
+    REQUIRE(shaped.size() == 140);
+    CHECK(*std::min_element(shaped.begin(), shaped.end()) == doctest::Approx(0.14));
+    CHECK(*std::max_element(shaped.begin(), shaped.end()) == doctest::Approx(0.60));
+    CHECK(finstack::viz::shape({}).empty());
+}
+
+TEST_CASE("the DJ's sets: Switch it up goes somewhere new every time") {
+    using namespace finstack;
+    // Twelve artists, five songs each, in mixes of every kind of the plan.
+    std::vector<mixes::Song> songs;
+    for (int a = 0; a < 12; a++)
+        for (int i = 0; i < 5; i++) {
+            mixes::Song s;
+            s.id = "a" + std::to_string(a) + "s" + std::to_string(i);
+            s.name = "Song " + s.id;
+            s.artist = "Artist " + std::to_string(a);
+            s.artistKey = mixes::artistKeyOf(s.artist);
+            songs.push_back(s);
+        }
+    std::unordered_map<std::string, const mixes::Song*> byId;
+    for (const auto& s : songs) byId[s.id] = &s;
+    std::vector<mixes::Mix> all;
+    int n = 0;
+    for (const std::string kind : {"daylist", "onrepeat", "picks", "daily", "mood", "genre", "rediscover", "fresh", "favorites", "decade"}) {
+        mixes::Mix m{kind, kind, "The " + kind + " mix", "", {}, {}, {}};
+        for (int k = 0; k < 20; k++) m.songIds.push_back(songs[static_cast<size_t>((n * 7 + k * 5) % 60)].id);
+        n++;
+        all.push_back(m);
+    }
+    const mixes::Taste taste;
+    const auto ok = [](const std::string&) { return true; };
+    std::mt19937 rng(7);
+    dj::Session s;
+    dj::Set daylist{"daylist", "daylist • mellow", "", all[0].songIds, 6, {}};
+    dj::commit(s, daylist, false, 0);
+    std::vector<std::string> kinds;
+    for (int i = 0; i < 6; i++) {
+        int step = 0;
+        const auto set = dj::next(s, all, byId, taste, ok, true, "", {}, rng, &step);
+        REQUIRE(set);
+        CHECK(set->kind != s.kind);                                   // never the kind playing
+        for (const auto& k : s.switchKinds) CHECK(set->kind != k);    // nor the last two it switched to
+        CHECK(set->picked >= 4);
+        CHECK(set->picked <= 6);
+        std::map<std::string, int> per;
+        for (size_t k = 0; k < set->picked; k++) {
+            CHECK_FALSE(s.used.count(set->songIds[k]));               // nothing again this session
+            per[byId.at(set->songIds[k])->artistKey]++;
+        }
+        for (const auto& [artist, count] : per) CHECK(count <= 2);   // two at most by one artist
+        CHECK(set->songIds.size() > set->picked);                     // then the rest of its mix
+        dj::commit(s, *set, true, step);
+        kinds.push_back(set->kind);
+    }
+    CHECK(s.switchKinds.size() == 2);
+    CHECK(s.recentArtists.size() == 3);
+
+    const auto line = dj::switchLine(dj::Set{"onrepeat", "On Repeat", "", {}, 0, {}}, "Hey Jude", "The Beatles", rng);
+    CHECK(line.size() <= 160);
+    CHECK((line.find("Hey Jude") != std::string::npos || line.find("The Beatles") != std::string::npos));
+
+    CHECK(dj::playable("Hey Jude", 431000));
+    CHECK_FALSE(dj::playable("Hey Jude", 60000));                     // under 1:40
+    CHECK_FALSE(dj::playable("Interlude (Skit)", 200000));
+    CHECK(dj::playable("Introduction to the Blues", 0));             // "intro" only as a word
 }
 
 TEST_CASE("AutoEQ: the index, a correction file, and a search") {
