@@ -6,7 +6,9 @@
 #include <map>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
+#include <cstdio>
 #include <deque>
 #include <optional>
 #include <set>
@@ -15,12 +17,12 @@
 #include "finstack/log.hpp"
 #include "finstack/music.hpp"
 #include "autoeq.hpp"
+#include "sonica/automix.hpp"
 #include "sonica/dsp/eq_math.hpp"
 #include "sound.hpp"
 
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
 #define FINSTACK_MUSIC_PLAYER 1
-#include "sonica/automix.hpp"
 #include "sonica/decoder.hpp"
 #include "sonica/player.hpp"
 #endif
@@ -66,6 +68,7 @@ MusicSettings MusicSettings::fromJson(const Json& j) {
     s.automixBeats = static_cast<int>(num(j, "automixBeats", 16));
     if (s.automixBeats != 8 && s.automixBeats != 32) s.automixBeats = 16;
     s.automixStyle = str(j, "automixStyle");
+    s.automixStretch = std::clamp(static_cast<int>(num(j, "automixStretch", 8)), 2, 16);
     s.djVoice = str(j, "djVoice");
     s.djMood = str(j, "djMood");
     if (std::find(kDjMoods.begin(), kDjMoods.end(), s.djMood) == kDjMoods.end()) s.djMood = "normal";
@@ -92,6 +95,7 @@ Json MusicSettings::toJson() const {
                 {"radioMode", radioMode},
                 {"automixBeats", automixBeats},
                 {"automixStyle", automixStyle},
+                {"automixStretch", automixStretch},
                 {"djVoice", djVoice},
                 {"djMood", djMood},
                 {"leveling", leveling},
@@ -103,6 +107,47 @@ Json MusicSettings::toJson() const {
                 {"streamKbps", streamKbps},
                 {"mobileKbps", mobileKbps},
                 {"onlineLyrics", onlineLyrics}};
+}
+
+Json automixSettings(const MusicSettings& s) {
+    const auto toggle = [](const char* setting, const char* title, const char* detail, bool value) {
+        return Json{{"setting", setting}, {"kind", "switch"}, {"title", title}, {"detail", detail}, {"value", value}};
+    };
+    const auto choice = [](const char* setting, const char* title, const Json& value, const Json& options) {
+        return Json{{"setting", setting}, {"kind", "choice"}, {"title", title}, {"value", value}, {"options", options}};
+    };
+    const auto option = [](const Json& value, const std::string& title) { return Json{{"value", value}, {"title", title}}; };
+    const char* automixDetail =
+        "Songs blend beat to beat, like a DJ. Songs that don't match blend over the crossfade length (6 seconds when "
+        "it's off).";
+    Json rows = Json::array();
+    if (!s.automix) {
+        // The crossfade's own switch for albums (with Automix on, its Blend inside an album below).
+        if (s.crossfadeSec > 0)
+            rows.push_back(toggle("crossfadeSameAlbum", "Crossfade inside an album", "Off keeps albums and live sets seamless",
+                                  s.crossfadeSameAlbum));
+        rows.push_back(toggle("automix", "Automix", automixDetail, false));
+        return Json{{"rows", rows}};
+    }
+    rows.push_back(toggle("automix", "Automix", automixDetail, true));
+    Json styles = Json::array();
+    for (const auto& st : sonica::automix::styles()) styles.push_back(option(st.id, st.name));
+    Json style = choice("automixStyle", "Style", s.automixStyle, styles);
+    style["note"] = sonica::automix::styleHelp(s.automixStyle);
+    rows.push_back(style);
+    rows.push_back(choice("automixBeats", "Blend length", s.automixBeats,
+                          Json::array({option(8, "Short (8 beats, about 4 seconds)"), option(16, "Medium (16 beats, about 8 seconds)"),
+                                       option(32, "Long (32 beats, about 16 seconds)")})));
+    rows.push_back(toggle("automixOrder", "Pick songs that mix",
+                          "Plays songs next that blend: shuffle and radio go in tempo order, and in a playlist a song "
+                          "coming up soon that blends better moves up to play next. Albums play in order.",
+                          s.automixOrder));
+    rows.push_back(choice("automixStretch", "Tempo matching", s.automixStretch,
+                          Json::array({option(4, "Gentle: nudge tempo up to 4%"), option(8, "Normal: up to 8%"),
+                                       option(12, "Wide: up to 12% (more blends, more audible)")})));
+    rows.push_back(toggle("crossfadeSameAlbum", "Blend inside an album", "Off keeps albums and live sets exactly as recorded",
+                          s.crossfadeSameAlbum));
+    return Json{{"rows", rows}};
 }
 
 sonica::SoundSettings soundFrom(const Json& j) {
@@ -199,6 +244,13 @@ struct MusicPlayer::Impl {
     MusicSettings settings;
     std::unique_ptr<sonica::Player> player;
     sonica::automix::StylePicker picker;
+    // The change being planned (song playing > next) and the style picker as it was before it: planning the same
+    // change again (a seek, a setting) picks from the same place, so "never three times running" counts changes.
+    std::string plannedChange;
+    sonica::automix::StylePicker pickerBefore;
+    // Pick songs that mix: the queue entry whose next song was checked; the blend last shown (for music.state).
+    std::string pickedFor;
+    std::string blendShown;
     /** The engine has a song (playing or paused); false after the end or a stop. */
     bool loaded = false;
     /** Where to start when play is pressed with nothing loaded (a restored queue). */
@@ -377,14 +429,24 @@ struct MusicPlayer::Impl {
             player->setNext(std::nullopt);
             return;
         }
+        // A song on repeat starts again gaplessly.
+        if (queue.repeat() == MusicQueue::Repeat::One) {
+            player->setNext(itemFor(*next), std::nullopt);
+            if (dj) prepareDjLineLocked(*cur, *next);
+            return;
+        }
+        const bool sameAlbum = !str(cur->song, "albumId").empty() && str(cur->song, "albumId") == str(next->song, "albumId");
         sonica::automix::Options o;
-        o.automix = settings.automix;
+        // Blend inside an album: off keeps an album's songs as recorded, with Automix too (the DJ always blends).
+        o.automix = settings.automix && (!sameAlbum || settings.crossfadeSameAlbum);
         o.crossfadeSec = settings.crossfadeSec;
         o.crossfadeSameAlbum = settings.crossfadeSameAlbum;
         o.style = settings.automixStyle;
         o.dj = dj;
         o.beats = settings.automixBeats;
-        const bool sameAlbum = !str(cur->song, "albumId").empty() && str(cur->song, "albumId") == str(next->song, "albumId");
+        o.stretch = settings.automixStretch;
+        // Live radio is never blended, in or out.
+        const bool live = flagOf(cur->song, "radio", false) || flagOf(next->song, "radio", false);
         const sonica::PlayerStatus s = player->status();
         const int64_t pos = s.key == cur->id ? s.positionMs : 0;
         const int64_t dur = runtimeOf(cur->song);
@@ -395,8 +457,15 @@ struct MusicPlayer::Impl {
             if (!b || b->period <= 0) return std::nullopt;
             return sonica::automix::Beat{b->period, b->phase, b->energy};
         };
-        auto plan = sonica::automix::plan(o, beatOf(*cur), beatOf(*next), pos, dur, sameAlbum, false, picker,
+        const std::string change = cur->id + ">" + next->id;
+        if (change != plannedChange) {
+            plannedChange = change;
+            pickerBefore = picker;
+        }
+        sonica::automix::StylePicker pick = pickerBefore;
+        auto plan = sonica::automix::plan(o, beatOf(*cur), beatOf(*next), pos, dur, sameAlbum, live, pick,
                                           runtimeOf(next->song));
+        picker = pick;
         player->setNext(itemFor(*next), plan);
         if (dj) prepareDjLineLocked(*cur, *next);
     }
@@ -500,13 +569,35 @@ struct MusicPlayer::Impl {
         j["pitch"] = settings.pitch;
         j["entryId"] = cur ? cur->id : std::string();
         j["song"] = cur ? cur->song : Json(nullptr);
-        if (s.blend) {
-            j["blend"] = Json{{"fromEntryId", s.blend->fromKey},
-                              {"toEntryId", s.blend->toKey},
-                              {"progress", s.blend->progress},
-                              {"style", s.blend->style}};
-        } else {
-            j["blend"] = nullptr;
+        j["blend"] = s.blend ? blendJson(*s.blend) : Json(nullptr);
+        return j;
+    }
+
+    /** A blend for the player screen: the two songs, how far through, the style, and the beats it's mixed on. */
+    Json blendJson(const sonica::BlendState& b) const {
+        const std::string name = sonica::automix::styleName(b.style);
+        Json j{{"fromEntryId", b.fromKey},
+               {"toEntryId", b.toKey},
+               {"progress", b.progress},
+               {"elapsedMs", static_cast<int64_t>(std::lround(b.progress * static_cast<double>(b.fadeMs)))},
+               {"fadeMs", b.fadeMs},
+               {"style", b.style},
+               {"styleName", name},
+               {"automix", b.automix},
+               {"beatMatched", b.beatMatched},
+               // What the player shows under the seek bar while it lasts.
+               {"label", b.automix ? "Automix • " + name : std::string("Crossfade")}};
+        if (const auto* e = queue.find(b.fromKey)) j["fromSongId"] = str(e->song, "id");
+        if (const auto* e = queue.find(b.toKey)) j["toSongId"] = str(e->song, "id");
+        if (b.beatMatched && b.beatMs > 0) {
+            // The beat grid: the tempo they're mixed at, counted the way DJs do, and which beat of the blend it's on.
+            const int beats = std::max(1, static_cast<int>(std::lround(static_cast<double>(b.fadeMs) / b.beatMs)));
+            j["beatMs"] = b.beatMs;
+            j["bpm"] = std::round(sonica::automix::djBpm(b.beatMs) * 10) / 10;
+            j["beats"] = beats;
+            j["beat"] = std::min(beats, static_cast<int>(b.progress * static_cast<float>(beats)) + 1);
+            // How far the new song's tempo is nudged to match, in percent (it eases back to its own after).
+            j["tempoPercent"] = std::round((static_cast<double>(b.ratio) - 1.0) * 1000) / 10;
         }
         return j;
     }
@@ -701,11 +792,72 @@ struct MusicPlayer::Impl {
     /** Shuffled songs in an order that mixes, when Automix picks the songs (the analyzer's tempos). */
     void arrangeLocked() {
         if (!settings.automix || !settings.automixOrder || !queue.shuffle() || !host.beat || queue.size() > 5000) return;
-        queue.arrange([this](const Json& song) -> std::optional<double> {
-            const auto b = host.beat(str(song, "accountId"), str(song, "id"));
-            if (!b || b->period <= 200.f) return std::nullopt;
-            return 60000.0 / b->period;
-        });
+        queue.arrange([this](const Json& song) { return tempoOf(host.beat, song); });
+    }
+
+    /** A song's tempo from the analyzer's beat, folded into 85–170 BPM, or nothing when it hasn't been measured. */
+    static std::optional<double> tempoOf(const decltype(MusicHost::beat)& beat, const Json& song) {
+        if (!beat) return std::nullopt;
+        const auto b = beat(str(song, "accountId"), str(song, "id"));
+        return b ? sonica::automix::bpmOfPeriod(b->period) : std::nullopt;
+    }
+
+    /**
+     * Pick songs that mix, in a playlist (not shuffled, not the DJ's set): when the next song won't blend with this
+     * one, the best-blending song from the next dozen moves up to play next. Once per song, early. An album played
+     * through stays in order; shuffles and radio are already in mixing order. True when the queue changed.
+     */
+    bool pickNextLocked(const sonica::PlayerStatus& s) {
+        const MusicQueue::Entry* cur = queue.current();
+        if (!cur || !loaded || s.key != cur->id || pickedFor == cur->id) return false;
+        const int64_t dur = runtimeOf(cur->song);
+        if (dur <= 0 || s.positionMs >= dur - 45000) return false;
+        pickedFor = cur->id;
+        if (!settings.automix || !settings.automixOrder || queue.shuffle() || dj || !host.beat ||
+            queue.repeat() == MusicQueue::Repeat::One)
+            return false;
+        const std::vector<const MusicQueue::Entry*> order = queue.order();
+        const int at = queue.currentIndex();
+        const int n = static_cast<int>(order.size());
+        if (at < 0 || at + 2 >= n) return false;
+        const int end = std::min(n, at + 13);
+        std::set<std::string> albums{str(cur->song, "albumId")};
+        for (int i = at + 1; i < end; i++) albums.insert(str(order[static_cast<size_t>(i)]->song, "albumId"));
+        if (albums.size() <= 1) return false;
+        const auto a = tempoOf(host.beat, cur->song);
+        if (!a) return false;
+        const double reach = sonica::automix::reach(settings.automixStretch);
+        if (const auto b = tempoOf(host.beat, order[static_cast<size_t>(at) + 1]->song); b && sonica::automix::distance(*a, *b) <= reach)
+            return false;
+        int best = -1;
+        double bestDistance = 0;
+        for (int i = at + 2; i < end; i++) {
+            const auto b = tempoOf(host.beat, order[static_cast<size_t>(i)]->song);
+            if (!b) continue;
+            const double d = sonica::automix::distance(*a, *b);
+            if (d <= reach && (best < 0 || d < bestDistance)) bestDistance = d, best = i;
+        }
+        if (best < 0 || !queue.move(best, at + 1)) return false;
+        char apart[16];
+        std::snprintf(apart, sizeof apart, "%.1f", bestDistance * 100);
+        log::info("music", "Automix: the next song swapped for one that blends (from " + std::to_string(best - at) +
+                               " ahead, " + apart + "% tempo apart)");
+        return true;
+    }
+
+    /** Radio's songs in an order that mixes, from the song playing (Pick songs that mix). */
+    static std::vector<Json> tempoOrder(std::vector<Json> songs, const Json& playing, const decltype(MusicHost::beat)& beat) {
+        if (songs.size() < 2 || !beat) return songs;
+        std::vector<std::string> keys{"playing"};
+        for (size_t i = 0; i < songs.size(); i++) keys.push_back(std::to_string(i));
+        std::mt19937 rnd(std::random_device{}());
+        const auto order = sonica::automix::order(keys, [&](const std::string& k) {
+            return tempoOf(beat, k == "playing" ? playing : songs[std::stoul(k)]);
+        }, std::string("playing"), rnd);
+        std::vector<Json> out;
+        for (const auto& k : order)
+            if (k != "playing") out.push_back(std::move(songs[std::stoul(k)]));
+        return out;
     }
 
     /** Radio: as the last song in the queue plays, more songs in the chosen mode (off the lock). */
@@ -723,11 +875,15 @@ struct MusicPlayer::Impl {
         }
         const std::string accountId = str(cur->song, "accountId"), current = str(cur->song, "id"), mode = settings.radioMode;
         auto more = host.radioMore;
-        return [this, more, accountId, mode, original, inQueue, current] {
+        // Automix's Pick songs that mix: radio's songs in tempo order from the one playing (whole albums stay in order).
+        const bool mix = settings.automix && settings.automixOrder && mode != "album";
+        const Json playing = cur->song;
+        return [this, more, accountId, mode, original, inQueue, current, mix, playing] {
             std::vector<Json> songs;
             try {
                 songs = more(accountId, mode, original, inQueue, current);
                 for (auto& s : songs) s["fromRadio"] = true;
+                if (mix) songs = tempoOrder(std::move(songs), playing, host.beat);
             } catch (const std::exception& e) {
                 log::warn("music", std::string("Radio couldn't find more songs: ") + e.what());
             }
@@ -828,6 +984,18 @@ struct MusicPlayer::Impl {
         }
         if (loaded && s.buffering != lastBuffering) {
             lastBuffering = s.buffering;
+            emitState();
+        }
+        // A blend starting or ending: the player screen hears straight away (it runs the blend's clock itself).
+        const std::string blending = s.blend ? s.blend->toKey : std::string();
+        if (blending != blendShown) {
+            blendShown = blending;
+            emitState();
+        }
+        if (pickNextLocked(s)) {
+            setNextLocked();
+            saveLocked(s.positionMs);
+            emitQueue();
             emitState();
         }
         if (auto j = stemsTickLocked(now)) jobs.push_back(std::move(j));
@@ -1147,7 +1315,14 @@ void MusicPlayer::setRepeat(MusicQueue::Repeat repeat) {
 void MusicPlayer::setSettings(const MusicSettings& settings) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
+    const bool wasPicking = i.settings.automix && i.settings.automixOrder;
     i.settings = settings;
+    // Pick songs that mix turned on while shuffled: the songs still to come go in an order that mixes.
+    if (!wasPicking && settings.automix && settings.automixOrder && i.queue.shuffle()) {
+        i.arrangeLocked();
+        i.saveLocked(i.positionLocked());
+        i.emitQueue();
+    }
     i.player->setVolume(settings.volume);
     i.player->setSound(soundFrom(settings.sound));
     i.player->setPlayback(settings.speed, settings.pitch, settings.skipSilence);

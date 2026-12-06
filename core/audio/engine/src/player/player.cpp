@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -296,12 +297,16 @@ public:
 
     /** Automix: this song's tempo against its own, to match the song it blends with (1 = its own). */
     void setRatio(double r) { ratio_ = std::clamp(r, 0.8, 1.25); }
-    /** After a blend: back towards its own tempo, a little each block (about 8 seconds from 8% off). */
+    /** The blend is over: from here it eases back to its own tempo over 8 seconds, however far off it is. */
+    void startEase() { easeStep_ = std::max(std::fabs(ratio_ - 1.0) / 8.0, 0.001); }
+    /** After a blend: back towards its own tempo, a little each block. */
     void easeRatio(int frames, int outRate) {
         if (ratio_ == 1.0 || outRate <= 0) return;
-        const double step = 0.01 * frames / outRate;  // 1% a second
+        const double step = easeStep_ * frames / outRate;
         ratio_ = ratio_ > 1.0 ? std::max(1.0, ratio_ - step) : std::min(1.0, ratio_ + step);
     }
+    /** A beat-matched start: the song's first ms are left out, so its beats land on the other song's. */
+    void skipStart(double ms) { skipMs_ = std::max(0.0, ms); }
 
     /**
      * Renders up to frames frames at outR into dst. Returns frames made (0 while loading), or -1 when the song
@@ -327,8 +332,19 @@ public:
             const float stemVocals = stems ? pb.vocals : 1.f;
             if (seen_ != soundVersion || std::fabs(stemVocals - chainVocals_) > 1e-4f) configure(sound, soundVersion, stemVocals);
             if (inBuf_.size() < static_cast<size_t>(kRead) * ch) inBuf_.resize(static_cast<size_t>(kRead) * ch);
-            const int n = src_->read(inBuf_.data(), kRead);
+            int n = src_->read(inBuf_.data(), kRead);
             if (n == 0) break;
+            if (n > 0 && skipMs_ > 0 && src_->rate() > 0) {
+                skipFrames_ = static_cast<int64_t>(std::llround(skipMs_ * src_->rate() / 1000.0));
+                skipMs_ = 0;
+            }
+            if (n > 0 && skipFrames_ > 0) {
+                const int drop = static_cast<int>(std::min<int64_t>(skipFrames_, n));
+                skipFrames_ -= drop;
+                n -= drop;
+                if (n == 0) continue;
+                std::memmove(inBuf_.data(), inBuf_.data() + static_cast<size_t>(drop) * ch, static_cast<size_t>(n) * ch * sizeof(float));
+            }
             if (n < 0) {
                 std::unique_ptr<Source> next = onEnd(src_->rate(), ch);
                 if (next) {
@@ -497,6 +513,9 @@ private:
     bool stretching_ = false;
     double speed_ = 1.0;
     double ratio_ = 1.0;  // Automix's tempo match
+    double easeStep_ = 0.01;  // how fast the tempo goes back to its own after a blend, per second
+    double skipMs_ = 0;       // left out at the start (a beat-matched blend), until the song's rate is known
+    int64_t skipFrames_ = 0;
     int quietRun_ = 0;
     int rate_ = 0;
     int outRate_ = 0;
@@ -781,7 +800,14 @@ struct Player::Impl {
         incoming = std::make_unique<Lane>(std::move(src));
         incoming->wantRate = rate;
         // Beat-matched: the new song comes in at the old one's tempo, then eases back to its own.
-        if (plan.beatMatched() && plan.ratio > 0.f) incoming->setRatio(plan.ratio);
+        if (plan.beatMatched() && plan.ratio > 0.f) {
+            incoming->setRatio(plan.ratio);
+            // The mixer gets here up to a block after the switch (more after a seek past it): the new song starts
+            // as far into its first bar, so its beats land on the old one's from the first.
+            const double late = c.songMs() - static_cast<double>(plan.switchAt);
+            const double bar = 4.0 * plan.beatPeriod * plan.ratio;
+            if (late > 0 && bar > 0) incoming->skipStart(std::fmod(late * plan.ratio, bar));
+        }
         // Started late (a seek past the start of the blend): blend over what's left of the song.
         const int64_t dur = c.src().durationMs();
         const int64_t left = dur > 0 ? static_cast<int64_t>(static_cast<double>(dur) - c.songMs()) : plan.fadeMs;
@@ -809,6 +835,7 @@ struct Player::Impl {
         }
         if (cur) bury(cur->take());
         incoming->chain.resetFx();
+        incoming->startEase();
         cur = std::move(incoming);
         blend.reset();
         blendView.reset();
@@ -993,6 +1020,9 @@ struct Player::Impl {
             v.style = b.plan.style;
             v.beatMatched = b.plan.beatMatched();
             v.fadeMs = b.plan.fadeMs;
+            v.automix = b.plan.automix;
+            v.beatMs = b.plan.beatPeriod;
+            v.ratio = b.plan.ratio;
             blendView = v;
             if (x1 >= 1.f || gotIn < 0) finishBlendLocked();
         } else if (got < 0) {

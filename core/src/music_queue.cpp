@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "finstack/music.hpp"
+#include "sonica/automix.hpp"
 
 namespace finstack {
 
@@ -45,81 +46,21 @@ void MusicQueue::reshuffle() {
     shuffled_.insert(shuffled_.end(), rest.begin(), rest.end());
 }
 
-namespace {
-// A tempo folded into 85–170 BPM (double and half time count as the same tempo).
-double foldBpm(double b) {
-    while (b >= 170.0) b /= 2;
-    while (b < 85.0) b *= 2;
-    return b;
-}
-double tempoDistance(double a, double b) {
-    const double d = std::abs(std::log(a / b));
-    return std::min(d, std::abs(d - std::log(2.0)));
-}
-} // namespace
-
 void MusicQueue::arrange(const std::function<std::optional<double>(const Json& song)>& bpm) {
-    if (!shuffle_ || shuffled_.size() <= 2) return;
-    // Sonica's AutomixCore.order: small sets chained nearest tempo first; big ones through tempo bins 4% wide, up
-    // from the starting tempo, down to the slowest, then back up, so neighbours are always in the same or the next
-    // bin. Shuffled within each step, so it's different every time.
-    std::unordered_map<std::string, double> tempo;
-    std::vector<std::string> known, unknown;
-    const std::string first = current_;
-    for (const auto& id : shuffled_) {
+    if (!shuffle_) return;
+    // What's been played stays where it was; the song playing and everything after go in an order that mixes
+    // (Sonica's AutomixCore.order, in the engine).
+    const auto at = std::find(shuffled_.begin(), shuffled_.end(), current_);
+    const auto from = at == shuffled_.end() ? shuffled_.begin() : at;
+    std::vector<std::string> out(shuffled_.begin(), from);
+    const std::vector<std::string> rest(from, shuffled_.end());
+    if (rest.size() <= 2) return;
+    const auto tempo = [&](const std::string& id) -> std::optional<double> {
         const auto e = entries_.find(id);
-        std::optional<double> t = e == entries_.end() ? std::nullopt : bpm(e->second.song);
-        if (t && *t > 20) tempo[id] = foldBpm(*t);
-        if (id == first) continue;
-        (tempo.count(id) ? known : unknown).push_back(id);
-    }
-    std::shuffle(known.begin(), known.end(), rng_);
-    std::vector<std::string> out;
-    out.reserve(shuffled_.size());
-    if (!first.empty()) out.push_back(first);
-    std::uniform_real_distribution<double> jitter(0.0, 0.004);
-    if (known.size() <= 24) {
-        std::optional<double> cur;
-        if (tempo.count(first)) cur = tempo[first];
-        else if (!known.empty()) cur = tempo[known.front()];
-        while (!known.empty()) {
-            size_t best = 0;
-            if (cur) {
-                double bestD = 1e9;
-                for (size_t k = 0; k < known.size(); k++) {
-                    const double d = tempoDistance(tempo[known[k]], *cur) + jitter(rng_);
-                    if (d < bestD) bestD = d, best = k;
-                }
-            }
-            out.push_back(known[best]);
-            cur = tempo[known[best]];
-            known.erase(known.begin() + static_cast<std::ptrdiff_t>(best));
-        }
-    } else {
-        const auto bin = [&](const std::string& k) { return static_cast<int>(std::floor(std::log(tempo[k] / 85.0) / std::log(1.04))); };
-        std::map<int, std::vector<std::string>> bins;
-        for (const auto& k : known) bins[bin(k)].push_back(k);
-        int startBin = bins.begin()->first;
-        if (tempo.count(first)) startBin = bin(first);
-        else {
-            auto it = bins.begin();
-            std::advance(it, std::uniform_int_distribution<size_t>(0, bins.size() - 1)(rng_));
-            startBin = it->first;
-        }
-        const int lo = bins.begin()->first, hi = bins.rbegin()->first;
-        const auto half = [&](int b, bool firstHalf) {
-            const auto it = bins.find(b);
-            if (it == bins.end()) return;
-            const size_t mid = (it->second.size() + 1) / 2;
-            if (firstHalf) out.insert(out.end(), it->second.begin(), it->second.begin() + static_cast<std::ptrdiff_t>(mid));
-            else out.insert(out.end(), it->second.begin() + static_cast<std::ptrdiff_t>(mid), it->second.end());
-        };
-        for (int b = startBin; b <= hi; b++) half(b, true);
-        for (int b = hi; b >= lo; b--) half(b, false);
-        for (int b = lo; b < startBin; b++) half(b, true);
-    }
-    std::shuffle(unknown.begin(), unknown.end(), rng_);
-    out.insert(out.end(), unknown.begin(), unknown.end());
+        return e == entries_.end() ? std::nullopt : bpm(e->second.song);
+    };
+    const auto ordered = sonica::automix::order(rest, tempo, at == shuffled_.end() ? std::nullopt : std::optional<std::string>(current_), rng_);
+    out.insert(out.end(), ordered.begin(), ordered.end());
     shuffled_ = std::move(out);
 }
 

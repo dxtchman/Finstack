@@ -77,6 +77,7 @@ struct FakeJellyfin : finstack::HttpTransport {
         {"pl-calm", {"Calm", {"e4:song-0303"}}}};
     int nextEntry = 10;
     bool analyzer = false;             // the server offers the music analyzer's results at /jellywave/
+    finstack::Json analysisSongs;      // the analyzer's songs (id → [bpm, energy, beat ms, first beat ms, wave]) when set
     int spoken = 0;                    // lines the PC voice was asked to make
     int stemsAsked = 0;                // Sing mode's PC vocals asked for
     int lrclibAsks = 0;                // requests that reached LRCLIB
@@ -170,7 +171,8 @@ struct FakeJellyfin : finstack::HttpTransport {
             for (const auto& [k, v] : r.headers)
                 if (k == "If-None-Match" && v == "\"v1\"") return reply(304, "");
             finstack::HttpResponse a = reply(200, finstack::Json{{"version", 1}, {"waves", "waves-0123456789abcdef.bin"}, {"bars", 140},
-                {"songs", {{"song-0101", {120, 0.5, 500, 10, 0}}, {"song-0102", {90, 0.3, 666, 20, 1}}}}}.dump());
+                {"songs", analysisSongs.is_object() ? analysisSongs
+                                                    : finstack::Json{{"song-0101", {120, 0.5, 500, 10, 0}}, {"song-0102", {90, 0.3, 666, 20, 1}}}}}.dump());
             a.headers.emplace_back("ETag", "\"v1\"");
             return a;
         }

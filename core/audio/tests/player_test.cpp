@@ -1,6 +1,7 @@
 // The player: writes small WAV files and plays them through the player with no sound card (pull() takes the
 // sound), checking that album tracks join without losing or adding a sample, that crossfades and blends start and
-// end where planned, that seeking, pausing, the volume and broken songs behave, and that a song read through a
+// end where planned (a beat-matched one with the new song's beats on the old one's), that Automix orders songs by
+// tempo, that seeking, pausing, the volume and broken songs behave, and that a song read through a
 // ByteReader decodes to exactly the same samples as the file. One last check plays through miniaudio's null
 // device, in real time.
 #include <atomic>
@@ -11,7 +12,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -287,6 +290,117 @@ void testAutomixPlans() {
           "  styles from energy");
 }
 
+void testAutomixOrder() {
+    std::mt19937 rnd(1);
+    const std::map<std::string, double> set = {{"a", 120}, {"b", 150}, {"c", 124}, {"d", 128}, {"e", 146}};
+    std::vector<std::string> keys;
+    for (const auto& [k, v] : set) keys.push_back(k);
+    const auto bpmOf = [](const std::map<std::string, double>& m) {
+        return [&m](const std::string& k) -> std::optional<double> {
+            const auto it = m.find(k);
+            return it == m.end() || it->second <= 0 ? std::nullopt : std::optional<double>(it->second);
+        };
+    };
+    const auto chained = automix::order(keys, bpmOf(set), std::string("a"), rnd);
+    check(chained == std::vector<std::string>{"a", "c", "d", "e", "b"}, "order: a set is chained by tempo");
+
+    // A whole library steps through close tempos, the unmeasured song last.
+    std::map<std::string, double> lib;
+    std::mt19937 r(7);
+    std::uniform_real_distribution<double> tempo(85.0, 169.0);
+    for (int i = 0; i < 2000; i++) lib["s" + std::to_string(i)] = tempo(r);
+    lib["x"] = 0;
+    std::vector<std::string> all;
+    for (const auto& [k, v] : lib) all.push_back(k);
+    std::mt19937 r3(3);
+    const auto o = automix::order(all, bpmOf(lib), std::string("s0"), r3);
+    int jumps = 0;
+    for (size_t i = 1; i + 1 < o.size(); i++)
+        if (automix::distance(lib[o[i - 1]], lib[o[i]]) > 0.085) jumps++;
+    check(o.size() == all.size() && o.front() == "s0" && o.back() == "x" && jumps <= 2,
+          "  a library goes through neighbouring tempo bins (" + std::to_string(jumps) + " big jumps)");
+    check(std::fabs(automix::djBpm(60000.f / 63) - 126) < 0.01 && std::fabs(automix::djBpm(60000.f / 260) - 130) < 0.01,
+          "  tempos counted the way DJs do");
+    check(automix::styleName("bassswap") == "Bass swap" && automix::styleName("??") == "Smooth blend" &&
+              !automix::styleHelp("mix").empty(),
+          "  the styles' names and help");
+}
+
+/** Short clicks on one side only (left or right), one every period ms from phase ms. */
+std::vector<int16_t> clicks(int rate, int ms, float phase, float period, bool left) {
+    std::vector<int16_t> s(static_cast<size_t>(rate) * ms / 1000 * 2, 0);
+    for (double t = phase; t < ms; t += period) {
+        const int at = static_cast<int>(std::lround(t * rate / 1000));
+        for (int i = 0; i < rate / 200 && at + i < static_cast<int>(s.size() / 2); i++) {
+            const double v = 0.6 * std::sin(2 * 3.14159265358979 * 1000.0 * i / rate) * (1.0 - static_cast<double>(i) * 200 / rate);
+            s[static_cast<size_t>(at + i) * 2 + (left ? 0 : 1)] = static_cast<int16_t>(v * 32767);
+        }
+    }
+    return s;
+}
+
+/** Where the clicks start on one side (frame numbers): above a small level after 50 ms of quiet. */
+std::vector<int64_t> onsets(const std::vector<float>& out, int rate, int channel) {
+    std::vector<int64_t> at;
+    int64_t quiet = rate;
+    for (size_t f = 0; f < out.size() / 2; f++) {
+        if (std::fabs(out[f * 2 + static_cast<size_t>(channel)]) > 0.02f) {
+            if (quiet >= rate / 20) at.push_back(static_cast<int64_t>(f));
+            quiet = 0;
+        } else {
+            quiet++;
+        }
+    }
+    return at;
+}
+
+void testBeatMatchedStart() {
+    // Two 120 BPM songs at 16 kHz, the old one's clicks on the left, the new one's on the right. The switch (30.017 s,
+    // on the old song's bar) falls just after one of the mixer's 32 ms blocks, so the blend starts 31 ms late: the
+    // new song must start as far into its beat, so every click of the two lands together.
+    const int rate = 16000;
+    const auto a = clicks(rate, 40000, 17, 500, true);
+    const auto b = clicks(rate, 40000, 260, 500, false);
+    const std::string pa = writeWav("sonica_player_beat_a.wav", a.data(), static_cast<int>(a.size() / 2), rate);
+    const std::string pb = writeWav("sonica_player_beat_b.wav", b.data(), static_cast<int>(b.size() / 2), rate);
+    automix::Options o;
+    o.automix = true;
+    o.style = "blend";
+    automix::StylePicker picker;
+    const auto plan = automix::plan(o, automix::Beat{500.f, 17.f, 0.5f}, automix::Beat{500.f, 260.f, 0.5f}, 0, 40000, false,
+                                    false, picker, 40000);
+    check(plan && plan->beatMatched() && plan->switchAt == 30017 && plan->nextStart == 260 && plan->fadeMs == 8000,
+          "beat-matched start: planned on the bar at 30.017 s");
+    if (!plan) return;
+    Player p(manual());
+    Events ev;
+    p.setListener([&](const PlayerEvent& e) { ev.add(e); });
+    p.play(fileItem("a", pa), 0);
+    p.setNext(fileItem("b", pb), plan);
+    std::vector<float> out = pullAll(p, ev, static_cast<size_t>(rate) * 34);
+    const PlayerStatus s = p.status();
+    check(s.blend && s.blend->beatMatched && s.blend->automix && s.blend->beatMs == 500.f && s.blend->ratio == 1.f,
+          "  the blend says it's beat-matched, at the old song's beat");
+    std::vector<float> rest = pullAll(p, ev, static_cast<size_t>(rate) * 4);
+    out.insert(out.end(), rest.begin(), rest.end());
+    const auto left = onsets(out, rate, 0), right = onsets(out, rate, 1);
+    int64_t worst = 0;
+    int seen = 0;
+    for (int64_t r : right) {
+        if (r < rate * 306 / 10 || r > rate * 37) continue;
+        int64_t nearest = INT64_MAX;
+        for (int64_t l : left) nearest = std::min<int64_t>(nearest, std::llabs(l - r));
+        worst = std::max(worst, nearest);
+        seen++;
+    }
+    check(seen >= 10 && worst <= 2, "  the two songs' beats land together (" + std::to_string(seen) + " beats, " +
+                                        std::to_string(worst) + " frames apart at most)");
+    for (const auto& f : {pa, pb}) {
+        std::error_code ec;
+        std::filesystem::remove(f, ec);
+    }
+}
+
 void testSeekPauseVolume(const std::string& path) {
     Player p(manual());
     Events ev;
@@ -380,6 +494,8 @@ int main() {
     testGapless(sig, a, b, c, fa, fb);
     testRates(s44, s48);
     testAutomixPlans();
+    testAutomixOrder();
+    testBeatMatchedStart();
     testCrossfade(s8, s3);
     testSeekPauseVolume(s2);
     testErrors(s44);

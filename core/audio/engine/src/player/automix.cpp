@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 
 #include "sonica/kt.hpp"
 
@@ -23,6 +24,33 @@ int64_t toLong(float v) {
 }
 
 } // namespace
+
+const std::vector<Style>& styles() {
+    static const std::vector<Style> list = {
+        {"blend", "Smooth blend", "Both songs crossfade smoothly."},
+        {"bassswap", "Bass swap",
+         "The next song comes in without its bass, then the basses swap on the beat, like a club DJ."},
+        {"filter", "Filter sweep", "The old song thins out as a filter sweeps up through it."},
+        {"echo", "Echo out", "The old song stops on an echo that fades away under the new one."},
+        {"mix", "Mix it up (best for each change)",
+         "Picks the best style for each change: a bass swap between two energetic songs whose beats line up, a "
+         "filter sweep into a calmer song, an echo out when the beats don't line up, a smooth blend for quiet "
+         "songs."},
+    };
+    return list;
+}
+
+std::string styleName(const std::string& id) {
+    for (const auto& s : styles())
+        if (id == s.id) return s.name;
+    return "Smooth blend";
+}
+
+std::string styleHelp(const std::string& id) {
+    for (const auto& s : styles())
+        if (id == s.id) return s.help;
+    return {};
+}
 
 std::string bestStyle(std::optional<float> from, std::optional<float> to, bool beatMatched) {
     const float a = from && *from >= 0.f ? *from : 0.5f;
@@ -63,6 +91,87 @@ std::optional<double> bpmOfPeriod(std::optional<float> period) {
 double distance(double a, double b) {
     const double d = std::fabs(std::log(a / b));
     return std::min(d, std::fabs(d - std::log(2.0)));
+}
+
+double djBpm(float periodMs) {
+    if (!(periodMs > 0.f)) return 0;
+    double bpm = 60000.0 / periodMs;
+    // Half-time and double-time readings folded into the usual range (63 → 126, 260 → 130).
+    while (bpm < 78.0) bpm *= 2;
+    while (bpm > 175.0) bpm /= 2;
+    return bpm;
+}
+
+double reach(int stretch) { return std::log(1.0 + kt::coerceIn(stretch, 2, 16) / 100.0); }
+
+std::vector<std::string> order(const std::vector<std::string>& keys,
+                               const std::function<std::optional<double>(const std::string&)>& bpm,
+                               const std::optional<std::string>& start, std::mt19937& rnd) {
+    if (keys.size() <= 2) return keys;
+    std::map<std::string, double> tempo;
+    for (const auto& k : keys) {
+        const std::optional<double> t = bpm(k);
+        if (t && *t > 20) tempo[k] = fold(*t);
+    }
+    const bool hasStart = start && std::find(keys.begin(), keys.end(), *start) != keys.end();
+    std::vector<std::string> known, unknown;
+    for (const auto& k : keys) {
+        if (hasStart && k == *start) continue;
+        (tempo.count(k) ? known : unknown).push_back(k);
+    }
+    std::shuffle(known.begin(), known.end(), rnd);
+    std::vector<std::string> out;
+    out.reserve(keys.size());
+    if (hasStart) out.push_back(*start);
+    std::uniform_real_distribution<double> jitter(0.0, 0.004);
+    if (known.size() <= 24) {
+        // Nearest tempo next, from the song playing.
+        std::optional<double> cur;
+        if (hasStart && tempo.count(*start)) cur = tempo[*start];
+        else if (!known.empty()) cur = tempo[known.front()];
+        while (!known.empty()) {
+            size_t best = 0;
+            if (cur) {
+                double bestD = 1e9;
+                for (size_t k = 0; k < known.size(); k++) {
+                    const double d = distance(tempo[known[k]], *cur) + jitter(rnd);
+                    if (d < bestD) bestD = d, best = k;
+                }
+            }
+            out.push_back(known[best]);
+            cur = tempo[known[best]];
+            known.erase(known.begin() + static_cast<std::ptrdiff_t>(best));
+        }
+    } else {
+        const auto bin = [&](const std::string& k) {
+            return static_cast<int>(std::floor(std::log(tempo[k] / 85.0) / std::log(1.04)));
+        };
+        std::map<int, std::vector<std::string>> bins;
+        for (const auto& k : known) bins[bin(k)].push_back(k);
+        int startBin;
+        if (hasStart && tempo.count(*start)) {
+            startBin = bin(*start);
+        } else {
+            auto it = bins.begin();
+            std::advance(it, std::uniform_int_distribution<size_t>(0, bins.size() - 1)(rnd));
+            startBin = it->first;
+        }
+        const int lo = bins.begin()->first, hi = bins.rbegin()->first;
+        // Each bin's first half on the way up, its second half on the way down.
+        const auto half = [&](int b, bool firstHalf) {
+            const auto it = bins.find(b);
+            if (it == bins.end()) return;
+            const auto mid = static_cast<std::ptrdiff_t>((it->second.size() + 1) / 2);
+            if (firstHalf) out.insert(out.end(), it->second.begin(), it->second.begin() + mid);
+            else out.insert(out.end(), it->second.begin() + mid, it->second.end());
+        };
+        for (int b = startBin; b <= hi; b++) half(b, true);
+        for (int b = hi; b >= lo; b--) half(b, false);
+        for (int b = lo; b < startBin; b++) half(b, true);
+    }
+    std::shuffle(unknown.begin(), unknown.end(), rnd);
+    out.insert(out.end(), unknown.begin(), unknown.end());
+    return out;
 }
 
 std::optional<Plan> plan(const Options& o, const std::optional<Beat>& a, const std::optional<Beat>& b, int64_t pos,
