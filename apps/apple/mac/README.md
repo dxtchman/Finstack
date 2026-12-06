@@ -3,8 +3,12 @@
 A native SwiftUI app (with AppKit for the video window) over the C++ core, through the core's C interface. SwiftUI
 draws everything; the core does the work: servers, the library copy, mixes, the music and video players.
 
-- **Window:** a sidebar (the DJ, Media, For You, Search, your music's sections, Settings), the page, and the player
-  bar along the bottom, as the Sonicwave desktop app has it. Liquid Glass on macOS 26, frosted materials before.
+- **Window:** the phone's layout in its Glass theme (docs/desktop-look.md): Media, Music and Profile as tabs in a
+  floating glass tab bar at the bottom, the tab's header (its title opens a menu of the tabs; Settings and Refresh as
+  round glass buttons), the glass search field, the section chips, the section's page, and the mini player floating
+  above the tab bar. Albums, artists, films and the queue open as pages over the tabs with a round glass back button.
+  The system's Liquid Glass on macOS 26, frosted glass before, with the phone's rim and sheen either way. Escape goes
+  back, Space plays and pauses, ⌘F searches, ⌘1–3 change tabs, ⌘, opens the tab's settings.
 - **Media:** the spotlight, Quick movie and the home rows; films and shows play in their own window (libmpv draws
   into its view).
 - **Music:** For You (playlists from a sentence, the ones the DJ made, the mixes), songs, albums, artists, playlists,

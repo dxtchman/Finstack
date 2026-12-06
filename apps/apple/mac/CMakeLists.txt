@@ -10,15 +10,17 @@ add_executable(finstack-mac MACOSX_BUNDLE
     Sources/App.swift
     Sources/Core.swift
     Sources/Model.swift
-    Sources/Style.swift
-    Sources/Sidebar.swift
-    Sources/ServerSetup.swift
-    Sources/MediaHome.swift
-    Sources/MusicViews.swift
-    Sources/DetailView.swift
-    Sources/PlayerBar.swift
+    Sources/Glass.swift
+    Sources/Images.swift
+    Sources/Parts.swift
+    Sources/Window.swift
+    Sources/MediaTab.swift
+    Sources/Details.swift
+    Sources/MusicTab.swift
+    Sources/MusicPages.swift
     Sources/NowPlaying.swift
-    Sources/SettingsView.swift
+    Sources/Settings.swift
+    Sources/ServerSetup.swift
     Sources/Video.swift
 )
 target_compile_options(finstack-mac PRIVATE

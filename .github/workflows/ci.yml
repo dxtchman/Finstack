@@ -278,6 +278,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The newest Xcode on the runner (26: the macOS 26 SDK), so the app draws its floating glass with the system's
+      # own Liquid Glass on macOS 26; it still runs on macOS 14 with frosted glass.
+      - name: Xcode
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+          swiftc --version
+
       - name: Ninja, FFmpeg, mpv and OpenSSL
         run: |
           brew install ninja pkgconf ffmpeg mpv openssl@3 dylibbundler || true
