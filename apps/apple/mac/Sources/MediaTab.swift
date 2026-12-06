@@ -597,19 +597,14 @@ struct LibraryContent: View {
         let columns = [GridItem(.adaptive(minimum: 150 * artScale(pageWidth)), spacing: 10, alignment: .top)]
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                FilterPill(text: "Unwatched", on: lib.unwatched) { lib.unwatched.toggle(); lib.changed() }
-                FilterPill(text: "Favourites", on: lib.favorites) { lib.favorites.toggle(); lib.changed() }
+                FilterChip(text: "Unwatched", on: lib.unwatched) { lib.unwatched.toggle(); lib.changed() }
+                FilterChip(text: "Favourites", on: lib.favorites) { lib.favorites.toggle(); lib.changed() }
                 if !lib.genres.isEmpty {
-                    PillLabel(text: lib.genre.isEmpty ? "Genre" : lib.genre, on: !lib.genre.isEmpty, menu: true)
+                    FilterChipLabel(text: lib.genre.isEmpty ? "Genre" : lib.genre, on: !lib.genre.isEmpty)
                         .opensMenu(fromLeft: true) { genreMenu() }
                 }
                 Spacer()
-                Image(systemName: "arrow.up.arrow.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(G.text)
-                    .frame(width: 38, height: 38)
-                    .glassCard(Circle())
-                    .hoverGlow()
-                    .opensMenu { sortMenu() }
-                    .help("Sort")
+                SortButton().opensMenu { sortMenu() }
             }
             .padding(.horizontal, 16).padding(.bottom, 4)
             ScrollViewReader { proxy in
@@ -740,6 +735,21 @@ struct PillLabel: View {
         .clipShape(Capsule())
         .contentShape(Capsule())
         .hoverGlow()
+    }
+}
+
+/// The sort: a plain icon that lights up under the pointer.
+struct SortButton: View {
+    @State private var hovering = false
+
+    var body: some View {
+        Image(systemName: "line.3.horizontal.decrease").font(.system(size: 17, weight: .semibold)).foregroundStyle(G.text)
+            .frame(width: 40, height: 40)
+            .background(Circle().fill(Color.white.opacity(hovering ? 0.08 : 0)))
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+            .help("Sort")
+            .accessibilityLabel("Sort")
     }
 }
 

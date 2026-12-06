@@ -445,25 +445,37 @@ struct TransportButton: View {
     }
 }
 
-/// Play and pause: a large white circle.
+/// Play and pause: a large lens of glass (white 16 % with the bright edge) and a white icon.
 struct PlayButton: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         Button { model.command("music.toggle") } label: {
             ZStack {
-                Circle().fill(G.accent)
-                    .overlay(GlassEdge(shape: Circle(), strength: 0.6))
                 if model.music.b("buffering") {
-                    ProgressView().controlSize(.regular).tint(G.onAccent)
+                    ProgressView().controlSize(.regular).tint(.white)
                 } else {
                     Image(systemName: model.playing ? "pause.fill" : "play.fill").font(.system(size: 32, weight: .bold))
-                        .foregroundStyle(G.onAccent)
+                        .foregroundStyle(.white)
                         .offset(x: model.playing ? 0 : 2)
                 }
             }
             .frame(width: 80, height: 80)
-            .shadow(color: .black.opacity(0.4), radius: 14, x: 0, y: 6)
+            .background(Circle().fill(Color.white.opacity(0.16)))
+            .overlay(GlassEdge(shape: Circle(), strength: 1.3))
+            .clipShape(Circle())
+            .contentShape(Circle())
+            // A soft shadow round it, kept out from under the clear glass.
+            .background(
+                Circle().fill(Color.black.opacity(0.45)).blur(radius: 12).offset(y: 6)
+                    .mask(
+                        ZStack {
+                            Rectangle().frame(width: 200, height: 200)
+                            Circle().frame(width: 80, height: 80).blendMode(.destinationOut)
+                        }
+                        .compositingGroup()
+                    )
+            )
         }
         .buttonStyle(PressStyle())
         .hoverGlow()

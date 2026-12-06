@@ -436,28 +436,39 @@ struct ChipRow: View {
     }
 }
 
-/// A filter that's on or off: white with a tick when on.
-struct FilterPill: View {
+/// A filter that's on or off, as the phone's filter chips: 8 pt corners, a fine outline when off, white with a
+/// tick when on.
+struct FilterChip: View {
     let text: String
     let on: Bool
-    var menu = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if on { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) }
-                Text(text).font(.labelLarge).lineLimit(1)
-                if menu { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
-            }
-            .foregroundStyle(on ? G.onAccent : G.text)
-            .padding(.horizontal, 14).frame(height: 32)
-            .background(Capsule().fill(on ? G.accent : Color.white.opacity(0.07)))
-            .overlay(GlassEdge(shape: Capsule(), strength: on ? 0.3 : 0.8))
-            .clipShape(Capsule())
+        Button(action: action) { FilterChipLabel(text: text, on: on) }
+            .buttonStyle(PressStyle())
+    }
+}
+
+/// A filter chip's look (also for one that opens a menu, such as Genre).
+struct FilterChipLabel: View {
+    let text: String
+    let on: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        HStack(spacing: 8) {
+            if on { Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)) }
+            Text(text).font(.labelLarge).lineLimit(1)
         }
-        .buttonStyle(PressStyle())
-        .hoverGlow()
+        .foregroundStyle(on ? G.onAccent : G.text)
+        .padding(.leading, on ? 8 : 16).padding(.trailing, 16)
+        .frame(height: 32)
+        .background(shape.fill(on ? G.accent : Color.white.opacity(hovering ? 0.08 : 0)))
+        .overlay(shape.strokeBorder(on ? Color.clear : Color(hex: "#49454F"), lineWidth: 1))
+        .contentShape(shape)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: on)
     }
 }
 

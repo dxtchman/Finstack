@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-// A tab's own settings (the gear by Refresh: Media's playback, Music's sound and library) and the Profile tab
-// (servers, the look, the DJ's voice). The core keeps and applies the settings (video.settings.*, music.settings.*);
+// A tab's own settings (the gear by Refresh: Media's playback, Music's sound, the DJ's voice and the library) and
+// the Profile tab (servers, the look). The core keeps and applies the settings (video.settings.*, music.settings.*);
 // these only show and change them.
 
 /// Languages to choose from, as servers name them (ISO 639-2).
@@ -237,6 +237,7 @@ struct SoundSettings: View {
                 SettingSwitch(title: "Volume leveling", detail: "Plays every song at the same loudness",
                               on: s.s("leveling") != "off") { model.setMusicSetting("leveling", $0 ? "track" : "off") }
             }
+            DjVoiceCard()
             SettingsCard {
                 SettingChoice(title: "Stream quality", value: String(s.i("streamKbps")), options: qualities) {
                     model.setMusicSetting("streamKbps", Int($0) ?? 0)
@@ -402,8 +403,8 @@ struct MusicLibrarySettings: View {
 
 // ---------------------------------------------------------------- Profile
 
-/// The Profile tab: the servers and accounts, the look (Glass, with the backdrop picked live), your name and the
-/// DJ's voice, and what this is.
+/// The Profile tab: the servers and accounts, the themes (Glass in use, with the backdrop picked live), your name,
+/// and what this is.
 struct ProfileTab: View {
     @EnvironmentObject var model: AppModel
     @State private var name = ""
@@ -418,7 +419,7 @@ struct ProfileTab: View {
                 WhitePill(text: "Add a server", icon: "plus") { model.addingServer = true }
 
                 SectionTitle("Theme")
-                ThemeCard()
+                ThemeList()
                 SettingsCard {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Backdrop").font(.bodyLarge).foregroundStyle(G.text)
@@ -437,9 +438,6 @@ struct ProfileTab: View {
                             .padding(.top, 4)
                     }
                     .padding(.vertical, 8)
-                }
-                if model.musicAccount != nil {
-                    DjVoiceCard()
                 }
 
                 Text("Settings for films and shows, and for music, are on the Media and Music tabs (the gear by Refresh).")
@@ -501,33 +499,99 @@ struct AccountCard: View {
     }
 }
 
-/// The look: Glass, in use.
-struct ThemeCard: View {
+/// The themes the core has, each with a tiny preview of its colours; Glass is the one in use (the Mac draws Glass).
+struct ThemeList: View {
     @EnvironmentObject var model: AppModel
+    @State private var themes: [JSON] = []
 
     var body: some View {
-        HStack(spacing: 14) {
-            // A tiny preview: the backdrop, a pane of glass, and the white accent.
-            ZStack(alignment: .topLeading) {
-                Wash(choice: model.backdrop == "nowplaying" ? "jellyfin" : model.backdrop, width: 64)
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.12))
-                    .overlay(GlassEdge(shape: RoundedRectangle(cornerRadius: 6, style: .continuous)))
-                    .frame(width: 30, height: 18).padding(6)
-                Circle().fill(G.accent).frame(width: 14, height: 14)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(6)
+        VStack(alignment: .leading, spacing: 12) {
+            if themes.isEmpty {
+                ThemeRow(theme: ["id": "glass", "name": "Glass", "tagline": model.glassTagline], selected: true)
+            } else {
+                ForEach(Array(themes.enumerated()), id: \.offset) { _, t in
+                    ThemeRow(theme: t, selected: t.id == "glass")
+                }
+                Text("The Mac app draws the Glass look; the others are on the phone for now.")
+                    .font(.bodySmall).foregroundStyle(G.dim)
             }
-            .frame(width: 64, height: 44)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .task {
+            guard themes.isEmpty, let list = try? await Core.shared.call("themes.list") as? [JSON] else { return }
+            var full: [JSON] = []
+            for t in list {
+                var doc = (try? await Core.shared.obj("themes.get", ["id": t.id])) ?? [:]
+                if doc.s("name").isEmpty { doc["name"] = t.s("name") }
+                if doc.s("tagline").isEmpty { doc["tagline"] = t.s("tagline") }
+                doc["id"] = t.id
+                full.append(doc)
+            }
+            themes = full
+        }
+    }
+}
+
+/// A theme: a tiny preview (its background, a card and its accent), its name and line, "In use" when it is.
+struct ThemeRow: View {
+    @EnvironmentObject var model: AppModel
+    let theme: JSON
+    let selected: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        HStack(spacing: 14) {
+            ThemePreview(theme: theme)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Glass").font(.titleSmall).foregroundStyle(G.text)
-                Text(model.glassTagline).font(.bodySmall).foregroundStyle(G.dim)
+                Text(theme.s("name")).font(.titleSmall).foregroundStyle(G.text)
+                Text(theme.s("tagline")).font(.bodySmall).foregroundStyle(G.dim)
             }
             Spacer()
-            Text("In use").font(.labelSmall).foregroundStyle(G.accent)
+            if selected { Text("In use").font(.labelSmall).foregroundStyle(G.accent) }
         }
         .padding(12)
-        .glassCard(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(G.accent, lineWidth: 2))
+        .background(shape.fill(G.surface))
+        .overlay(shape.strokeBorder(selected ? G.accent : Color.clear, lineWidth: 2))
+    }
+}
+
+struct ThemePreview: View {
+    @EnvironmentObject var model: AppModel
+    let theme: JSON
+
+    var body: some View {
+        let colors = theme.o("colors")
+        let glass = theme.o("effects").b("glass")
+        let radius = min(6, max(0, theme.o("shape").d("cardRadius")))
+        let accent = (theme.o("gradients").o("accent")["colors"] as? [String] ?? []).map { Color(hex: $0) }
+        ZStack(alignment: .topLeading) {
+            if glass {
+                Wash(choice: model.backdrop == "nowplaying" ? "jellyfin" : model.backdrop, width: 64)
+            } else {
+                LinearGradient(colors: background(theme), startPoint: .top, endPoint: .bottom)
+            }
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(glass ? Color.white.opacity(0.12) : Color(hex: colors.s("surfaceHigh").isEmpty ? "#2A2A2A" : colors.s("surfaceHigh")))
+                .frame(width: 30, height: 18).padding(6)
+            Circle()
+                .fill(LinearGradient(colors: accent.count >= 2 ? accent : [Color(hex: accentHex(colors)), Color(hex: accentHex(colors))],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(width: 14, height: 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(6)
+        }
+        .frame(width: 64, height: 44)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func accentHex(_ colors: JSON) -> String {
+        colors.s("accent").isEmpty ? "#E23B3B" : colors.s("accent")
+    }
+
+    /// The theme's background gradient, or its flat background.
+    private func background(_ t: JSON) -> [Color] {
+        let list = (t.o("gradients").o("background")["colors"] as? [String] ?? []).map { Color(hex: $0) }
+        if list.count >= 2 { return list }
+        let flat = Color(hex: t.o("colors").s("background").isEmpty ? "#0B0B0B" : t.o("colors").s("background"))
+        return [flat, flat]
     }
 }
 

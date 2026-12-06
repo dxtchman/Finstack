@@ -370,17 +370,17 @@ struct ArtistsSection: View {
     }
 }
 
-/// An artist: their photo, round, and their name.
+/// An artist: their photo in a rounded square, like the albums, and their name.
 struct ArtistCard: View {
     let artist: JSON
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 0) {
-                MusicCover(url: artist.image, round: true, person: true).hoverLift()
+            VStack(alignment: .leading, spacing: 0) {
+                MusicCover(url: artist.image, person: true).hoverLift()
                 Text(artist.s("name")).font(.bodyMedium).foregroundStyle(G.text).lineLimit(1)
-                    .frame(maxWidth: .infinity).padding(.top, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
             }
         }
         .buttonStyle(PressStyle(scale: 0.97))
