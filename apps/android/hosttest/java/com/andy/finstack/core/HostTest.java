@@ -18,7 +18,7 @@ public final class HostTest {
                 params.getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8);
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         HttpBridge.fixtures = Path.of(args[0]);
         check(new String(FinstackNative.version(), StandardCharsets.UTF_8).matches("\\d+\\.\\d+\\.\\d+"), "version");
 
@@ -91,8 +91,32 @@ public final class HostTest {
             check(events.events.size() == 5, "no events once the bridge is removed");
         }
 
+        // Remote control: the core opens the server's socket through SocketBridge on a thread of its own, hears
+        // what comes down it through socketEvent, answers through SocketConn.send, and lets it go with close().
+        SocketBridge sockets = new SocketBridge();
+        FinstackNative.setSockets(core, sockets);
+        call(core, "connect.listen", "{\"on\":true}");
+        SocketConn conn = sockets.await(1, 5000);
+        check(conn != null && conn.url.startsWith("ws://192.168.1.20:8096/socket?api_key=6c2f1d7e9b8a4c3d2e1f0a9b8c7d6e5f"),
+                "connect.listen opens the server's socket through SocketBridge");
+        if (conn != null) {
+            check(!conn.thread.equals(Thread.currentThread().getName()), "it's opened on a core thread (" + conn.thread + ")");
+            check(conn.headers.contains("Authorization: MediaBrowser"), "signed in with the app's own header");
+            FinstackNative.socketEvent(conn.socket, 0, new byte[0]);
+            FinstackNative.socketEvent(conn.socket, 1,
+                    "{\"MessageType\":\"ForceKeepAlive\",\"Data\":60}".getBytes(StandardCharsets.UTF_8));
+            check(conn.awaitSent("\"KeepAlive\"", 5000), "keep-alives go back through SocketConn.send");
+            FinstackNative.socketEvent(conn.socket, 2, "gone".getBytes(StandardCharsets.UTF_8));
+            check(conn.awaitClosed(5000), "a closed socket is let go (SocketConn.close)");
+            SocketConn again = sockets.await(2, 8000);
+            check(again != null, "and opened again");
+        }
+
         String id = acc.replaceAll("^.*?\"id\":\"([^\"]+)\".*$", "$1");
         call(core, "accounts.remove", "{\"accountId\":\"" + id + "\"}");
+        SocketConn last = sockets.await(sockets.opened.size(), 100);
+        check(last == null || last.awaitClosed(5000), "signing out closes the socket");
+        FinstackNative.setSockets(core, null);
         check(secrets.values.isEmpty(), "sign-out removes the token");
 
         FinstackNative.setHttp(core, null);

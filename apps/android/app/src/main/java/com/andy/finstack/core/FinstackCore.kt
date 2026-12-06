@@ -71,6 +71,7 @@ class FinstackCore private constructor(private val handle: Long, private val eve
             FinstackNative.setHttp(handle, HttpBridge())
             FinstackNative.setSecrets(handle, SecretBridge(context))
             FinstackNative.setStreams(handle, StreamBridge())
+            FinstackNative.setSockets(handle, SocketBridge())
             val events = EventBridge()
             FinstackNative.setEvents(handle, events)
             return FinstackCore(handle, events)
