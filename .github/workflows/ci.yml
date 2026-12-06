@@ -553,7 +553,7 @@ jobs:
         working-directory: apps/android
         env:
           FIREFIN_KEYSTORE_PASSWORD: ${{ secrets.FIREFIN_KEYSTORE_PASSWORD }}
-          FIREFIN_KEY_ALIAS: ${{ secrets.FIREFIN_KEY_ALIAS }}
+          FIREFIN_KEY_ALIAS: firefin  # not a secret: as one, GitHub would hide the word "firefin" all through the log
           FIREFIN_KEY_PASSWORD: ${{ secrets.FIREFIN_KEY_PASSWORD }}
         run: |
           for attempt in 1 2 3; do
@@ -595,13 +595,13 @@ jobs:
       - name: Signing certificate
         env:
           FIREFIN_KEYSTORE_PASSWORD: ${{ secrets.FIREFIN_KEYSTORE_PASSWORD }}
-          FIREFIN_KEY_ALIAS: ${{ secrets.FIREFIN_KEY_ALIAS }}
+          FIREFIN_KEY_ALIAS: firefin  # not a secret: as one, GitHub would hide the word "firefin" all through the log
         run: |
           apk=apps/android/app/build/outputs/apk/release/app-release.apk
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           apksigner="$(ls -d "$sdk"/build-tools/*/apksigner | sort -V | tail -n 1)"
           "$apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/certs.txt"
-          sha="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt")"
+          sha="$(sed -n 's/^.*Signer.* certificate SHA-256 digest: //p' "$RUNNER_TEMP/certs.txt" | head -n 1)"
           [ -n "$sha" ] || { echo "::error::apksigner printed no certificate"; exit 1; }
           if [ -n "${FIREFIN_KEYSTORE_FILE:-}" ]; then
             key="release key"

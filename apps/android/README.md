@@ -9,7 +9,8 @@ tap the APK and allow the install when Android asks. CI replaces it with every p
 checks. Each build is signed with the same key, so new builds install over old ones and keep your sign-in.
 
 That key is Firefin's release key, kept in the repository's secrets (`FIREFIN_KEYSTORE_B64`, the PKCS12 key store;
-`FIREFIN_KEYSTORE_PASSWORD`, `FIREFIN_KEY_ALIAS`, `FIREFIN_KEY_PASSWORD`). CI decodes it to a file outside the
+`FIREFIN_KEYSTORE_PASSWORD`, `FIREFIN_KEY_PASSWORD`; the alias, `firefin`, is set in the workflow itself, since as a
+secret GitHub would hide that word all through the log). CI decodes it to a file outside the
 checkout for the build and prints the APK's certificate SHA-256 in the "Signing certificate" step. Builds without
 the secrets (forks' pull requests, your own computer) are signed with the debug key in `keystore/`, and don't
 install over the release builds.
