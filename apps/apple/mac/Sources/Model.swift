@@ -146,6 +146,8 @@ final class AppModel: ObservableObject {
     @Published var menu: MenuRequest?
     @Published var dialog: Dialog?
     @Published var problem: String?
+    /// The message showing is good news ("Updated to Firefin 0.1.9"), not something that went wrong.
+    @Published var goodNews = false
     @Published var backdrop: String = UserDefaults.standard.string(forKey: "backdrop") ?? "jellyfin" {
         didSet { UserDefaults.standard.set(backdrop, forKey: "backdrop") }
     }
@@ -203,6 +205,7 @@ final class AppModel: ObservableObject {
                 if d.b("ended") { VideoWindow.shared.close() }
             case "music.dj.say": self.voice.say(d)
             case "connect.devices": ConnectModel.shared.show(d)
+            case "app.update": UpdateModel.shared.show(d)
             // Another device sent a film or an episode here.
             case "connect.playVideo":
                 self.playVideo(["id": d.s("itemId"), "accountId": d.s("accountId"), "userData": ["positionMs": d.i("startMs")]], fromStart: false)
@@ -252,6 +255,7 @@ final class AppModel: ObservableObject {
         if let s = try? await Core.shared.obj("music.state") { music = s }
         if let q = try? await Core.shared.obj("music.queue") { queue = q }
         ConnectModel.shared.start()
+        UpdateModel.shared.start()
         await loadSavedHome()
         await loadMusicStatus()
         restorePlace()
@@ -490,7 +494,14 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Good news, shown where problems are (with a tick rather than a warning).
+    func tell(_ text: String) {
+        say(text)
+        goodNews = true
+    }
+
     func say(_ text: String) {
+        goodNews = false
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { problem = text }
         problemTask?.cancel()
         problemTask = Task { [weak self] in

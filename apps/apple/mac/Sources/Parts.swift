@@ -1400,14 +1400,15 @@ struct GlassField: View {
     }
 }
 
-/// What went wrong, in a capsule of glass at the top; click to close it.
+/// What went wrong (or a word of good news), in a capsule of glass at the top; click to close it.
 struct Toast: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         if let problem = model.problem {
             HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(G.error)
+                Image(systemName: model.goodNews ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .foregroundStyle(model.goodNews ? G.text : G.error)
                 Text(problem).font(.bodyMedium).foregroundStyle(G.text).lineLimit(3)
             }
             .padding(.horizontal, 18).padding(.vertical, 12)

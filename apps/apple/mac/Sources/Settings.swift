@@ -401,7 +401,7 @@ struct MusicLibrarySettings: View {
 // ---------------------------------------------------------------- Profile
 
 /// The Profile tab: the servers and accounts, the themes (Glass in use, with the backdrop picked live), your name,
-/// and what this is.
+/// updates, and what this is.
 struct ProfileTab: View {
     @EnvironmentObject var model: AppModel
     @State private var name = ""
@@ -435,6 +435,9 @@ struct ProfileTab: View {
 
                 Text("Settings for films and shows, and for music, are on the Media and Music tabs (the gear by Refresh).")
                     .font(.bodySmall).foregroundStyle(G.dim)
+
+                SectionTitle("Updates")
+                UpdatesCard()
 
                 SectionTitle("About")
                 Text(aboutText).font(.bodySmall).foregroundStyle(G.dim)

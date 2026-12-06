@@ -29,6 +29,7 @@ struct ContentView: View {
                 .animation(.easeOut(duration: 0.3), value: model.accounts.isEmpty)
                 // Clear of the window's buttons at the top left, whether or not the title bar counts as safe area.
                 .padding(.top, max(0, 26 - g.safeAreaInsets.top))
+                UpdateBanner()
                 Toast()
             }
             .environment(\.pageWidth, g.size.width)

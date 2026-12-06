@@ -25,6 +25,7 @@ add_executable(firefin-mac MACOSX_BUNDLE
     Sources/ServerSetup.swift
     Sources/Video.swift
     Sources/Connect.swift
+    Sources/Updates.swift
 )
 target_compile_options(firefin-mac PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>"
@@ -35,5 +36,7 @@ target_link_libraries(firefin-mac PRIVATE "$<LINK_ONLY:firefin_core>" c++)
 set_target_properties(firefin-mac PROPERTIES
     OUTPUT_NAME Firefin
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION_PATCH}
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.andy.firefin
 )
