@@ -152,5 +152,14 @@ draw Glass only), the backdrop picker (tiles of glass, three across, each a live
 name under; the chosen one is the lens with a white tick), and your name. The DJ's voice and mood are in Music's Settings page,
 as on the phone.
 
+At the foot, after About, **Updates** ([updates.md](updates.md)) on a glass card: "Firefin 0.1.N" (body large), a
+line in dim body small saying how things stand (in the error colour when something failed), a thin glass bar with a
+white fill while a download runs, then the buttons: the white capsule for what there is to do (**Restart to update**,
+or **Download** where the app can't replace itself) and a glass capsule **Check for updates**; under them the
+**Update automatically** switch, and what's new in the version that's out (title small, then the notes in dim body
+small, 14 lines at most). When a version becomes ready in the background it's offered once, in a floating glass
+capsule at the top of the window: a down arrow, "Firefin 0.1.N is ready", the white **Restart to update** and a
+plain **Later**; it goes by itself after half a minute.
+
 Settings choices are a dropdown on the phone; the desktop apps use the glass menu. Season chips on a show's page are
 solid (white when chosen, surface high otherwise).

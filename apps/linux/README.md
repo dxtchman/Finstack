@@ -18,6 +18,13 @@ Needs Qt 6.4 or newer (Base, Declarative, Quick Controls, Quick Dialogs), FFmpeg
 `Firefin-x86_64.AppImage`: one file with its own Qt, FFmpeg and mpv that runs on any recent distribution (make it
 executable and open it).
 
+**Updates.** Run from the AppImage, Firefin updates itself ([docs/updates.md](../../docs/updates.md)): the core
+downloads the new `Firefin-x86_64.AppImage` and checks it against the release's checksums, the app copies it
+beside the one it runs from (`$APPIMAGE`), makes it executable and renames it over the old file in one step
+(`src/appimage_update.hpp`), and **Restart to update** in Profile starts it. That needs the AppImage's folder to be
+writable; otherwise, and for a build that isn't an AppImage, Profile's Updates card links to the release. A build
+configured without `-DFIREFIN_VERSION=0.1.<number>` is version 0.1.0, a development build that never updates itself.
+
 Firefin was called Finstack before. When Firefin has no data folder yet, its first start moves the old app's
 (`~/.local/share/Finstack/Finstack`: the database with the sign-in, and the sound files) to
 `~/.local/share/Firefin/Firefin`, and `~/.config/Finstack` to `~/.config/Firefin`. Quit the old app first.

@@ -14,13 +14,23 @@ Firefin is free and open source under the [Mozilla Public License 2.0](LICENSE).
 
 | Platform | Download |
 |---|---|
-| Android | [Download the latest Android APK](https://github.com/dxtchman/Firefin/releases/tag/android-preview) |
-| Linux | Download `Firefin-x86_64.AppImage` from the same [release page](https://github.com/dxtchman/Firefin/releases/tag/android-preview) |
-| macOS | Download `Firefin-mac.zip` from the same [release page](https://github.com/dxtchman/Firefin/releases/tag/android-preview) |
+| Android | [Download the latest Android APK](https://github.com/dxtchman/Firefin/releases/latest) (`Firefin-0.1.N.apk`) |
+| Linux | Download `Firefin-x86_64.AppImage` from the same [release page](https://github.com/dxtchman/Firefin/releases/latest) |
+| macOS | Download `Firefin-mac.zip` from the same [release page](https://github.com/dxtchman/Firefin/releases/latest) |
 
-On Android, open the release page, expand **Assets**, and tap the APK. Android may ask you to allow the install.
-The first Firefin install is separate from the older Finstack app. After that, open **Profile** and choose
-**Check for updates** to install newer Firefin builds from inside the app.
+You only do this once: **Firefin updates itself.** It looks for a new version every few hours, downloads it in the
+background and offers it when it's ready; **Profile → Updates** has **Check for updates**, what's new, and a switch
+to turn the automatic part off.
+
+- **Android:** open the release page on the phone, expand **Assets**, and tap the APK. Android may ask you to allow
+  the install. The first Firefin install is separate from the older Finstack app. The first update from inside the
+  app asks once more (allow installs from Firefin, and confirm); after that, updates install with one tap.
+- **Linux:** make the AppImage executable and open it. Keep it in a folder you can write to (`~/Applications`,
+  say): it replaces itself, and **Restart to update** starts the new one.
+- **macOS:** unzip, move Firefin to Applications, and the first time right-click it and choose **Open**.
+  **Restart to update** swaps the new version in.
+
+[More about updates](docs/updates.md): how they're checked, and what to do when Firefin can't update itself.
 
 ## What you can do today
 
@@ -100,5 +110,5 @@ On Fedora: `sudo dnf install cmake ninja-build gcc-c++ openssl-devel`.
 ### The Android app
 
 See [apps/android/README.md](apps/android/README.md) for Android details. To install on a phone, open
-[the android-preview release](https://github.com/dxtchman/Firefin/releases/tag/android-preview), open **Assets**,
-and tap the APK.
+[the latest release](https://github.com/dxtchman/Firefin/releases/latest), open **Assets**, and tap the APK; the
+app updates itself from then on.

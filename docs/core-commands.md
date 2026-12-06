@@ -26,7 +26,7 @@ Every platform talks to the core with `ff_core_call(core, "<command>", "<params 
 
 | Command | Params | Result |
 |---|---|---|
-| `core.info` | none | `version`, `platform`, `deviceName`, `deviceId`, `sqlite`, `schema`, `audioEngine`, `builtinHttp` |
+| `core.info` | none | `version` (the core's), `appVersion` (the app's: `clientVersion`, what updates compare), `platform`, `deviceName`, `deviceId`, `sqlite`, `schema`, `audioEngine`, `builtinHttp` |
 
 ## Servers and accounts
 
@@ -334,6 +334,51 @@ for; a socket that drops or goes quiet for three minutes is opened again after 2
 minute. Desktops open them over the built-in HTTP client; phones and other hosts pass theirs in with
 `ff_core_set_sockets` (Android: `SocketBridge`, over OkHttp).
 
+## Updates
+
+The apps update themselves from Firefin's releases on GitHub ([updates.md](updates.md)). The core asks what the
+newest release is, downloads this platform's file and checks it; putting it in place is the app's part.
+
+| Command | Params | Result |
+|---|---|---|
+| `app.update.start` | `selfUpdate` (whether this app can put a download in place itself), `why` (what to say when it can't) | The status, plus `updatedTo` (the version) the first time a newer version than last time runs: say "Updated". The app calls it once it's up; from then on, while `updates.auto` is on, the core checks every six hours (and now, when the last check is older) and downloads what it finds. Calling it again changes `selfUpdate` |
+| `app.update.check` | none | The status. Asks GitHub now (asked again within a minute, the same answer). `network` when GitHub can't be reached, `http` when it refuses (asked too often), `parse` when its answer can't be read |
+| `app.update.download` | `wait` (default false: answers at once and reports through the event) | The status. Downloads the update the last check found (checking first when there was none), on mobile data too. With `wait`, a failure is the command's error |
+| `app.update.status` | none | The status |
+| `app.update.offered` | none | The status. The app showed its offer of the newest version: `offer` stays false for it |
+| `app.update.discard` | `why` | The status, `failed` with `why`. The app couldn't use the download (it isn't what it should be): it's deleted, and that version isn't downloaded again by itself |
+
+The status (also the `app.update` event):
+
+- `state`: `idle`, `checking`, `downloading` (with `percent` 0–100 and `received` bytes), `ready` (with `file`, the
+  downloaded and checked file's path) or `failed` (with `error`, why).
+- `current` (this app's version), `latest` (the newest release's, "" before the first check), `available` (it's
+  newer than this app), `notes` (what's new, plain text), `size` (bytes), `asset` (this platform's file, "" when the
+  release has none), `page` (the release's page on GitHub), `checkedAt` (seconds since 1970).
+- `auto` (the setting), `development` (a build made by hand: nothing is offered), `selfUpdate` and `why` (as
+  `app.update.start` said), `offer` (show the offer now: an update is ready, or, where the app can't install it, is
+  out; true once a version).
+
+How it decides and what it fetches:
+
+- The release comes from `https://api.github.com/repos/dxtchman/Firefin/releases/latest`, asked without a sign-in
+  and with only `User-Agent: Firefin/<version>`. Versions are dotted numbers compared number by number (`0.1.10` is
+  newer than `0.1.9`); the tag's leading `v` is dropped. A draft, a pre-release or a tag that isn't a plain version
+  is never offered, nor anything that isn't newer than `clientVersion`. A version ending in `.0` (a build made by
+  hand) is a development build and is never offered anything.
+- The file is `Firefin-<version>.apk` on `android`, `Firefin-x86_64.AppImage` on `linux` and `Firefin-mac.zip` on
+  `macos`. It's only ever fetched over https from `github.com` or `*.githubusercontent.com`, through the app's
+  media reads (`ff_core_set_streams`), into `<dataDir>/updates/<version>/`. A part that's already there is carried
+  on from (a `Range` request); a server that sends the whole file anyway starts it again; a connection that drops
+  is picked up from where it stopped, a few times.
+- It's `ready` only when its SHA-256 is the one the release's `checksums.txt` lists (`<hash>  <file name>` a line).
+  A file that doesn't match is deleted (and fetched once more from the start when it had been carried on from an
+  earlier part); a release without `checksums.txt` is never downloaded.
+- By itself the phone downloads only off mobile data (`music.network` says which); one that's running stops when
+  the phone goes onto mobile data and carries on when it's back. `app.update.download` doesn't wait for Wi-Fi.
+- Downloads of other versions are deleted when a newer release is found, and a finished one once the app runs that
+  version. A `ready` download is checked against its hash again when the app starts.
+
 ## Diagnostics
 
 | Command | Params | Result |
@@ -356,6 +401,7 @@ Each event has a type and JSON data.
 | `video.error` | `itemId`, `message` | The video couldn't be played |
 | `connect.devices` | as `connect.devices` | The other devices changed: what they play, paused or playing, where they are, what they can do |
 | `connect.playVideo` | `accountId`, `itemId`, `startMs` | Another device asked this one to play a film or an episode: the app opens its player there |
+| `app.update` | as `app.update.status` | Something about updates changed: a check started or ended, a download's percent, an update ready (`offer` says whether to offer it), a failure |
 
 ## Themes
 
@@ -374,4 +420,7 @@ Each event has a type and JSON data.
 | `settings.set` | `key`, `value` (`null` deletes) | `key`, `value`. `ui.theme` must name a theme |
 
 Known keys: `ui.theme` (theme id), `device.id` (set by the core), `cache.home.<tab>` (the last home rows, set by
-the core), `music.settings` (the audio settings), `music.queue` (the saved queue, set by the core), `video.settings` (the playback settings).
+the core), `music.settings` (the audio settings), `music.queue` (the saved queue, set by the core), `video.settings` (the playback settings),
+`updates.auto` (true or false, default true: check for and download updates by itself). The core keeps its own notes
+under `updates.checkedAt`, `updates.release`, `updates.ready`, `updates.offered`, `updates.skipped` and
+`updates.ranVersion`.
