@@ -260,7 +260,8 @@ jobs:
           mkdir -p AppDir/usr/bin
           cp build/apps/linux/firefin AppDir/usr/bin/
           ./linuxdeploy --appdir AppDir --plugin qt --output appimage \
-            --desktop-file apps/linux/firefin.desktop --icon-file apps/linux/firefin.png
+            --desktop-file apps/linux/firefin.desktop \
+            --icon-file apps/linux/icons/hicolor/256x256/apps/firefin.png --icon-file apps/linux/icons/hicolor/512x512/apps/firefin.png
           [ -f Firefin-x86_64.AppImage ] || mv Firefin*.AppImage Firefin-x86_64.AppImage
           ls -la Firefin-x86_64.AppImage
 
@@ -318,11 +319,20 @@ jobs:
       - name: Build
         run: cmake --build build --target firefin-mac
 
-      # FFmpeg, mpv and OpenSSL go inside the app, then it's signed (ad hoc) so Apple Silicon runs it.
+      # The icon (Firefin.icns, every size macOS asks for, from AppIcon.png), FFmpeg, mpv and OpenSSL go inside the
+      # app, then it's signed (ad hoc) so Apple Silicon runs it.
       - name: Bundle
         run: |
           app=build/apps/apple/mac/Firefin.app
           rm -f "$app/Contents/MacOS/"*.d   # the Swift compiler's dependency list, not part of the app
+          icons="$RUNNER_TEMP/Firefin.iconset"
+          mkdir -p "$icons" "$app/Contents/Resources"
+          for s in 16 32 128 256 512; do
+            sips -z $s $s apps/apple/mac/AppIcon.png --out "$icons/icon_${s}x${s}.png" > /dev/null
+            sips -z $((s * 2)) $((s * 2)) apps/apple/mac/AppIcon.png --out "$icons/icon_${s}x${s}@2x.png" > /dev/null
+          done
+          iconutil -c icns "$icons" -o "$app/Contents/Resources/Firefin.icns"
+          ls -l "$app/Contents/Resources/Firefin.icns"
           dylibbundler -od -b -x "$app/Contents/MacOS/Firefin" -d "$app/Contents/Frameworks" -p @executable_path/../Frameworks/
           codesign --force --deep --sign - "$app"
           cd build/apps/apple/mac && ditto -c -k --keepParent Firefin.app Firefin-mac.zip

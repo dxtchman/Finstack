@@ -55,7 +55,10 @@ int main(int argc, char** argv) {
     app.setApplicationName("Firefin");
     app.setApplicationVersion(FIREFIN_DESKTOP_VERSION);
     QGuiApplication::setDesktopFileName("firefin");  // the menu entry (firefin.desktop) and its icon
-    app.setWindowIcon(QIcon::fromTheme("firefin", QIcon::fromTheme("multimedia-video-player")));
+    QIcon icon;
+    icon.addFile(QStringLiteral(":/icons/256x256/apps/firefin.png"));
+    icon.addFile(QStringLiteral(":/icons/512x512/apps/firefin.png"));
+    app.setWindowIcon(icon);
     QQuickStyle::setStyle("Basic");
     moveFromOldName();
 

@@ -40,5 +40,12 @@ set(_ff_desktop_name firefin)  # the build folder already has the QML module's F
 set_target_properties(firefin-desktop PROPERTIES
     OUTPUT_NAME ${_ff_desktop_name}
 )
+# The window's icon, carried inside the program (:/icons/256x256/apps/firefin.png, ...): the menu entry's art.
+qt_add_resources(firefin-desktop icons
+    PREFIX /icons
+    BASE icons/hicolor
+    FILES icons/hicolor/256x256/apps/firefin.png icons/hicolor/512x512/apps/firefin.png
+)
 install(TARGETS firefin-desktop RUNTIME DESTINATION bin)
 install(FILES firefin.desktop DESTINATION share/applications)
+install(DIRECTORY icons/hicolor DESTINATION share/icons)

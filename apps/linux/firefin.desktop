@@ -7,3 +7,4 @@ Exec=firefin
 Icon=firefin
 Terminal=false
 Categories=AudioVideo;Audio;Video;Player;
+StartupWMClass=Firefin
