@@ -319,6 +319,9 @@ Json Updates::start(bool selfUpdate, const std::string& why) {
         updated.swap(updatedTo_);
         ensureThread();
     }
+    // Said in the log, so a copy that never looks can be told from one that looks and finds nothing.
+    log::info(kTag, development_ ? "This is a development build (" + current_ + "), which doesn't look for updates"
+                                 : "Looking for updates from now on (this is " + current_ + (selfUpdate ? ", it can update itself)" : ")"));
     cv_.notify_all();
     Json j = status();
     if (!updated.empty()) j["updatedTo"] = updated;
@@ -393,7 +396,7 @@ Json Updates::check() {
         working_ = true;
     }
     try {
-        doCheck(true);
+        doCheck();
     } catch (...) {
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -519,9 +522,9 @@ void Updates::autoTurn() {
     bool failed = false;
     if (checkDue && mayTry) {
         try {
-            doCheck(false);
+            doCheck();
         } catch (const std::exception& e) {
-            log::info(kTag, std::string("Couldn't check for an update: ") + e.what());
+            log::warn(kTag, std::string("Couldn't check for an update: ") + e.what());
             failed = true;
         }
     }
@@ -549,7 +552,7 @@ void Updates::autoTurn() {
 
 // ---------------------------------------------------------------- asking GitHub
 
-void Updates::doCheck(bool manual) {
+void Updates::doCheck() {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         state_ = State::Checking;
@@ -607,8 +610,8 @@ void Updates::doCheck(bool manual) {
     } catch (const Error& e) {
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            // A download that's ready stays ready; a check by itself fails quietly.
-            state_ = !readyVersion_.empty() ? State::Ready : (manual ? State::Failed : State::Idle);
+            // A download that's ready stays ready; a check that failed, asked for or not, is shown with why.
+            state_ = !readyVersion_.empty() ? State::Ready : State::Failed;
             if (state_ == State::Failed) {
                 error_ = e.what();
                 failCode_ = e.code();
@@ -665,7 +668,7 @@ void Updates::doDownload(bool manual) {
     }
     if (!known && manual) {
         try {
-            doCheck(true);
+            doCheck();
         } catch (const Error& e) {
             fail(e.code(), e.what());
         }
@@ -776,12 +779,12 @@ void Updates::doDownload(bool manual) {
     } else {
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            // Shown when it was asked for; one made by itself tries again later without a word.
-            state_ = manual ? State::Failed : State::Idle;
-            error_ = manual ? error : std::string();
+            // Shown whether it was asked for or made by itself (which tries again later).
+            state_ = State::Failed;
+            error_ = error;
             failCode_ = code;
         }
-        log::info(kTag, "The update wasn't downloaded: " + error);
+        log::warn(kTag, "The update wasn't downloaded: " + error);
     }
     changed();
 }

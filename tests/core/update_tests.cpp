@@ -535,6 +535,18 @@ TEST_CASE("a release without checksums isn't installed") {
     }
 }
 
+TEST_CASE("by itself: a check that fails shows in the status, not nothing") {
+    Fixture f;
+    f.hub.offline = true;
+    f.ok("app.update.start", {{"selfUpdate", true}});
+    Json s = f.waitFor("failed");
+    CHECK(s["error"].get<std::string>().find("GitHub") != std::string::npos);
+    // Back online: a check works and clears it.
+    f.hub.offline = false;
+    CHECK(f.ok("app.update.check")["available"] == true);
+    CHECK(f.status()["state"] == "idle");
+}
+
 TEST_CASE("by itself: checked at start, downloaded, and the app is told it's ready") {
     Fixture f;
     Json started = f.ok("app.update.start", {{"selfUpdate", true}});

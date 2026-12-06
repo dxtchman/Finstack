@@ -71,7 +71,13 @@ final class UpdateModel: ObservableObject {
         started = true
         let (can, why) = Self.canReplace()
         Task {
-            guard let s = try? await Core.shared.obj("app.update.start", ["selfUpdate": can, "why": why]) else { return }
+            let s: JSON
+            do {
+                s = try await Core.shared.obj("app.update.start", ["selfUpdate": can, "why": why])
+            } catch {
+                AppModel.shared.tell("Couldn't start looking for updates: \(error.localizedDescription)")
+                return
+            }
             // The first start on a newer version: the update went in.
             if !s.s("updatedTo").isEmpty { AppModel.shared.tell("Updated to Firefin \(s.s("updatedTo"))") }
             show(s)

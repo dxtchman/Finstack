@@ -44,7 +44,7 @@ public:
     // Updates. The app can update itself when it runs from an AppImage whose folder it can write to.
     // startUpdates: tells the core the app is up (from then it checks GitHub by itself) and answers with
     // app.update.status, plus updatedTo the first time a newer version runs. Not while the window is only being
-    // tried out (FIREFIN_START_CHECK, FIREFIN_SCREENSHOT, FIREFIN_DEV): then nothing is asked of GitHub.
+    // tried out (FIREFIN_START_CHECK, FIREFIN_SCREENSHOT, FIREFIN_NO_UPDATES): then nothing is asked of GitHub.
     Q_INVOKABLE QVariant startUpdates();
     // Puts the downloaded AppImage (app.update's "file") in the running one's place, off the window's thread;
     // updateStaged answers.

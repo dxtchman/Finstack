@@ -98,9 +98,10 @@ void Bridge::keepAwake(bool on) {
 // ---------------------------------------------------------------- updates
 
 QVariant Bridge::startUpdates() {
-    // Only being tried out (CI's start check, a screenshot, the look's dev mode): nothing is asked of GitHub.
+    // Only being tried out (CI's start check, a screenshot, FIREFIN_NO_UPDATES): nothing is asked of GitHub. The
+    // look's dev mode (FIREFIN_DEV, a hidden window included) is a real run and does look.
     if (qEnvironmentVariableIsSet("FIREFIN_START_CHECK") || qEnvironmentVariableIsSet("FIREFIN_SCREENSHOT") ||
-        !qEnvironmentVariable("FIREFIN_DEV").isEmpty())
+        qEnvironmentVariableIsSet("FIREFIN_NO_UPDATES"))
         return callNow("app.update.status");
     bool self = false;
     QString why = QStringLiteral("This copy of Firefin can't replace itself");

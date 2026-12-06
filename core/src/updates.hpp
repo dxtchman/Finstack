@@ -75,7 +75,7 @@ private:
 
     void run();
     void autoTurn();
-    void doCheck(bool manual);
+    void doCheck();
     void doDownload(bool manual);
     Fetched fetch(const Release& r, const std::filesystem::path& part, bool manual, std::string& error,
                   ErrorCode& code);

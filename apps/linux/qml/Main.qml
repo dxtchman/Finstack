@@ -131,7 +131,7 @@ ApplicationWindow {
             return
         }
         var s = core.startUpdates ? core.startUpdates() : null
-        if (!s) return
+        if (!s) { say("Couldn't start looking for updates"); return }
         if (s.updatedTo) say("Updated to Firefin " + s.updatedTo)
         showUpdate(s)
     }

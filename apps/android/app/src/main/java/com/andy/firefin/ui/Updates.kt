@@ -90,6 +90,7 @@ class Updates(private val core: FirefinCore, private val scope: CoroutineScope, 
             val s = try {
                 core.obj("app.update.start", JSONObject().put("selfUpdate", !debug).put("why", UpdateInstaller.CANT_UPDATE_ITSELF))
             } catch (e: CoreException) {
+                say("Couldn't start looking for updates: ${e.message}")
                 return@launch
             }
             // The first start on a newer version: the update went in.
