@@ -442,6 +442,10 @@ void Core::registerMusicCommands() {
         st->worker = std::thread([this, st, makeSet, voice = ms.djVoice, mood = ms.djMood] {
             // Made again when the session moved on meanwhile (a switch, the DJ restarted).
             while (true) {
+                // Not straight away: the songs starting now come first (as Sonicwave waits before its spare set). 15 s;
+                // the tests' short retry delay shortens it too.
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(10, config_.retryDelayMs * 10));
+                while (!st->stopping && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 std::string accountId, playing;
                 dj::Session session;
                 uint64_t version = 0;
@@ -1412,8 +1416,10 @@ void Core::registerMusicCommands() {
                 st->switching = false;
             }
         } done{st};
+        const bool ahead = plan.has_value();
         if (!plan) plan = makeSet(accountId, session, true, playingId);
         if (!plan) throw Error(ErrorCode::NotFound, "The DJ couldn't find a different set to switch to");
+        log::info("music", "The DJ switches it up: " + plan->set.title + (ahead ? " (made ahead)" : ""));
         {
             std::lock_guard<std::mutex> g(st->m);
             if (st->version != version) return musicPlayer().state();  // turned off or restarted meanwhile

@@ -898,6 +898,8 @@ TEST_CASE("the DJ: Switch it up plays a different kind of set right away, and th
     std::set<std::string> heard{on["song"]["id"]};
     const int said = f.eventCount("music.dj.say");
     for (int i = 0; i < 3; i++) {
+        // Time for the next switch to be got ready in the background (the first one goes before it is).
+        if (i > 0) std::this_thread::sleep_for(std::chrono::milliseconds(500));
         Json s = f.ok("music.dj.switch");
         CHECK(s["dj"] == true);
         CHECK(s["playing"] == true);
