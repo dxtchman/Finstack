@@ -705,6 +705,57 @@ TEST_CASE("the DJ's voices from the PC: the list, a sample, lines kept on the ph
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("the DJ voice picker with Sidecar: last time's list at once, Sidecar's own samples, its fallback not kept") {
+    const std::string dir = (std::filesystem::temp_directory_path() / "finstack-djpicker").string();
+    std::filesystem::remove_all(dir);
+    {
+        fstest::FakeJellyfin server;
+        server.analyzer = true;
+        server.sidecar = true;
+        CoreConfig c;
+        c.dataDir = dir;
+        c.audioOutput = "null";
+        Core core(c);
+        core.setHttp(std::make_unique<fstest::Forward>(server));
+        Json found = core.call("server.discover", {{"address", "192.168.1.20"}})["result"];
+        const std::string accountId =
+            core.call("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["result"]["id"];
+        // Nothing kept yet: an empty list, without asking the PC.
+        Json before = core.call("music.dj.voices", {{"accountId", accountId}, {"cached", true}});
+        REQUIRE(before["ok"] == true);
+        CHECK(before["result"]["voices"].empty());
+        CHECK(before["result"]["cached"] == true);
+        REQUIRE(core.call("music.dj.voices", {{"accountId", accountId}})["ok"] == true);
+        Json kept = core.call("music.dj.voices", {{"accountId", accountId}, {"cached", true}})["result"];
+        REQUIRE(kept["voices"].size() == 1);
+        CHECK(kept["voices"][0]["id"] == "ava");
+        // Opening the picker loads the PC's voice.
+        CHECK(core.call("music.dj.warm", {{"accountId", accountId}})["result"]["ok"] == true);
+        CHECK(server.warmed == 1);
+        // A PC voice says Sidecar's line for the mood (made ahead there); the phone's voice keeps its own.
+        Json sample = core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}})["result"];
+        CHECK(sample["text"] == "Hi there, Ava here. Ready when you are.");
+        CHECK(server.lastSpoken == "Hi there, Ava here. Ready when you are.");
+        Json mine = core.call("music.dj.sample", {{"accountId", accountId}, {"voice", ""}, {"name", "Ava"}})["result"];
+        CHECK(mine["text"].get<std::string>().find("Let's get into it") != std::string::npos);
+        // A mood Sidecar has no line for falls back to the core's.
+        Json sad = core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "sad"}})["result"];
+        CHECK(sad["text"].get<std::string>().find("I hope they help") != std::string::npos);
+        // Said by Sidecar's fallback voice: played, but asked for again next time (the real voice may be back).
+        server.voiceFallback = true;
+        const int asked = server.spoken;
+        Json fb = core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "hype"}})["result"];
+        CHECK(std::filesystem::exists(fb["wav"].get<std::string>()));
+        core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "hype"}});
+        CHECK(server.spoken == asked + 2);
+        server.voiceFallback = false;
+        core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "hype"}});
+        core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "hype"}});
+        CHECK(server.spoken == asked + 3);
+    }
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("genres from MusicBrainz: an artist is listed only under what they really play") {
     MusicFixture f;
     REQUIRE(f.ok("music.sync", f.with({}))["songs"] == 630);

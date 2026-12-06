@@ -76,6 +76,7 @@ add_library(finstack_core STATIC
     src/radio.cpp
     src/media.cpp
     src/media_commands.cpp
+    src/dj_clips.cpp
     src/music_commands.cpp
     src/music_library.cpp
     src/music_player.cpp
