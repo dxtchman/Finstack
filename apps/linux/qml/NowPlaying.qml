@@ -404,7 +404,7 @@ Item {
                 GlassIcon { icon: "addCircle"; tip: "Add to a playlist"; onClicked: playlistPicker.pick([np.song.id]) }
                 GlassIcon {
                     icon: np.liked ? "favorite" : "favoriteBorder"
-                    iconColor: np.liked ? np.main : "white"
+                    on: np.liked
                     tip: np.liked ? "Liked" : "Like"
                     onClicked: {
                         var want = !np.liked
@@ -473,13 +473,21 @@ Item {
         Item {
             width: parent.width
             height: 100
-            IconButton {
+            Item {
                 anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                size: 48
-                iconSize: 28
-                icon: "shuffle"
-                color: np.m.shuffle ? np.main : Theme.alpha("white", 0.62)
-                onClicked: core.call("music.setShuffle", { on: !np.m.shuffle }, win.musicDone)
+                width: 48
+                height: 48
+                // On: a lens of bright glass behind it.
+                Rectangle { anchors.fill: parent; radius: 24; visible: !!np.m.shuffle; color: Qt.rgba(1, 1, 1, 0.20) }
+                Edge { anchors.fill: parent; radius: 24; strength: 1.2; visible: !!np.m.shuffle }
+                IconButton {
+                    anchors.fill: parent
+                    size: 48
+                    iconSize: 28
+                    icon: "shuffle"
+                    color: np.m.shuffle ? "white" : Theme.alpha("white", 0.62)
+                    onClicked: core.call("music.setShuffle", { on: !np.m.shuffle }, win.musicDone)
+                }
             }
             IconButton {
                 x: parent.width * 0.27 - width / 2
@@ -544,7 +552,9 @@ Item {
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                 width: 64
                 height: 58
-                Rectangle { anchors.fill: parent; radius: 14; color: Qt.rgba(1, 1, 1, repeatArea.containsMouse ? 0.08 : 0) }
+                readonly property bool lit: np.repeatMode !== "off" || np.radioOn
+                Rectangle { anchors.fill: parent; radius: height / 2; color: Qt.rgba(1, 1, 1, repeatButton.lit ? (repeatArea.containsMouse ? 0.25 : 0.20) : repeatArea.containsMouse ? 0.08 : 0) }
+                Edge { anchors.fill: parent; radius: height / 2; strength: 1.2; visible: repeatButton.lit }
                 Column {
                     anchors.centerIn: parent
                     spacing: 2
@@ -552,13 +562,14 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         name: np.repeatMode === "one" ? "repeatOne" : np.radioOn ? Theme.radioIcon(np.radioMode) : "repeat"
                         size: 28
-                        color: np.repeatMode !== "off" || np.radioOn ? np.main : Theme.alpha("white", 0.62)
+                        color: repeatButton.lit ? "white" : Theme.alpha("white", 0.62)
                     }
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: np.repeatMode === "one" ? "repeat 1" : np.repeatMode === "all" ? "repeat" : np.radioOn ? (Theme.radioModes.filter(function(r) { return r[0] === np.radioMode })[0] || ["", "radio"])[1] : "hold"
-                        color: Theme.alpha("white", 0.62)
+                        color: repeatButton.lit ? "white" : Theme.alpha("white", 0.62)
                         font.pixelSize: Theme.labelSmall
+                        font.weight: repeatButton.lit ? Font.DemiBold : Font.Normal
                     }
                 }
                 MouseArea {
@@ -588,17 +599,17 @@ Item {
                 anchors.centerIn: parent
                 spacing: Math.max(0, (parent.width - 16 - 6 * 66) / 5)
                 NowTool { icon: "quote"; label: "Lyrics"; on: np.showLyrics; color: np.main; enabled: np.lyrics.length > 0; onClicked: np.showLyrics = !np.showLyrics }
-                NowTool { icon: "equalizer"; label: "Sound"; color: np.main; onClicked: win.open("settings", { which: "music" }) }
+                NowTool { icon: "equalizer"; label: "Sound"; on: !!(win.musicSettings.sound && win.musicSettings.sound.eq && win.musicSettings.sound.eq.on); color: np.main; onClicked: win.open("settings", { which: "music" }) }
                 NowTool {
                     icon: "timer"
-                    label: !np.m.sleep ? "Sleep" : np.m.sleep.endOfSong ? "End" : Theme.time(np.m.sleep.leftMs)
+                    label: !np.m.sleep ? "Sleep" : np.m.sleep.endOfSong ? "End" : np.m.sleep.leftMs >= 60000 ? Math.ceil(np.m.sleep.leftMs / 60000) + " min" : Theme.time(np.m.sleep.leftMs)
                     on: !!np.m.sleep
                     color: np.main
                     onClicked: sleepDialog.open()
                 }
                 NowTool {
                     icon: "speed"
-                    label: Math.abs((np.m.speed || 1) - 1) > 0.001 ? Number(np.m.speed).toFixed(2).replace(/0$/, "") + "×" : "Speed"
+                    label: Math.abs((np.m.speed || 1) - 1) > 0.001 ? Number(np.m.speed).toFixed(2).replace(/\.?0+$/, "") + "×" : "Speed"
                     on: Math.abs((np.m.speed || 1) - 1) > 0.001 || Math.abs((np.m.pitch || 1) - 1) > 0.001
                     color: np.main
                     onClicked: speedDialog.open()

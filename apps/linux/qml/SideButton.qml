@@ -19,16 +19,17 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: 50
             height: 50
-            Rectangle { anchors.fill: parent; radius: 25; color: Qt.rgba(1, 1, 1, press.containsMouse ? 0.14 : 0.08) }
-            Edge { anchors.fill: parent; radius: 25 }
-            Icon { anchors.centerIn: parent; name: b.icon; size: 26; color: b.on ? b.color : "white" }
+            // On: bright glass with a strong edge, the icon full white.
+            Rectangle { anchors.fill: parent; radius: 25; color: Qt.rgba(1, 1, 1, b.on ? (press.containsMouse ? 0.30 : 0.24) : press.containsMouse ? 0.14 : 0.08) }
+            Edge { anchors.fill: parent; radius: 25; strength: b.on ? 1.5 : 1 }
+            Icon { anchors.centerIn: parent; name: b.icon; size: 26; color: b.on ? "white" : Qt.rgba(1, 1, 1, 0.82) }
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: b.label
-            color: b.on ? b.color : Qt.rgba(1, 1, 1, 0.75)
+            color: b.on ? "white" : Qt.rgba(1, 1, 1, 0.62)
             font.pixelSize: Theme.labelMedium
-            font.weight: Font.Medium
+            font.weight: b.on ? Font.DemiBold : Font.Medium
         }
     }
     Press {
