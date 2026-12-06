@@ -23,7 +23,7 @@ Item {
     property var colors: []
     // The song's own colours (Sonicwave's song gradient: music.palette "song") for the waveform and the rings.
     property var songColors: []
-    readonly property var palette: songColors.length >= 3 ? songColors : [main, second, third]
+    readonly property var tones: songColors.length >= 3 ? songColors : [main, second, third]
     property var lyrics: []
     property bool timed: false
     property string lyricsSource: ""
@@ -271,7 +271,7 @@ Item {
             disc: np.disc
             pulse: np.pulse
             speed: np.m.speed || 1
-            palette: np.palette
+            tones: np.tones
             levels: np.levels
             bass: np.bass
             frame: np.vizFrame
@@ -430,7 +430,7 @@ Item {
                 moving: !!np.m.playing
                 from: np.blending ? np.prevBars : null
                 morph: np.blending ? (np.blend.progress || 0) : 1
-                palette: np.palette
+                tones: np.tones
                 levels: np.levels
                 bass: np.bass
                 frame: np.vizFrame
@@ -452,12 +452,12 @@ Item {
             visible: !np.live
             width: parent.width
             height: 22
-            Text { text: Theme.time(np.shown); color: np.seeking ? np.palette[0] : Theme.alpha("white", 0.62); font.pixelSize: Theme.labelLarge; font.weight: np.seeking ? Font.Bold : Font.Medium }
+            Text { text: Theme.time(np.shown); color: np.seeking ? np.tones[0] : Theme.alpha("white", 0.62); font.pixelSize: Theme.labelLarge; font.weight: np.seeking ? Font.Bold : Font.Medium }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 visible: np.blending && (np.blend.progress || 0) < 1
                 text: np.blendLabel(np.blend)
-                color: Theme.alpha(np.palette[0], Math.max(0.3, Math.min(1, 1 - Math.pow(np.blending ? (np.blend.progress || 0) : 1, 2))))
+                color: Theme.alpha(np.tones[0], Math.max(0.3, Math.min(1, 1 - Math.pow(np.blending ? (np.blend.progress || 0) : 1, 2))))
                 font.pixelSize: Theme.labelMedium
                 font.weight: Font.DemiBold
             }
@@ -491,7 +491,7 @@ Item {
                 height: 120
                 visible: np.pulse && !!np.m.playing
                 button: 80
-                palette: np.palette
+                tones: np.tones
                 levels: np.levels
                 bass: np.bass
                 frame: np.vizFrame

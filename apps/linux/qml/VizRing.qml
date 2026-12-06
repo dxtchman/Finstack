@@ -8,14 +8,14 @@ Canvas {
     property real side: 100
     property bool round: true
     property real corner: 18
-    property var palette: [Theme.accent]
+    property var tones: [Theme.accent]
     property var levels: []
     property real bass: 0
     property int frame: 0
     onFrameChanged: requestPaint()
     onRoundChanged: requestPaint()
     onSideChanged: requestPaint()
-    onPaletteChanged: requestPaint()
+    onTonesChanged: requestPaint()
 
     // The colours there and back, for something that goes all the way round.
     function loopOf(p) {
@@ -36,8 +36,8 @@ Canvas {
     onPaint: {
         var c = getContext("2d")
         c.reset()
-        if (side < 20 || !palette.length) return
-        var loop = loopOf(palette)
+        if (side < 20 || !tones.length) return
+        var loop = loopOf(tones)
         var cx = width / 2, cy = height / 2
         var bands = 24
         // The glow, the song's colours running round it, swelling with the bass.

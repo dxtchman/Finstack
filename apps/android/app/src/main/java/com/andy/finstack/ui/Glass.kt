@@ -387,7 +387,8 @@ fun GlassMenu(onDismiss: () -> Unit, alignment: Alignment, modifier: Modifier = 
     val grow by animateFloatAsState(if (shown) 1f else 0.85f,
         spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow), label = "menu")
     val fade by animateFloatAsState(if (shown) 1f else 0f, label = "menu fade")
-    val shape = RoundedCornerShape(26.dp)
+    // Glass: soft round corners; other themes their own (Cinema's nearly square).
+    val shape = RoundedCornerShape(if (theme.glass) 26.dp else theme.cardRadius.coerceAtMost(26f).dp)
     val none = remember { MutableInteractionSource() }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f * fade))
         .clickable(interactionSource = none, indication = null, onClick = onDismiss)) {
@@ -434,7 +435,7 @@ fun GlassMenuHost(model: AppModel) {
     LaunchedEffect(request) { shown = true }
     val grow by animateFloatAsState(if (shown) 1f else 0.85f, spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow), label = "menu")
     val fade by animateFloatAsState(if (shown) 1f else 0f, label = "menu fade")
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(if (theme.glass) 26.dp else theme.cardRadius.coerceAtMost(26f).dp)
     val none = remember { MutableInteractionSource() }
     val close = { model.menu = null }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f * fade))

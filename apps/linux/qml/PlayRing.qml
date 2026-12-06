@@ -6,7 +6,7 @@ import QtQuick
 Canvas {
     id: ring
     property real button: 80
-    property var palette: [Theme.accent]
+    property var tones: [Theme.accent]
     property var levels: []
     property real bass: 0
     property int frame: 0
@@ -16,15 +16,15 @@ Canvas {
     onPaint: {
         var c = getContext("2d")
         c.reset()
-        if (!palette.length) return
+        if (!tones.length) return
         var t = (Date.now() / 1000) % 1000
         var low = bass
         var mid = (lv(4) + lv(5) + lv(6) + lv(7) + lv(8)) / 5
         var high = (lv(12) + lv(14) + lv(16) + lv(18)) / 4
         var cx = width / 2, cy = height / 2
         var base = button / 2 * (1 + 0.05 * low)
-        var loop = palette.slice()
-        for (var p = palette.length - 2; p >= 0; p--) loop.push(palette[p])
+        var loop = tones.slice()
+        for (var p = tones.length - 2; p >= 0; p--) loop.push(tones[p])
         if (loop.length === 1) loop.push(loop[0])
         var sweep = c.createConicalGradient(cx, cy, 0)
         for (var s = 0; s < loop.length; s++) sweep.addColorStop(1 - s / (loop.length - 1), loop[s])

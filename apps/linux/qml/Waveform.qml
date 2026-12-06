@@ -14,7 +14,7 @@ Canvas {
     property bool moving: false
     property var from: null
     property real morph: 1
-    property var palette: [Theme.accent]
+    property var tones: [Theme.accent]
     property var levels: []
     property real bass: 0
     property int frame: 0
@@ -40,11 +40,11 @@ Canvas {
     onFractionChanged: requestPaint()
     onPlayedFracChanged: requestPaint()
     onMorphChanged: requestPaint()
-    onPaletteChanged: requestPaint()
+    onTonesChanged: requestPaint()
     onWidthChanged: requestPaint()
 
     function along(f) {
-        var p = palette
+        var p = tones
         if (p.length === 1) return p[0]
         var x = Math.max(0, Math.min(1, f)) * (p.length - 1), i = Math.min(p.length - 2, Math.floor(x)), t = x - i
         var a = p[i], b = p[i + 1]
@@ -61,9 +61,9 @@ Canvas {
         var mid = height / 2
         var white = Qt.rgba(1, 1, 1, 1)
         var played = c.createLinearGradient(0, 0, width, 0)
-        for (var s = 0; s < palette.length; s++) played.addColorStop(palette.length === 1 ? s : s / (palette.length - 1), palette[s])
-        if (palette.length === 1) played.addColorStop(1, palette[0])
-        var c2 = palette[palette.length - 1]
+        for (var s = 0; s < tones.length; s++) played.addColorStop(tones.length === 1 ? s : s / (tones.length - 1), tones[s])
+        if (tones.length === 1) played.addColorStop(1, tones[0])
+        var c2 = tones[tones.length - 1]
         var dragging = playedFrac >= 0
         var bands = 24
         // Blend: the old waveform moves out to the left while the new one slides in behind it.

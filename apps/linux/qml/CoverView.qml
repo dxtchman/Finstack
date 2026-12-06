@@ -11,7 +11,7 @@ Item {
     property bool disc: true
     property bool pulse: true
     property real speed: 1
-    property var palette: [Theme.accent]
+    property var tones: [Theme.accent]
     property var levels: []
     property real bass: 0
     property int frame: 0
@@ -28,7 +28,7 @@ Item {
         side: cv.side
         round: cv.disc
         corner: cv.corner
-        palette: cv.palette
+        tones: cv.tones
         levels: cv.levels
         bass: cv.bass
         frame: cv.frame
