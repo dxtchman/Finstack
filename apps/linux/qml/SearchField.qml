@@ -38,7 +38,6 @@ Item {
         rightPadding: 0
         verticalAlignment: TextInput.AlignVCenter
         onAccepted: sf.accepted()
-        Keys.onEscapePressed: function(e) { if (input.text !== "") { input.text = ""; e.accepted = true } else e.accepted = false }
     }
     Item {
         id: clearButton

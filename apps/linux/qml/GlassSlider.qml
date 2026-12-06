@@ -10,6 +10,7 @@ Item {
     property real value: 0
     property real stepSize: 0
     property color accent: Theme.accent
+    property bool wheelChanges: false  // the wheel moves it (volume); elsewhere the wheel scrolls the page
     readonly property bool held: area.pressed
     property real dragged: value
     readonly property real shown: held ? dragged : value
@@ -74,6 +75,7 @@ Item {
         onPositionChanged: function(m) { if (pressed) { s.dragged = s.valueAt(m.x); s.moved(s.dragged) } }
         onReleased: s.released(s.dragged)
         onWheel: function(w) {
+            if (!s.wheelChanges) { w.accepted = false; return }
             var step = s.stepSize > 0 ? s.stepSize : (s.to - s.from) / 50
             var v = Math.max(s.from, Math.min(s.to, s.value + (w.angleDelta.y > 0 ? step : -step)))
             s.dragged = v

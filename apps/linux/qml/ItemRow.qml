@@ -17,7 +17,8 @@ Column {
     visible: items && items.length > 0
 
     Text {
-        leftPadding: 20
+        leftPadding: 16
+        rightPadding: 16
         topPadding: 20
         bottomPadding: 10
         width: parent.width

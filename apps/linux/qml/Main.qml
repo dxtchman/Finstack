@@ -290,11 +290,14 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        // Working on the look (off the screen): nothing is ever heard, whatever gets clicked.
+        if (dev.hidden) core.callNow("music.settings.set", { volume: 0 })
         var b = core.callNow("settings.get", { key: "ui.backdrop", default: "jellyfin" })
         if (b) Theme.backdrop = b
         if (dev.backdrop) Theme.backdrop = dev.backdrop
         refresh()
     }
+    onCurrentTabChanged: barCompact = false
     onAccountsChanged: if (accounts.length === 0) { pageStack.forEach(function(p) { p.destroy() }); pageStack = [] }
     // The start options' page, once there's something to show.
     property bool devPageOpened: false
@@ -334,6 +337,32 @@ ApplicationWindow {
                          hasNext: true, volume: 0.8, repeat: "off", shuffle: false, format: "FLAC 16-bit 44.1 kHz", speed: 1, pitch: 1 }
             music = devMusic
         })
+    }
+    // {"clicks": [[x, y, ms], ...]}: clicks at those points, one after the other, to try things out.
+    property int devClick: 0
+    function clickAt(item, x, y) {
+        var best = null
+        var walk = function(it) {
+            if (!it.visible || it.opacity <= 0) return
+            var p = it.mapFromItem(win.contentItem, x, y)
+            var inside = p.x >= 0 && p.y >= 0 && p.x < it.width && p.y < it.height
+            if (inside && it.enabled && typeof it.clicked === "function" && it.hasOwnProperty("pressed")) best = it
+            var kids = it.children
+            for (var i = 0; i < kids.length; i++) walk(kids[i])
+        }
+        walk(item)
+        if (best) best.clicked(null)
+        return best
+    }
+    Timer {
+        running: !!win.dev.clicks && win.librariesLoaded && win.devClick < win.dev.clicks.length
+        interval: win.dev.clicks && win.devClick < win.dev.clicks.length ? (win.dev.clicks[win.devClick][2] || 1500) : 1000
+        onTriggered: {
+            var c = win.dev.clicks[win.devClick]
+            var hit = win.clickAt(win.contentItem, c[0], c[1])
+            console.warn("click", c[0], c[1], hit ? "hit" : "missed")
+            win.devClick++
+        }
     }
     // {"dialog": true}: the playlist picker, open.
     Timer { running: !!win.dev.dialog && win.librariesLoaded; interval: 2500; onTriggered: playlistPicker.pick([]) }

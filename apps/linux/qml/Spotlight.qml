@@ -31,6 +31,7 @@ Column {
             preferredHighlightBegin: 16
             preferredHighlightEnd: 16 + spot.cardW
             highlightMoveDuration: 650
+            cacheBuffer: Math.max(0, spot.cardW * 2)   // the next slides' pictures load ahead
             delegate: Item {
                 id: slide
                 width: spot.cardW

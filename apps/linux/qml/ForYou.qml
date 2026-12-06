@@ -76,30 +76,18 @@ Flickable {
                 height: djCol.height + 32
                 radius: Theme.cardRadius
                 hovered: djPress.containsMouse
-                Row {
+                Column {
+                    id: djCol
                     x: 16
+                    width: dj.width - 32
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 14
-                    Rectangle {
-                        width: 44
-                        height: 44
-                        radius: 22
-                        color: fy.djOn ? Theme.accent : Qt.rgba(1, 1, 1, 0.1)
-                        anchors.verticalCenter: parent.verticalCenter
-                        Icon { anchors.centerIn: parent; name: "sonic"; size: 24; color: fy.djOn ? Theme.accentInk : Theme.text }
-                    }
-                    Column {
-                        id: djCol
-                        width: dj.width - 100
-                        anchors.verticalCenter: parent.verticalCenter
-                        Text { text: fy.djOn ? "DJ is on" : "DJ"; color: Theme.text; font.pixelSize: Theme.titleMedium; font.weight: Font.DemiBold }
-                        Text {
-                            width: parent.width
-                            text: fy.djOn ? "Click to stop the DJ" : "A set for right now, blended on the beat, with someone talking you through it"
-                            color: Theme.dim
-                            font.pixelSize: Theme.bodySmall
-                            wrapMode: Text.WordWrap
-                        }
+                    Text { text: fy.djOn ? "DJ is on" : "DJ"; color: Theme.text; font.pixelSize: Theme.titleMedium; font.weight: Font.DemiBold }
+                    Text {
+                        width: parent.width
+                        text: fy.djOn ? "Click to stop the DJ" : "A set for right now, blended on the beat, with someone talking you through it"
+                        color: Theme.dim
+                        font.pixelSize: Theme.bodySmall
+                        wrapMode: Text.WordWrap
                     }
                 }
                 Press { id: djPress; hoverScale: 1; pressScale: 0.98; onClicked: core.call("music.dj", { accountId: win.musicAccount, on: !fy.djOn }, win.musicDone) }

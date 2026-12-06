@@ -22,9 +22,10 @@ Item {
         var w = 0
         for (var i = 0; i < list.length; i++) {
             metrics.text = list[i].text
-            w = Math.max(w, metrics.width + 36 + (list[i].icon ? 36 : 0) + (list[i].chosen ? 30 : 0))
+            metrics.font.weight = list[i].chosen ? Font.DemiBold : Font.Normal
+            w = Math.max(w, Math.ceil(metrics.width) + (list[i].icon ? 54 : 18) + 22 + (list[i].chosen ? 30 : 0))
         }
-        wanted = Math.max(210, Math.min(300, w))
+        wanted = Math.max(210, Math.min(320, w))
         isOpen = true
     }
     function close() { isOpen = false }
@@ -82,7 +83,7 @@ Item {
                         size: 22
                     }
                     Text {
-                        anchors { left: modelData.icon ? icon.right : parent.left; leftMargin: modelData.icon ? 14 : 18; right: tick.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                        anchors { left: modelData.icon ? icon.right : parent.left; leftMargin: modelData.icon ? 14 : 18; right: tick.visible ? tick.left : parent.right; rightMargin: tick.visible ? 8 : 18; verticalCenter: parent.verticalCenter }
                         text: modelData.text
                         color: Theme.text
                         font.pixelSize: Theme.bodyLarge

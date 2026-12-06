@@ -20,7 +20,6 @@ Item {
     Row {
         id: row
         anchors.centerIn: parent
-        anchors.horizontalCenterOffset: fc.selected ? 0 : 0
         spacing: 6
         Icon { visible: fc.selected; name: "check"; size: 18; color: Theme.accentInk; anchors.verticalCenter: parent.verticalCenter }
         Text {

@@ -516,6 +516,7 @@ Item {
                 to: 1
                 value: np.m.volume !== undefined ? np.m.volume : 1
                 accent: "white"
+                wheelChanges: true
                 onMoved: function(v) { core.call("music.settings.set", { volume: v }, function() {}) }
                 onReleased: function(v) { core.call("music.settings.set", { volume: v }, function(ok, r) { if (ok) win.musicSettings = r }) }
             }
