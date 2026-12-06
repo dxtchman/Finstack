@@ -15,7 +15,9 @@
     "onPlayButton": "#000000",
     "error": "#FF6B6B"
   },
-  "gradients": {},
+  "gradients": {
+    "dj": { "colors": ["#A31F1F", "#2B0B0B"], "stops": [0, 1] }
+  },
   "typography": { "headingWeight": 800, "headingTracking": -0.5 },
   "shape": { "cardRadius": 4, "buttonRadius": 4, "barRadius": 0 },
   "layout": { "hero": "fullBleed", "nav": "topBar", "bar": "solid", "landscapeRows": true, "titlesOnCards": true },

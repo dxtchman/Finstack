@@ -1105,7 +1105,92 @@ void MusicLibrary::block(const std::string& accountId, const std::string& kind, 
 }
 
 void MusicLibrary::unblock(const std::string& accountId, const std::string& kind, const std::string& id) {
+    if (kind != "song" && kind != "artist" && kind != "skips")
+        throw Error(ErrorCode::InvalidArgument, "Unblock a song or an artist, or let a skipped song back in");
     db_.run("DELETE FROM music_blocked WHERE account_id = ? AND kind = ? AND id = ?", {accountId, kind, id});
+    // Remembered, so the other devices let it back in too (and "skips": the skips before now don't count).
+    db_.run("INSERT OR REPLACE INTO music_unblocked (account_id, kind, id, at) VALUES (?, ?, ?, ?)",
+            {accountId, kind, id, static_cast<int64_t>(nowSeconds())});
+}
+
+// ---------------------------------------------------------------- the taste across devices
+
+Json MusicLibrary::tasteExport(const std::string& accountId, const std::string& deviceName) {
+    // The newest listens heard here (two years at most), songs as numbers into a list, times as steps from the last.
+    std::vector<Database::Row> rows = db_.query(
+        "SELECT song_id, at, played_ms, duration_ms, skipped FROM music_listens WHERE account_id = ? AND device = '' "
+        "AND at > ? ORDER BY at DESC LIMIT 3000",
+        {accountId, static_cast<int64_t>(nowSeconds() - 2 * 365 * 86400LL)});
+    std::reverse(rows.begin(), rows.end());
+    Json songs = Json::array(), listens = Json::array();
+    std::unordered_map<std::string, int> index;
+    long long last = 0;
+    for (const auto& r : rows) {
+        const std::string id = text(r, 0);
+        auto it = index.find(id);
+        if (it == index.end()) {
+            it = index.emplace(id, static_cast<int>(songs.size())).first;
+            songs.push_back(id);
+        }
+        const long long at = integer(r, 1);
+        listens.push_back(Json::array({it->second, at - last, (integer(r, 2) + 500) / 1000, (integer(r, 3) + 500) / 1000, integer(r, 4)}));
+        last = at;
+    }
+    Json blocks = Json::array(), unblocks = Json::array();
+    for (const auto& r : db_.query("SELECT kind, id, name, at FROM music_blocked WHERE account_id = ?", {accountId}))
+        blocks.push_back(Json::array({text(r, 0), text(r, 1), text(r, 2), integer(r, 3)}));
+    for (const auto& r : db_.query("SELECT kind, id, at FROM music_unblocked WHERE account_id = ?", {accountId}))
+        unblocks.push_back(Json::array({text(r, 0), text(r, 1), integer(r, 2)}));
+    return Json{{"v", 1}, {"device", deviceName}, {"songs", songs}, {"listens", listens}, {"blocks", blocks}, {"unblocks", unblocks}};
+}
+
+int MusicLibrary::tasteImport(const std::string& accountId, const std::string& deviceId, const Json& payload) {
+    if (!payload.is_object() || payload.value("v", 0) != 1 || deviceId.empty()) return 0;
+    int added = 0;
+    db_.transaction([&] {
+        const Json songs = payload.value("songs", Json::array());
+        long long at = 0;
+        for (const auto& l : payload.value("listens", Json::array())) {
+            if (!l.is_array() || l.size() < 5 || !l[0].is_number_integer()) continue;
+            const auto i = l[0].get<int64_t>();
+            at += l[1].is_number() ? l[1].get<long long>() : 0;
+            if (i < 0 || static_cast<size_t>(i) >= songs.size() || !songs[static_cast<size_t>(i)].is_string()) continue;
+            const std::string id = songs[static_cast<size_t>(i)].get<std::string>();
+            const int64_t played = (l[2].is_number() ? l[2].get<int64_t>() : 0) * 1000;
+            const int64_t duration = (l[3].is_number() ? l[3].get<int64_t>() : 0) * 1000;
+            const int64_t skipped = l[4].is_number() && l[4].get<int64_t>() != 0 ? 1 : 0;
+            added += db_.run("INSERT INTO music_listens (account_id, song_id, at, played_ms, duration_ms, skipped, device) "
+                             "SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM music_listens WHERE account_id = ? "
+                             "AND song_id = ? AND at = ? AND device = ?)",
+                             {accountId, id, static_cast<int64_t>(at), played, duration, skipped, deviceId, accountId, id,
+                              static_cast<int64_t>(at), deviceId});
+        }
+        // Blocks and unblocks: the latest of the two wins, wherever it was done.
+        const auto unblockedAt = [&](const std::string& kind, const std::string& id) {
+            const auto rows = db_.query("SELECT at FROM music_unblocked WHERE account_id = ? AND kind = ? AND id = ?", {accountId, kind, id});
+            return rows.empty() ? -1LL : integer(rows[0], 0);
+        };
+        for (const auto& u : payload.value("unblocks", Json::array())) {
+            if (!u.is_array() || u.size() < 3 || !u[0].is_string() || !u[1].is_string() || !u[2].is_number()) continue;
+            const std::string kind = u[0], id = u[1];
+            const long long when = u[2].get<long long>();
+            if (when <= unblockedAt(kind, id)) continue;
+            db_.run("INSERT OR REPLACE INTO music_unblocked (account_id, kind, id, at) VALUES (?, ?, ?, ?)",
+                    {accountId, kind, id, static_cast<int64_t>(when)});
+            db_.run("DELETE FROM music_blocked WHERE account_id = ? AND kind = ? AND id = ? AND at <= ?",
+                    {accountId, kind, id, static_cast<int64_t>(when)});
+        }
+        for (const auto& b : payload.value("blocks", Json::array())) {
+            if (!b.is_array() || b.size() < 4 || !b[0].is_string() || !b[1].is_string() || !b[3].is_number()) continue;
+            const std::string kind = b[0], id = b[1];
+            if (kind != "song" && kind != "artist") continue;
+            const long long when = b[3].get<long long>();
+            if (when <= unblockedAt(kind, id)) continue;
+            db_.run("INSERT OR IGNORE INTO music_blocked (account_id, kind, id, name, at) VALUES (?, ?, ?, ?, ?)",
+                    {accountId, kind, id, b[2].is_string() ? b[2].get<std::string>() : std::string(), static_cast<int64_t>(when)});
+        }
+    });
+    return added;
 }
 
 Json MusicLibrary::blocked(const std::string& accountId) {
@@ -1119,9 +1204,23 @@ Json MusicLibrary::blocked(const std::string& accountId) {
 // ---------------------------------------------------------------- For You
 
 void MusicLibrary::mixInputs(const std::string& accountId, mixes::Inputs& out) {
+    // Your playlists: which songs, and how many playlists each is in.
+    std::unordered_map<std::string, int> inPlaylists;
+    {
+        std::string current;
+        for (const auto& r : db_.query("SELECT playlist_id, song_id FROM music_playlist_songs WHERE account_id = ? "
+                                       "ORDER BY playlist_id, position",
+                                       {accountId})) {
+            if (out.playlists.empty() || text(r, 0) != current) out.playlists.emplace_back(), current = text(r, 0);
+            out.playlists.back().push_back(text(r, 1));
+        }
+        for (const auto& pl : out.playlists)
+            for (const auto& id : std::set<std::string>(pl.begin(), pl.end())) inPlaylists[id]++;
+    }
     for (const auto& r : db_.query(
              "SELECT s.id, s.name, s.artist, s.album_id, s.genres, s.date_created, s.favorite, s.play_count, "
-             "COALESCE(a.year, 0), an.json, s.families FROM music_songs s LEFT JOIN music_albums a ON a.account_id = s.account_id "
+             "COALESCE(a.year, 0), an.json, s.families, s.album, s.runtime_ms, COALESCE(a.favorite, 0) FROM music_songs s "
+             "LEFT JOIN music_albums a ON a.account_id = s.account_id "
              "AND a.id = s.album_id LEFT JOIN music_analysis an ON an.account_id = s.account_id AND an.song_id = s.id "
              "WHERE s.account_id = ?",
              {accountId})) {
@@ -1131,6 +1230,17 @@ void MusicLibrary::mixInputs(const std::string& accountId, mixes::Inputs& out) {
         const std::string artists = text(r, 2);
         m.artist = artists.substr(0, artists.find(", "));
         m.artistKey = mixes::artistKeyOf(m.artist);
+        // The other credited artists ("A, B, C").
+        for (size_t at = artists.find(", "); at != std::string::npos;) {
+            const size_t next = artists.find(", ", at + 2);
+            const std::string other = mixes::artistKeyOf(artists.substr(at + 2, next == std::string::npos ? std::string::npos : next - at - 2));
+            if (!other.empty() && other != m.artistKey) m.withArtists.push_back(other);
+            at = next;
+        }
+        m.album = text(r, 11);
+        m.durationMs = integer(r, 12);
+        m.albumFavorite = integer(r, 13) != 0;
+        if (auto it = inPlaylists.find(m.id); it != inPlaylists.end()) m.playlists = it->second;
         m.pickKey = taste_picker::normName(m.artist);
         m.albumId = text(r, 3);
         m.genres = mixes::genresOf(text(r, 4));
@@ -1149,10 +1259,19 @@ void MusicLibrary::mixInputs(const std::string& accountId, mixes::Inputs& out) {
         m.families = genres::splitTags(text(r, 10));
         out.songs.push_back(std::move(m));
     }
-    for (const auto& r : db_.query("SELECT song_id, at, played_ms, duration_ms, skipped FROM music_listens WHERE "
+    for (const auto& r : db_.query("SELECT song_id, at, played_ms, duration_ms, skipped, device FROM music_listens WHERE "
                                    "account_id = ? ORDER BY at",
                                    {accountId}))
-        out.listens.push_back(mixes::Listen{text(r, 0), integer(r, 1), integer(r, 2), integer(r, 3), integer(r, 4) != 0});
+        out.listens.push_back(mixes::Listen{text(r, 0), integer(r, 1), integer(r, 2), integer(r, 3), integer(r, 4) != 0, text(r, 5)});
+    for (const auto& r : db_.query("SELECT name, id, favorite, json FROM music_artists WHERE account_id = ?", {accountId})) {
+        const std::string key = mixes::artistKeyOf(text(r, 0));
+        if (integer(r, 2) != 0) out.favoriteArtists.insert(key);
+        const Json j = parsed(text(r, 3));
+        const std::string img = j.contains("images") && j["images"].is_object() ? j["images"].value("primary", "") : "";
+        out.artistIds.emplace(key, std::make_pair(text(r, 1), img));
+    }
+    for (const auto& r : db_.query("SELECT id, at FROM music_unblocked WHERE account_id = ? AND kind = 'skips'", {accountId}))
+        out.forgiven[text(r, 0)] = integer(r, 1);
     for (const auto& r : db_.query("SELECT kind, id FROM music_blocked WHERE account_id = ?", {accountId}))
         (text(r, 0) == "artist" ? out.blockedArtists : out.disliked).insert(text(r, 0) == "artist" ? mixes::artistKeyOf(text(r, 1)) : text(r, 1));
     for (const auto& r : db_.query("SELECT id FROM music_songs WHERE account_id = ? AND date_played != '' ORDER BY "

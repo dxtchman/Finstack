@@ -297,6 +297,7 @@ std::vector<MediaItem> Connector::instantMix(const Session&, const std::string&,
 Headers Connector::companionHeaders(const Session&) { return {}; }
 std::optional<std::string> Connector::serverPref(const Session&, const std::string&) { return std::nullopt; }
 void Connector::setServerPref(const Session&, const std::string&, const std::string&) {}
+std::optional<std::map<std::string, std::string>> Connector::serverPrefs(const Session&) { return std::nullopt; }
 HttpResponse Connector::companion(const Session&, const std::string&, const Headers&, const std::string&,
                                   const std::string&, int) {
     HttpResponse r;

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -120,6 +122,9 @@ public:
     virtual Headers companionHeaders(const Session& session);
     virtual std::optional<std::string> serverPref(const Session& session, const std::string& key);
     virtual void setServerPref(const Session& session, const std::string& key, const std::string& value);
+    // Every one of those settings at once (the taste from each device); nullopt when there's no place for them or
+    // the server couldn't be asked.
+    virtual std::optional<std::map<std::string, std::string>> serverPrefs(const Session& session);
 
     // ---------------------------------------------------------------- playback
 

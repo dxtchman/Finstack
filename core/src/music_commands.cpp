@@ -1,6 +1,7 @@
 // The music commands: the library copy (sync, lists, details, search), the queue and the player, and the audio
 // settings. See docs/core-commands.md.
 #include <cctype>
+#include <climits>
 #include <chrono>
 #include <unordered_map>
 #include <random>
@@ -21,6 +22,7 @@
 #include "autoeq.hpp"
 #include "lyrics.hpp"
 #include "mixes.hpp"
+#include "listen_stats.hpp"
 #include "genre_families.hpp"
 #include "taste_picker.hpp"
 #include "prompt_mix.hpp"
@@ -213,7 +215,7 @@ MusicPlayer& Core::musicPlayer() {
                                 const std::vector<std::string>& inQueue, const std::string& current) -> std::vector<Json> {
             mixes::Inputs in;
             musicLibrary_->mixInputs(accountId, in);
-            auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+            auto taste = mixes::Taste::build(in, mixes::Clock::now().nowSec);
             applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
             const auto map = mode == "sonic" ? soundMap(accountId) : nullptr;
             const std::vector<sonic::Song> songs = map ? sonicSongs(in, taste) : std::vector<sonic::Song>{};
@@ -374,6 +376,12 @@ void Core::registerMusicCommands() {
                 log::warn("music", std::string("Couldn't copy the playlists: ") + e.what());
             }
             syncAnalysis(o);
+            // The taste from your other devices, and this one's for them.
+            try {
+                syncTaste(o, accountId);
+            } catch (const std::exception& e) {
+                log::debug("music", std::string("Couldn't share your taste with your other devices: ") + e.what());
+            }
         }
         return musicLibrary_->status(accountId);
     };
@@ -393,7 +401,7 @@ void Core::registerMusicCommands() {
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
         const auto clock = mixes::Clock::now();
-        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        auto taste = mixes::Taste::build(in, clock.nowSec);
         applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
         Json cards = Json::array();
         Json all = Json::object();
@@ -425,7 +433,7 @@ void Core::registerMusicCommands() {
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
         const auto clock = mixes::Clock::now();
-        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        auto taste = mixes::Taste::build(in, clock.nowSec);
         applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
         const auto ids = mixes::radio(in.songs, taste, requireString(p, "id"), std::random_device{}());
         return Json{{"songs", musicLibrary_->songsById(accountId, ids)}};
@@ -444,14 +452,72 @@ void Core::registerMusicCommands() {
         const std::string accountId = requireString(p, "accountId");
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
-        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        auto taste = mixes::Taste::build(in, mixes::Clock::now().nowSec);
         applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
-        std::unordered_map<std::string, std::string> artistNames, songNames;
-        for (const auto& s : in.songs) {
-            artistNames.emplace(s.artistKey, s.artist);
-            if (taste.avoid.count(s.id)) songNames[s.id] = s.name + " · " + s.artist;
+        taste.learnNeighbours(in, soundMap(accountId).get());
+        Json out = taste.summary(in, deviceNames(accountId));
+        // Blocked artists as they were blocked (to unblock them), and the names of disliked songs no longer in the
+        // library.
+        Json artists = Json::array();
+        std::unordered_map<std::string, std::string> blockedNames;
+        for (const auto& b : musicLibrary_->blocked(accountId).value("blocked", Json::array())) {
+            if (b.value("kind", "") == "artist")
+                artists.push_back(Json{{"id", b.value("id", "")}, {"name", b.value("name", b.value("id", ""))}});
+            else
+                blockedNames[b.value("id", "")] = b.value("name", "");
         }
-        return taste.summary(artistNames, songNames);
+        out["blockedArtists"] = artists;
+        for (auto& l : out["leftOut"])
+            if (l["name"] == l["id"])
+                if (auto it = blockedNames.find(l["id"].get<std::string>()); it != blockedNames.end() && !it->second.empty())
+                    l["name"] = it->second;
+        return out;
+    };
+    // The Stats page: listening time, plays, the top songs, artists, albums and genres, when you listen, streaks.
+    commands_["music.stats"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        const std::string period = optString(p, "period", "month");
+        if (period != "week" && period != "month" && period != "year" && period != "all")
+            throw Error(ErrorCode::InvalidArgument, "The period is week, month, year or all");
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        // Tests fix the time and the time zone.
+        const long long now = p.contains("now") ? optInt(p, "now", 0) : mixes::Clock::now().nowSec;
+        const int offset = p.contains("utcOffsetMin") ? static_cast<int>(optInt(p, "utcOffsetMin", 0)) : INT_MIN;
+        Json out = stats::compute(in, period, now, offset, deviceNames(accountId));
+        // The covers.
+        for (auto& s : out["topSongs"]) {
+            const Json song = musicLibrary_->song(accountId, s["id"].get<std::string>());
+            if (song.is_object()) s["image"] = song.value("images", Json::object()).value("primary", std::string());
+        }
+        for (auto& a : out["topAlbums"]) a["image"] = musicLibrary_->albumImage(accountId, a["id"].get<std::string>());
+        return out;
+    };
+    // The Genres page's artists: ones you like or might like, a different set every four hours.
+    commands_["music.genreArtists"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        mixes::Inputs in;
+        musicLibrary_->mixInputs(accountId, in);
+        auto clock = mixes::Clock::now();
+        // Tests move the clock: another four hours.
+        if (p.contains("hoursFromNow")) {
+            const long long h = optInt(p, "hoursFromNow", 0);
+            clock.nowSec += h * 3600;
+            const long long hours = clock.hour + h;
+            clock.dayOfYear += static_cast<int>(hours >= 0 ? hours / 24 : (hours - 23) / 24);
+            clock.hour = static_cast<int>(((hours % 24) + 24) % 24);
+            clock.nextSlot += (h / 4) * 4 * 3600;
+        }
+        auto taste = mixes::Taste::build(in, clock.nowSec);
+        applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
+        taste.learnNeighbours(in, soundMap(accountId).get());
+        return mixes::genreArtists(in, taste, clock);
+    };
+    // The taste across devices: this device's listening log and blocks go to the server, the other devices' come back.
+    commands_["music.taste.sync"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        Open o = open(accountId);
+        return syncTaste(o, accountId);
     };
     // ---- the first-run picker: favourite genres, then artists (Sonica keeps the picks on the server as sonicaTaste)
     commands_["music.taste.picks"] = [this](const Json& p) {
@@ -1006,7 +1072,7 @@ void Core::registerMusicCommands() {
         const std::string id = requireString(p, "id");
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
-        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        auto taste = mixes::Taste::build(in, mixes::Clock::now().nowSec);
         applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
         std::vector<std::string> ids;
         bool sonicOk = false;
@@ -1029,7 +1095,7 @@ void Core::registerMusicCommands() {
         if (!map) throw Error(ErrorCode::NotFound, "Sonic Adventure needs your PC's sound map");
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
-        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        auto taste = mixes::Taste::build(in, mixes::Clock::now().nowSec);
         const int steps = static_cast<int>(p.value("steps", 0));
         const auto ids = sonic::adventure(*map, sonicSongs(in, taste), requireString(p, "from"), requireString(p, "to"), steps,
                                           std::set<std::string>(in.disliked.begin(), in.disliked.end()));
@@ -1041,7 +1107,7 @@ void Core::registerMusicCommands() {
         const std::string text = requireString(p, "text");
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
-        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, mixes::Clock::now().nowSec);
+        auto taste = mixes::Taste::build(in, mixes::Clock::now().nowSec);
         applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
         std::vector<sonic::Song> songs = sonicSongs(in, taste);
         std::set<std::string> genreSet, artistSet;
@@ -1202,7 +1268,7 @@ void Core::registerMusicCommands() {
         mixes::Inputs in;
         musicLibrary_->mixInputs(accountId, in);
         const auto clock = mixes::Clock::now();
-        auto taste = mixes::Taste::build(in.songs, in.listens, in.disliked, in.blockedArtists, clock.nowSec);
+        auto taste = mixes::Taste::build(in, clock.nowSec);
         applyPicks(taste, getSetting("music.taste.picks." + accountId, Json::object()));
         const auto all = mixes::forYou(in.songs, taste, in.listens, in.recent, clock);
         if (all.empty()) throw Error(ErrorCode::NotFound, "There's nothing for the DJ to play yet");
@@ -1416,6 +1482,51 @@ Json Core::songWaveform(const std::string& accountId, const std::string& songId)
     if (bars.empty() && musicLibrary_->waveRecord(accountId, songId) < 0)
         log::debug("music", "No waveform for " + songId + ": the music analyzer hasn't measured it");
     return Json{{"bars", bars.empty() ? Json(nullptr) : Json(bars)}};
+}
+
+// The taste across devices, as the old PC companion's taste.py did it but with nothing to install: each device keeps
+// its own listening log, blocks and unblocks in the user's display preferences on the server ("taste.<device id>"),
+// and reads every other device's. So a dislike on the phone is a dislike on the desktop, the desktop's listening
+// shapes the phone's mixes and stats, and a reinstalled app gets its history back.
+Json Core::syncTaste(Open& o, const std::string& accountId) {
+    const std::string mine = "taste." + identity_.deviceId;
+    const auto prefs = o.connector->serverPrefs(o.session);
+    if (!prefs) throw Error(ErrorCode::Unsupported, "This server has no place to keep your taste");
+    const std::string namesKey = "music.taste.devices." + accountId;
+    Json names = getSetting(namesKey, Json::object());
+    if (!names.is_object()) names = Json::object();
+    int received = 0, devices = 0;
+    for (const auto& [key, value] : *prefs) {
+        if (key.rfind("taste.", 0) != 0 || key == mine) continue;
+        const std::string device = key.substr(6);
+        try {
+            const Json payload = Json::parse(value);
+            received += musicLibrary_->tasteImport(accountId, device, payload);
+            names[device] = Json{{"name", payload.value("device", std::string("Another device"))}};
+            devices++;
+        } catch (const std::exception& e) {
+            log::debug("music", "Skipped another device's taste: " + std::string(e.what()));
+        }
+    }
+    setSetting(namesKey, names);
+    // Ours, unless it's what the server already has.
+    const std::string payload = musicLibrary_->tasteExport(accountId, identity_.deviceName).dump();
+    bool sent = false;
+    if (const auto it = prefs->find(mine); it == prefs->end() || it->second != payload) {
+        o.connector->setServerPref(o.session, mine, payload);
+        sent = true;
+    }
+    if (received > 0) log::info("music", std::to_string(received) + " listens came from your other devices");
+    return Json{{"sent", sent}, {"received", received}, {"devices", devices}};
+}
+
+std::unordered_map<std::string, std::string> Core::deviceNames(const std::string& accountId) {
+    std::unordered_map<std::string, std::string> out;
+    const Json names = getSetting("music.taste.devices." + accountId, Json::object());
+    if (names.is_object())
+        for (const auto& [id, v] : names.items())
+            if (v.is_object()) out[id] = v.value("name", std::string("Another device"));
+    return out;
 }
 
 // The music analyzer's analysis.json (tempo, energy, beats and where each waveform is), when the server offers it

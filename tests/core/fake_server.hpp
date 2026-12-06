@@ -81,6 +81,7 @@ struct FakeJellyfin : finstack::HttpTransport {
     int stemsAsked = 0;                // Sing mode's PC vocals asked for
     int lrclibAsks = 0;                // requests that reached LRCLIB
     int musicbrainzAsks = 0;           // artist lookups on MusicBrainz
+    finstack::Json displayPrefs = {{"Id", "jellywave"}, {"CustomPrefs", finstack::Json::object()}};
     std::vector<finstack::HttpRequest> seen;
     std::mutex mutex;
 
@@ -294,6 +295,14 @@ struct FakeJellyfin : finstack::HttpTransport {
         }
         if (path == "/Persons") return reply(200, fixture("jellyfin/persons.json"));
         if (path == "/Genres") return reply(200, fixture("jellyfin/genres.json"));
+        // The user's display preferences, where the picks and each device's taste are kept.
+        if (startsWith(path, "/DisplayPreferences/")) {
+            if (m == "POST") {
+                displayPrefs = finstack::Json::parse(r.body);
+                return reply(204, "");
+            }
+            return reply(200, displayPrefs.dump());
+        }
         if (startsWith(path, "/Shows/") && path.size() > 8 && path.substr(path.size() - 8) == "/Seasons")
             return reply(200, fixture("jellyfin/seasons.json"));
         if (path == "/Shows/clip-series/Episodes") return reply(200, clipEpisodes().dump());

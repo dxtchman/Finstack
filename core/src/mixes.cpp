@@ -8,12 +8,15 @@
 #include <cmath>
 #include <ctime>
 #include <map>
+#include <optional>
 #include <random>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 
 #include "finstack/error.hpp"
 #include "genre_families.hpp"
+#include "sonic.hpp"
 
 namespace finstack::mixes {
 namespace {
@@ -143,68 +146,342 @@ const std::vector<DayPart>& dayParts() {
 
 const char* kWeekdays[] = {"", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
 
-} // namespace
-
-Clock Clock::now() {
-    const std::time_t t = std::time(nullptr);
+std::tm localTm(long long at) {
+    const std::time_t t = static_cast<std::time_t>(at);
     std::tm tm{};
 #if defined(_WIN32)
     localtime_s(&tm, &t);
 #else
     localtime_r(&t, &tm);
 #endif
+    return tm;
+}
+
+// Compilations and unknowns aren't anyone you like.
+bool notAnArtist(const std::string& key) {
+    return key.empty() || key == "variousartists" || key == "various" || key == "va" || key == "unknownartist" ||
+           key == "unknown";
+}
+
+// Biggest first, at most n.
+std::vector<std::pair<double, std::string>> topOf(const std::unordered_map<std::string, double>& m, size_t n,
+                                                 double above = 0) {
+    std::vector<std::pair<double, std::string>> v;
+    for (const auto& [k, x] : m)
+        if (x > above) v.emplace_back(x, k);
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    if (v.size() > n) v.resize(n);
+    return v;
+}
+
+// Each value as a share of the positive total × 10.
+void toShares(std::unordered_map<std::string, double>& m) {
+    double positive = 0;
+    for (const auto& [k, v] : m)
+        if (v > 0) positive += v;
+    for (auto& [k, v] : m) v = v / std::max(1.0, positive) * 10;
+}
+
+} // namespace
+
+int dayPart(int hour) {
+    const auto& p = dayParts();
+    for (size_t i = 0; i < p.size(); i++)
+        if (hour >= p[i].from && hour < p[i].to) return static_cast<int>(i);
+    return 0;
+}
+
+int localHour(long long at) { return localTm(at).tm_hour; }
+
+Clock Clock::now() {
+    const std::time_t t = std::time(nullptr);
+    std::tm tm = localTm(static_cast<long long>(t));
     Clock c;
     c.nowSec = static_cast<long long>(t);
     c.hour = tm.tm_hour;
     c.dow = tm.tm_wday == 0 ? 7 : tm.tm_wday;
     c.dayOfYear = tm.tm_yday;
     c.year = tm.tm_year + 1900;
+    // The start of the next four hours (mktime carries hour 24 into the next day).
+    std::tm next = tm;
+    next.tm_hour = (tm.tm_hour / 4 + 1) * 4;
+    next.tm_min = next.tm_sec = 0;
+    next.tm_isdst = -1;
+    c.nextSlot = static_cast<long long>(std::mktime(&next));
     return c;
 }
 
 // ---------------------------------------------------------------- the taste model
 
-Taste Taste::build(const std::vector<Song>& songs, const std::vector<Listen>& listens, const std::set<std::string>& disliked,
-                   const std::set<std::string>& blockedArtists, long long nowSec) {
+Taste Taste::build(const Inputs& in, long long nowSec) {
     Taste t;
-    const auto decay = [&](long long at) {
-        return std::exp(-std::log(2.0) * std::max(0LL, nowSec - at) / 86400.0 / 90.0);  // halved every 90 days
+    const auto decay = [&](long long at, double halfLifeDays) {
+        return std::exp(-std::log(2.0) * static_cast<double>(std::max(0LL, nowSec - at)) / 86400.0 / halfLifeDays);
     };
+    std::unordered_map<std::string, const Song*> byId;
+    for (const auto& s : in.songs) byId[s.id] = &s;
     std::map<std::string, int> recentSkips;
-    for (const auto& l : listens) {
-        const double ratio = l.durationMs > 0 ? static_cast<double>(l.playedMs) / l.durationMs : 1.0;
+    std::unordered_map<std::string, double> songLately;
+    for (const auto& l : in.listens) {
+        t.listens++;
+        const double ratio = l.durationMs > 0 ? std::min(1.0, static_cast<double>(l.playedMs) / l.durationMs) : 1.0;
+        const double minutes = static_cast<double>(std::max<int64_t>(0, l.playedMs)) / 60000.0;
+        t.counts.minutes += minutes;
+        const double old = decay(l.at, 90), lately = decay(l.at, 14);
         if (!l.skipped) {
-            t.song[l.songId] += (ratio >= 0.8 ? 1.0 : 0.4) * decay(l.at);
+            // How much of it, and how long: a whole long song counts for more than a whole short one.
+            const double w = 0.4 + 0.6 * std::min(1.0, ratio / 0.8) + std::min(0.6, 0.1 * minutes);
+            t.song[l.songId] += w * old;
+            songLately[l.songId] += w * lately;
             if (ratio >= 0.5) recentSkips.erase(l.songId);  // forgiven
-            t.listens++;
+            t.counts.plays++;
+            if (ratio >= 0.8) t.counts.fullPlays++;
+            if (auto it = byId.find(l.songId); it != byId.end()) {
+                const int part = dayPart(localHour(l.at));
+                for (const auto& g : it->second->families) t.partGenre[part][g] += w * old;
+                t.partArtist[part][it->second->artistKey] += w * old;
+            }
         } else {
-            t.song[l.songId] += -1.0 * decay(l.at);
-            if (nowSec - l.at < 30 * 86400) recentSkips[l.songId]++;
-            t.listens++;
+            t.song[l.songId] -= old;
+            songLately[l.songId] -= lately;
+            t.counts.skips++;
+            // Skips from before it was let back in don't leave it out again.
+            const auto f = in.forgiven.find(l.songId);
+            if (nowSec - l.at < 30 * 86400 && (f == in.forgiven.end() || l.at > f->second)) recentSkips[l.songId]++;
         }
     }
-    for (const auto& id : disliked) t.song[id] -= 6;
-    std::unordered_map<std::string, const Song*> byId;
-    for (const auto& s : songs) {
-        byId[s.id] = &s;
-        if (s.favorite) t.song[s.id] += 3;
-        if (s.plays > 0) t.song[s.id] += 0.35 * std::log1p(s.plays);
+    for (const auto& id : in.disliked) t.song[id] -= 6;
+    t.counts.disliked = static_cast<int>(in.disliked.size());
+    std::set<std::string> favoriteAlbums;
+    for (const auto& s : in.songs) {
+        if (s.favorite) t.song[s.id] += 3, t.counts.favorites++;
+        if (s.albumFavorite) t.song[s.id] += 1, favoriteAlbums.insert(s.albumId);
+        if (s.playlists > 0) t.song[s.id] += s.playlists >= 2 ? 1.5 : 1.0, t.counts.inPlaylists++;
+        // Plays the server counted (from other apps, before this log): a little, less for each one more.
+        if (s.plays > 0) t.song[s.id] += 0.35 * std::log1p(s.plays), t.counts.serverPlays += s.plays;
     }
-    t.avoid = disliked;
+    t.counts.albumFavorites = static_cast<int>(favoriteAlbums.size());
+    t.avoid = in.disliked;
     for (const auto& [id, n] : recentSkips)
-        if (n >= 2) t.avoid.insert(id);
-    t.blockedArtists = blockedArtists;
-    double positive = 0;
-    for (const auto& [id, v] : t.song) {
-        auto it = byId.find(id);
-        if (it == byId.end()) continue;
-        t.artist[it->second->artistKey] += v;
-        for (const auto& g : it->second->families) t.genre[g] += v;
-    }
-    for (const auto& [g, v] : t.genre)
-        if (v > 0) positive += v;
-    for (auto& [g, v] : t.genre) v = v / std::max(1.0, positive) * 10;
+        if (n >= 2 && !in.disliked.count(id)) t.avoid.insert(id), t.skippedOut.insert(id);
+    t.blockedArtists = in.blockedArtists;
+    const auto addUp = [&](const std::unordered_map<std::string, double>& songs, std::unordered_map<std::string, double>& artists,
+                           std::unordered_map<std::string, double>& genres) {
+        for (const auto& [id, v] : songs) {
+            auto it = byId.find(id);
+            if (it == byId.end()) continue;
+            artists[it->second->artistKey] += v;
+            for (const auto& g : it->second->families) genres[g] += v;
+        }
+    };
+    addUp(t.song, t.artist, t.genre);
+    addUp(songLately, t.latelyArtist, t.latelyGenre);
+    for (const auto& a : in.favoriteArtists) t.artist[a] += 4;
+    t.counts.artistFavorites = static_cast<int>(in.favoriteArtists.size());
+    toShares(t.genre);
+    toShares(t.latelyGenre);
+    for (auto& p : t.partGenre) toShares(p);
     return t;
+}
+
+void Taste::learnNeighbours(const Inputs& in, const sonic::SoundMap* map) {
+    mightLike.clear();
+    mightWhy.clear();
+    // The artists you clearly like, best first.
+    std::vector<std::pair<double, std::string>> liked;
+    for (const auto& [a, v] : artist)
+        if (v > 1 && !blockedArtists.count(a) && !notAnArtist(a)) liked.emplace_back(v, a);
+    std::sort(liked.begin(), liked.end(), [](const auto& x, const auto& y) { return x.first != y.first ? x.first > y.first : x.second < y.second; });
+    if (liked.size() > 15) liked.resize(15);
+    if (liked.empty()) return;
+    std::set<std::string> likedSet;
+    for (const auto& [v, a] : liked) likedSet.insert(a);
+
+    struct Who {
+        std::string name;
+        int songs = 0;
+        std::map<std::string, int> families;
+        std::vector<const Song*> list;
+    };
+    std::unordered_map<std::string, Who> who;
+    for (const auto& s : in.songs) {
+        if (notAnArtist(s.artistKey)) continue;
+        Who& w = who[s.artistKey];
+        w.name = s.artist;
+        w.songs++;
+        if (!s.families.empty()) w.families[s.families.front()]++;
+        w.list.push_back(&s);
+    }
+    // Someone you play little or not at all.
+    const auto candidate = [&](const std::string& key) {
+        if (likedSet.count(key) || blockedArtists.count(key) || notAnArtist(key)) return false;
+        const auto it = artist.find(key);
+        return it == artist.end() || it->second < 1.5;
+    };
+    std::unordered_map<std::string, double> sum;
+    std::unordered_map<std::string, std::pair<double, std::string>> best;
+    const auto note = [&](const std::string& key, double v, const std::string& why) {
+        if (v <= 0) return;
+        sum[key] += v;
+        if (v > best[key].first) best[key] = {v, why};
+    };
+    const auto nameOf = [&](const std::string& key) {
+        const auto it = who.find(key);
+        return it != who.end() ? it->second.name : key;
+    };
+
+    // Your genres: how much of their songs are in the families you like.
+    for (const auto& [key, w] : who) {
+        if (!candidate(key) || w.songs < 2) continue;
+        double g = 0;
+        std::string top;
+        int topN = 0;
+        for (const auto& [f, n] : w.families) {
+            const auto it = genre.find(f);
+            if (it != genre.end() && it->second > 0) g += static_cast<double>(n) / w.songs * it->second / 10;
+            if (n > topN) top = f, topN = n;
+        }
+        const auto* fam = finstack::genres::family(top);
+        // Among the many in your genres: the ones with more songs here, and the ones you've started on, first.
+        const double size = std::min(1.0, std::log1p(w.songs) / std::log(50.0));
+        const auto own = artist.find(key);
+        const double started = own != artist.end() && own->second > 0 ? std::min(1.5, own->second) : 0.0;
+        if (g > 0.05)
+            note(key, 0.6 * std::min(1.0, g * 2) * (0.6 + 0.4 * size) + 0.15 * started,
+                 "More " + (fam ? fam->name : std::string("of your genres")));
+    }
+
+    // How they sound (the PC's sound map): each artist's songs averaged, compared with the ones you like.
+    if (map) {
+        const auto centre = [&](const Who& w, size_t most) -> std::optional<std::vector<float>> {
+            std::vector<std::vector<float>> vs;
+            for (const Song* s : w.list) {
+                if (vs.size() >= most) break;
+                const int row = map->row(s->id);
+                if (row >= 0) vs.push_back(map->vector(row));
+            }
+            if (vs.size() < 2) return std::nullopt;
+            return sonic::SoundMap::average(vs);
+        };
+        std::vector<std::pair<std::string, std::vector<float>>> likedCentres;
+        for (const auto& [v, a] : liked)
+            if (auto it = who.find(a); it != who.end())
+                if (auto c = centre(it->second, 40)) likedCentres.emplace_back(a, std::move(*c));
+        if (!likedCentres.empty()) {
+            // The candidates with the most songs (the sound map is big work for thousands of artists).
+            std::vector<std::pair<int, std::string>> cands;
+            for (const auto& [key, w] : who)
+                if (candidate(key) && w.songs >= 2) cands.emplace_back(w.songs, key);
+            std::sort(cands.begin(), cands.end(), [](const auto& x, const auto& y) { return x.first != y.first ? x.first > y.first : x.second < y.second; });
+            if (cands.size() > 1500) cands.resize(1500);
+            std::vector<std::tuple<std::string, double, std::string>> sims;
+            for (const auto& [n, key] : cands) {
+                const auto c = centre(who[key], 25);
+                if (!c) continue;
+                double top = -2;
+                std::string like;
+                for (const auto& [a, lc] : likedCentres) {
+                    double d = 0;
+                    for (size_t i = 0; i < lc.size() && i < c->size(); i++) d += lc[i] * (*c)[i];
+                    if (d > top) top = d, like = a;
+                }
+                sims.emplace_back(key, top, like);
+            }
+            if (sims.size() >= 3) {
+                double mean = 0, sq = 0;
+                for (const auto& s : sims) mean += std::get<1>(s);
+                mean /= static_cast<double>(sims.size());
+                for (const auto& s : sims) sq += (std::get<1>(s) - mean) * (std::get<1>(s) - mean);
+                const double sd = std::sqrt(sq / static_cast<double>(sims.size())) + 1e-6;
+                for (const auto& [key, sim, like] : sims) {
+                    const double z = (sim - mean) / sd;
+                    if (z > 0.5) note(key, 0.25 * std::min(3.0, z), "Sounds like " + nameOf(like));
+                }
+            }
+        }
+    }
+
+    // Played in the same sittings (no gap of half an hour) as an artist you like.
+    {
+        std::unordered_map<std::string, const Song*> byId;
+        for (const auto& s : in.songs) byId[s.id] = &s;
+        std::unordered_map<std::string, std::map<std::string, int>> together;
+        std::set<std::string> sitting;
+        long long last = 0;
+        const auto close = [&] {
+            std::vector<std::string> likes, others;
+            for (const auto& a : sitting) (likedSet.count(a) ? likes : others).push_back(a);
+            for (const auto& o : others)
+                if (candidate(o))
+                    for (const auto& l : likes) together[o][l]++;
+            sitting.clear();
+        };
+        for (const auto& l : in.listens) {
+            if (l.at - last > 30 * 60) close();
+            last = l.at;
+            if (l.skipped) continue;
+            if (auto it = byId.find(l.songId); it != byId.end()) sitting.insert(it->second->artistKey);
+        }
+        close();
+        for (const auto& [o, withs] : together) {
+            int n = 0, topN = 0;
+            std::string top;
+            for (const auto& [l, c] : withs) {
+                n += c;
+                if (c > topN) top = l, topN = c;
+            }
+            note(o, 0.15 * std::min(4, n), "Played alongside " + nameOf(top));
+        }
+    }
+
+    // In your playlists with an artist you like.
+    {
+        std::unordered_map<std::string, const Song*> byId;
+        for (const auto& s : in.songs) byId[s.id] = &s;
+        std::unordered_map<std::string, std::map<std::string, int>> shared;
+        for (const auto& pl : in.playlists) {
+            std::set<std::string> artists;
+            for (const auto& id : pl)
+                if (auto it = byId.find(id); it != byId.end()) artists.insert(it->second->artistKey);
+            for (const auto& o : artists)
+                if (candidate(o))
+                    for (const auto& l : artists)
+                        if (likedSet.count(l)) shared[o][l]++;
+        }
+        for (const auto& [o, withs] : shared) {
+            int n = 0, topN = 0;
+            std::string top;
+            for (const auto& [l, c] : withs) {
+                n += c;
+                if (c > topN) top = l, topN = c;
+            }
+            note(o, 0.2 * std::min(3, n), "In playlists with " + nameOf(top));
+        }
+    }
+
+    // On songs with an artist you like (features, collaborations).
+    {
+        std::unordered_map<std::string, std::map<std::string, int>> with;
+        for (const auto& s : in.songs)
+            for (const auto& other : s.withArtists) {
+                if (likedSet.count(s.artistKey) && candidate(other)) with[other][s.artistKey]++;
+                if (likedSet.count(other) && candidate(s.artistKey)) with[s.artistKey][other]++;
+            }
+        for (const auto& [o, withs] : with) {
+            int n = 0, topN = 0;
+            std::string top;
+            for (const auto& [l, c] : withs) {
+                n += c;
+                if (c > topN) top = l, topN = c;
+            }
+            note(o, 0.25 * std::min(2, n), "Works with " + nameOf(top));
+        }
+    }
+
+    for (const auto& [v, key] : topOf(sum, 80, 0.2)) {
+        mightLike[key] = v;
+        mightWhy[key] = best[key].second;
+    }
 }
 
 bool Taste::avoided(const Song& s) const { return avoid.count(s.id) || blockedArtists.count(s.artistKey); }
@@ -213,41 +490,180 @@ double Taste::score(const Song& s) const {
     if (avoided(s)) return -100;
     double x = 0;
     if (auto it = song.find(s.id); it != song.end()) x += squash(it->second) * 1.2;
-    if (auto it = artist.find(s.artistKey); it != artist.end()) x += squash(it->second) * 0.8;
+    double artistScore = 0;
+    if (auto it = artist.find(s.artistKey); it != artist.end()) artistScore = it->second, x += squash(it->second) * 0.8;
     double best = 0;
     for (const auto& g : s.families)
         if (auto it = genre.find(g); it != genre.end()) best = std::max(best, it->second);
     if (pickedArtists.count(s.pickKey)) x += 0.6;
+    // Lately counts a little extra; artists close to the ones you like count when you hardly know them.
+    if (auto it = latelyArtist.find(s.artistKey); it != latelyArtist.end() && it->second > 0) x += squash(it->second) * 0.3;
+    if (auto it = mightLike.find(s.artistKey); it != mightLike.end() && artistScore < 1) x += it->second * 0.6;
     return x + squash(best) * 0.5;
 }
 
-Json Taste::summary(const std::unordered_map<std::string, std::string>& artistNames,
-                    const std::unordered_map<std::string, std::string>& songNames) const {
-    std::vector<std::pair<double, std::string>> artists, genres;
+double Taste::scoreAt(const Song& s, int hour) const {
+    const double x = score(s);
+    if (x <= -100) return x;
+    const auto& part = partGenre[static_cast<size_t>(dayPart(hour))];
+    double best = 0;
+    for (const auto& g : s.families)
+        if (auto it = part.find(g); it != part.end()) best = std::max(best, it->second);
+    return x + squash(best) * 0.3;
+}
+
+Json Taste::summary(const Inputs& in, const std::unordered_map<std::string, std::string>& deviceNames) const {
+    std::unordered_map<std::string, std::string> names, songNames;
+    for (const auto& s : in.songs) {
+        names.emplace(s.artistKey, s.artist);
+        if (avoid.count(s.id)) songNames[s.id] = s.name + " · " + s.artist;
+    }
+    const auto artistJson = [&](const std::string& key) {
+        Json j{{"name", names.count(key) ? names[key] : key}, {"key", key}, {"id", ""}, {"image", ""}};
+        if (auto it = in.artistIds.find(key); it != in.artistIds.end()) j["id"] = it->second.first, j["image"] = it->second.second;
+        return j;
+    };
+    const auto genreJson = [&](const std::string& id) {
+        const auto* f = finstack::genres::family(id);
+        Json j{{"id", id}, {"name", f ? f->name : id}};
+        if (f) j["c1"] = finstack::genres::colour(f->c1), j["c2"] = finstack::genres::colour(f->c2);
+        return j;
+    };
+    std::unordered_map<std::string, double> likedArtists;
     for (const auto& [a, v] : artist)
-        if (v > 0) artists.emplace_back(v, a);
+        if (v > 0 && !blockedArtists.count(a) && !notAnArtist(a)) likedArtists[a] = v;
+    double artistTotal = 0, genreTotal = 0;
+    for (const auto& [a, v] : likedArtists) artistTotal += v;
     for (const auto& [g, v] : genre)
-        if (v > 0) genres.emplace_back(v, g);
-    std::sort(artists.rbegin(), artists.rend());
-    std::sort(genres.rbegin(), genres.rend());
-    Json a = Json::array(), g = Json::array(), out = Json::array();
-    for (size_t i = 0; i < artists.size() && i < 12; i++) {
-        auto it = artistNames.find(artists[i].second);
-        a.push_back(Json{{"name", it != artistNames.end() ? it->second : artists[i].second},
-                         {"share", artists[i].first / artists[0].first}});
+        if (v > 0) genreTotal += v;
+
+    Json artists = Json::array(), genres = Json::array();
+    const auto topArtists = topOf(likedArtists, 12);
+    for (const auto& [v, a] : topArtists) {
+        Json j = artistJson(a);
+        j["share"] = v / topArtists[0].first;
+        j["percent"] = static_cast<int>(std::lround(v / std::max(1e-9, artistTotal) * 100));
+        artists.push_back(std::move(j));
     }
-    for (size_t i = 0; i < genres.size() && i < 8; i++) {
-        const auto* f = finstack::genres::family(genres[i].second);
-        g.push_back(Json{{"name", f ? f->name : genres[i].second}, {"share", genres[i].first / genres[0].first}});
+    const auto topGenres = topOf(genre, 8);
+    for (const auto& [v, g] : topGenres) {
+        Json j = genreJson(g);
+        j["share"] = v / topGenres[0].first;
+        j["percent"] = static_cast<int>(std::lround(v / std::max(1e-9, genreTotal) * 100));
+        genres.push_back(std::move(j));
     }
+
+    Json latelyArtists = Json::array(), latelyGenres = Json::array();
+    std::unordered_map<std::string, double> lateLiked;
+    for (const auto& [a, v] : latelyArtist)
+        if (!blockedArtists.count(a) && !notAnArtist(a)) lateLiked[a] = v;
+    const auto lateA = topOf(lateLiked, 6, 0.3);
+    for (const auto& [v, a] : lateA) {
+        Json j = artistJson(a);
+        j["share"] = v / lateA[0].first;
+        latelyArtists.push_back(std::move(j));
+    }
+    const auto lateG = topOf(latelyGenre, 5, 0.1);
+    for (const auto& [v, g] : lateG) {
+        Json j = genreJson(g);
+        j["share"] = v / lateG[0].first;
+        latelyGenres.push_back(std::move(j));
+    }
+
+    Json might = Json::array();
+    for (const auto& [v, a] : topOf(mightLike, 12)) {
+        Json j = artistJson(a);
+        j["why"] = mightWhy.count(a) ? mightWhy.at(a) : "";
+        might.push_back(std::move(j));
+    }
+
+    static const char* kPartIds[] = {"latenight", "earlymorning", "morning", "afternoon", "evening", "night"};
+    static const char* kPartLabels[] = {"Late at night", "Early mornings", "Mornings", "Afternoons", "Evenings", "Nights"};
+    static const char* kPartHours[] = {"midnight–5 AM", "5–8 AM", "8 AM–noon", "noon–5 PM", "5–9 PM", "9 PM–midnight"};
+    Json parts = Json::array();
+    for (size_t p = 0; p < partGenre.size(); p++) {
+        if (partGenre[p].empty() && partArtist[p].empty()) continue;
+        Json g = Json::array(), a = Json::array();
+        for (const auto& [v, id] : topOf(partGenre[p], 3)) g.push_back(genreJson(id)["name"]);
+        std::unordered_map<std::string, double> pa;
+        for (const auto& [k, v] : partArtist[p])
+            if (!blockedArtists.count(k) && !notAnArtist(k)) pa[k] = v;
+        for (const auto& [v, k] : topOf(pa, 3)) a.push_back(names.count(k) ? names[k] : k);
+        if (g.empty() && a.empty()) continue;
+        parts.push_back(Json{{"id", kPartIds[p]}, {"label", kPartLabels[p]}, {"hours", kPartHours[p]}, {"genres", g}, {"artists", a}});
+    }
+
+    Json forYou = Json::array(), against = Json::array();
+    const auto line = [](Json& to, const std::string& label, int64_t count, const std::string& weight) {
+        to.push_back(Json{{"label", label}, {"count", count}, {"weight", weight}});
+    };
+    line(forYou, "Plays heard through", counts.fullPlays, "+1 each, and +0.1 a minute heard (up to +0.6)");
+    line(forYou, "Shorter plays", counts.plays - counts.fullPlays, "+0.4 to +1, by how much you heard");
+    line(forYou, "Favorite songs", counts.favorites, "+3 each");
+    line(forYou, "Favorite albums", counts.albumFavorites, "+1 for each of their songs");
+    line(forYou, "Favorite artists", counts.artistFavorites, "+4 each");
+    line(forYou, "Songs in your playlists", counts.inPlaylists, "+1 each (+1.5 in two or more)");
+    line(forYou, "Plays your server counted", counts.serverPlays, "a little each, less the more there are");
+    line(forYou, "Your picks", static_cast<int64_t>(pickedGenres.size() + pickedArtists.size()), "your genres and artists go first in the mixes");
+    line(against, "Skips", counts.skips, "−1 each (left within 30 seconds and before 40%)");
+    line(against, "Disliked songs", counts.disliked, "−6 each, and never played");
+    line(against, "Skipped twice in 30 days", static_cast<int64_t>(skippedOut.size()), "left out until you let them back in");
+    line(against, "Blocked artists", static_cast<int64_t>(blockedArtists.size()), "never played");
+
+    Json leftOut = Json::array();
     for (const auto& id : avoid) {
+        const bool skipped = skippedOut.count(id) > 0;
         auto it = songNames.find(id);
-        out.push_back(Json{{"id", id}, {"name", it != songNames.end() ? it->second : id}});
+        leftOut.push_back(Json{{"id", id}, {"name", it != songNames.end() ? it->second : id},
+                               {"why", skipped ? "skipped" : "disliked"}, {"kind", skipped ? "skips" : "song"}});
     }
+
+    std::map<std::string, std::pair<int, long long>> byDevice;
+    for (const auto& l : in.listens) {
+        auto& d = byDevice[l.device];
+        d.first++;
+        d.second = std::max(d.second, l.at);
+    }
+    Json devices = Json::array();
+    for (const auto& [id, d] : byDevice) {
+        const auto it = deviceNames.find(id);
+        devices.push_back(Json{{"name", id.empty() ? "This device" : it != deviceNames.end() ? it->second : "Another device"},
+                               {"listens", d.first}, {"at", d.second}, {"here", id.empty()}});
+    }
+
     int liked = 0;
     for (const auto& [id, v] : song)
         if (v > 0.8) liked++;
-    return Json{{"listens", listens}, {"liked", liked}, {"leftOut", out}, {"artists", a}, {"genres", g}};
+    Json how = Json::array({
+        "Every song you play counts for it: more the more of it you hear and the longer you listen. Skipping it in the "
+        "first 30 seconds counts against it.",
+        "Old listening fades: it counts half as much after 90 days. What you played in the last two weeks also counts "
+        "as Lately.",
+        "Hearts count most: favorite songs, albums and artists, and songs you put in playlists. Plays your server "
+        "counted (from your other apps) count a little.",
+        "Disliked songs and blocked artists are never played. A song skipped twice in a month is left out until you "
+        "let it back in.",
+        "Artists and genres add up their songs. Artists you might like are close to the ones you like: the same "
+        "genres, the same sound, played in the same sittings or playlists, or on songs together.",
+        "What you play at each time of day leans the daylist and the DJ that way.",
+        "Your listening, dislikes and blocks are kept on your server too, so every device you sign in on learns from "
+        "all of them.",
+    });
+    return Json{{"listens", listens},
+                {"plays", counts.plays},
+                {"skips", counts.skips},
+                {"minutes", static_cast<int64_t>(std::lround(counts.minutes))},
+                {"liked", liked},
+                {"artists", artists},
+                {"genres", genres},
+                {"lately", Json{{"artists", latelyArtists}, {"genres", latelyGenres}}},
+                {"mightLike", might},
+                {"timeOfDay", parts},
+                {"for", forYou},
+                {"against", against},
+                {"leftOut", leftOut},
+                {"devices", devices},
+                {"how", how}};
 }
 
 // ---------------------------------------------------------------- the mixes
@@ -525,6 +941,109 @@ std::vector<std::string> radio(const std::vector<Song>& all, const Taste& taste,
         if (per[s->artistKey]++ < cap) out.push_back(s->id);
     }
     return out;
+}
+
+// ---------------------------------------------------------------- the Genres page's artists
+
+Json genreArtists(const Inputs& in, const Taste& taste, const Clock& clock, size_t rowSize, size_t perGenre) {
+    struct Who {
+        std::string name;
+        int songs = 0;
+        std::map<std::string, int> families;
+    };
+    std::unordered_map<std::string, Who> who;
+    for (const auto& s : in.songs) {
+        if (notAnArtist(s.artistKey) || taste.blockedArtists.count(s.artistKey)) continue;
+        Who& w = who[s.artistKey];
+        if (w.name.empty()) w.name = s.artist;
+        w.songs++;
+        if (!s.families.empty()) w.families[s.families.front()]++;
+    }
+    const auto mainFamily = [](const Who& w) {
+        std::string top;
+        int n = 0;
+        for (const auto& [f, c] : w.families)
+            if (c > n) top = f, n = c;
+        return top;
+    };
+    const auto entry = [&](const std::string& key, const std::string& why) {
+        Json j{{"name", who[key].name}, {"id", ""}, {"image", ""}, {"why", why}};
+        if (auto it = in.artistIds.find(key); it != in.artistIds.end()) j["id"] = it->second.first, j["image"] = it->second.second;
+        return j;
+    };
+    const auto whyOf = [&](const std::string& key, const std::string& kind) -> std::string {
+        if (kind == "liked") return "You like them";
+        if (kind == "might") return taste.mightWhy.count(key) ? taste.mightWhy.at(key) : "You might like them";
+        return "In your library";
+    };
+    const auto likedScore = [&](const std::string& key) {
+        const auto it = taste.artist.find(key);
+        return it == taste.artist.end() ? 0.0 : it->second;
+    };
+    const auto mightScore = [&](const std::string& key) {
+        const auto it = taste.mightLike.find(key);
+        return it == taste.mightLike.end() ? 0.0 : it->second;
+    };
+    const auto seed = [&](const std::string& name) { return seedFor(clock, "artists_" + name); };
+
+    // Each genre: who you like in it and who you might, the biggest in your library when that's too few; a
+    // different few every four hours.
+    std::map<std::string, std::vector<std::string>> inFamily;
+    for (const auto& [key, w] : who)
+        for (const auto& [f, c] : w.families)
+            if (f == mainFamily(w) || (c >= 2 && c * 10 >= w.songs * 3)) inFamily[f].push_back(key);
+    Json genresOut = Json::object();
+    for (auto& [f, keys] : inFamily) {
+        std::sort(keys.begin(), keys.end());
+        std::vector<std::pair<double, std::string>> liked, might, big;
+        for (const auto& k : keys) {
+            if (likedScore(k) > 0.5) liked.emplace_back(likedScore(k), k);
+            else if (mightScore(k) > 0) might.emplace_back(mightScore(k), k);
+            else big.emplace_back(who[k].songs, k);
+        }
+        const auto byScore = [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; };
+        std::sort(liked.begin(), liked.end(), byScore);
+        std::sort(might.begin(), might.end(), byScore);
+        std::sort(big.begin(), big.end(), byScore);
+        std::vector<std::pair<std::string, std::string>> pool;  // key, kind
+        for (size_t i = 0; i < 6 && (i < liked.size() || i < might.size()); i++) {
+            if (i < liked.size()) pool.emplace_back(liked[i].second, "liked");
+            if (i < might.size()) pool.emplace_back(might[i].second, "might");
+        }
+        for (size_t i = 0; i < big.size() && (pool.size() < 4 || (liked.empty() && might.empty() && i < 6)); i++)
+            pool.emplace_back(big[i].second, "library");
+        shuffle(pool, seed(f));
+        Json list = Json::array();
+        for (size_t i = 0; i < pool.size() && i < perGenre; i++) list.push_back(entry(pool[i].first, whyOf(pool[i].first, pool[i].second)));
+        if (!list.empty()) genresOut[f] = list;
+    }
+
+    // The row: artists you like and might like, taking turns.
+    std::vector<std::pair<double, std::string>> liked, might;
+    for (const auto& [key, w] : who) {
+        if (likedScore(key) > 0.5) liked.emplace_back(likedScore(key), key);
+        else if (mightScore(key) > 0) might.emplace_back(mightScore(key), key);
+    }
+    const auto byScore = [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; };
+    std::sort(liked.begin(), liked.end(), byScore);
+    std::sort(might.begin(), might.end(), byScore);
+    if (liked.size() > 30) liked.resize(30);
+    if (might.size() > 30) might.resize(30);
+    shuffle(liked, seed("row_liked"));
+    shuffle(might, seed("row_might"));
+    Json row = Json::array();
+    for (size_t i = 0; row.size() < rowSize && (i < liked.size() || i < might.size()); i++) {
+        for (const auto* list : {&liked, &might}) {
+            if (i >= list->size() || row.size() >= rowSize) continue;
+            const std::string& key = (*list)[i].second;
+            Json j = entry(key, whyOf(key, list == &liked ? "liked" : "might"));
+            const auto* fam = finstack::genres::family(mainFamily(who[key]));
+            j["genre"] = fam ? fam->name : "";
+            row.push_back(std::move(j));
+        }
+    }
+    return Json{{"slot", clock.slot()}, {"next", clock.nextSlot}, {"nextHour", (clock.hour / 4 + 1) * 4 % 24},
+                {"artists", row}, {"genres", genresOut}};
 }
 
 std::string artistKeyOf(const std::string& name) { return normArtist(name); }
