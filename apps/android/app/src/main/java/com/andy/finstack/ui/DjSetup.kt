@@ -44,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.andy.finstack.core.CoreException
 import com.andy.finstack.core.DjVoice
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -94,6 +96,53 @@ object DjSetup {
     }
 }
 
+/**
+ * The picker's samples, quick: the voice list from last time is shown at once (then asked for again), the PC loads
+ * its voice as the picker opens, and samples are fetched ahead one at a time (the mood showing, for every voice, then
+ * every mood of the chosen voice). Sidecar makes every sample ahead and the core keeps each one it fetched, so a tap
+ * plays straight from the phone. Music Settings' picker uses the same.
+ */
+object DjPreviews {
+    /** The voices the PC listed last time, without asking it (empty the first time). */
+    suspend fun cachedVoices(model: AppModel, account: String): List<JSONObject> = try {
+        objects(model.core.obj("music.dj.voices", JSONObject().put("accountId", account).put("cached", true)).optJSONArray("voices"))
+    } catch (e: CoreException) {
+        emptyList()
+    }
+
+    /** The PC starts loading its voice now (for whatever isn't made ahead, and the DJ's first line). */
+    fun warm(model: AppModel, account: String, scope: CoroutineScope) {
+        scope.launch {
+            try {
+                model.core.obj("music.dj.warm", JSONObject().put("accountId", account))
+            } catch (_: CoreException) {
+            }
+        }
+    }
+
+    private var ahead: Job? = null
+
+    /** Fetches samples ahead, one at a time, in the background; a new call replaces the one still going. */
+    fun fetchAhead(model: AppModel, account: String, scope: CoroutineScope, voices: List<JSONObject>, mood: String, chosen: String) {
+        if (voices.isEmpty()) return
+        val byId = voices.associateBy { it.optString("id") }
+        val order = voices.sortedBy { if (it.optString("id") == chosen) 0 else 1 }
+        val wanted = order.map { it.optString("id") to mood } +
+            (byId[chosen]?.let { DJ_MOODS.map { (m, _) -> chosen to m } } ?: emptyList())
+        ahead?.cancel()
+        ahead = scope.launch {
+            for ((id, m) in wanted.distinct()) {
+                try {
+                    model.core.obj("music.dj.sample", JSONObject().put("accountId", account).put("voice", id)
+                        .put("name", byId[id]?.optString("name") ?: "your DJ").put("mood", m))
+                } catch (_: CoreException) {
+                    break  // the PC isn't answering: no point asking for the rest
+                }
+            }
+        }
+    }
+}
+
 /** Plays a voice saying hello in a mood: made on the PC for its voices, said by the phone for the phone's. */
 private suspend fun preview(model: AppModel, context: Context, page: DjSetupPage, voiceId: String, voiceName: String, mood: String) {
     page.playing = "$voiceId/$mood"
@@ -118,13 +167,22 @@ fun DjSetupScreen(model: AppModel, page: DjSetupPage) {
     LaunchedEffect(page) {
         page.voice = model.musicSettings.optString("djVoice")
         page.mood = model.musicSettings.optString("djMood").ifBlank { "normal" }
+        DjPreviews.warm(model, page.accountId, scope)
+        // Last time's list at once; the PC's answer replaces it.
+        if (page.voices == null) DjPreviews.cachedVoices(model, page.accountId).takeIf { it.isNotEmpty() }?.let { page.voices = it }
         try {
             val r = model.core.obj("music.dj.voices", JSONObject().put("accountId", page.accountId))
             page.voices = objects(r.optJSONArray("voices"))
+            page.voiceNote = ""
         } catch (e: CoreException) {
-            page.voices = emptyList()
-            page.voiceNote = "Natural voices come from Finstack Sidecar on your PC. ${e.message ?: ""}".trim()
+            if (page.voices.isNullOrEmpty()) {
+                page.voices = emptyList()
+                page.voiceNote = "Natural voices come from Finstack Sidecar on your PC. ${e.message ?: ""}".trim()
+            } else {
+                page.voiceNote = "Your PC isn't answering right now: samples you've heard before still play."
+            }
         }
+        DjPreviews.fetchAhead(model, page.accountId, scope, page.voices.orEmpty(), page.mood, page.voice)
     }
     val voiceName = page.voices.orEmpty().firstOrNull { it.optString("id") == page.voice }?.optString("name") ?: "your DJ"
     fun start() {
@@ -163,7 +221,10 @@ fun DjSetupScreen(model: AppModel, page: DjSetupPage) {
                 val id = v.optString("id")
                 DjVoiceOption(v.optString("name"), "A natural voice from your PC", page.voice == id, page.playing == "$id/${page.mood}") {
                     page.voice = id
-                    scope.launch { preview(model, context, page, id, v.optString("name"), page.mood) }
+                    scope.launch {
+                        preview(model, context, page, id, v.optString("name"), page.mood)
+                        DjPreviews.fetchAhead(model, page.accountId, scope, voices.orEmpty(), page.mood, id)
+                    }
                 }
             }
             if (page.voiceNote.isNotBlank()) Text(page.voiceNote, style = MaterialTheme.typography.bodySmall,
@@ -175,7 +236,10 @@ fun DjSetupScreen(model: AppModel, page: DjSetupPage) {
                 modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
             DjMoodChips(page.mood) { m ->
                 page.mood = m
-                scope.launch { preview(model, context, page, page.voice, voiceName, m) }
+                scope.launch {
+                    preview(model, context, page, page.voice, voiceName, m)
+                    DjPreviews.fetchAhead(model, page.accountId, scope, page.voices.orEmpty(), m, page.voice)
+                }
             }
             if (page.problem.isNotBlank()) Text(page.problem, style = MaterialTheme.typography.bodySmall,
                 color = theme.error.toColor(), modifier = Modifier.padding(top = 10.dp))

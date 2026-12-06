@@ -38,7 +38,7 @@ if(NOT MSVC)
     target_compile_options(sidecar_lib PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
-add_executable(finstack-sidecar src/main.cpp src/server.cpp)
+add_executable(finstack-sidecar src/main.cpp src/server.cpp src/chatterbox.cpp)
 target_link_libraries(finstack-sidecar PRIVATE sidecar_lib)
 add_executable(sidecar-check src/check.cpp)
 target_link_libraries(sidecar-check PRIVATE sidecar_lib)

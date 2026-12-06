@@ -699,6 +699,7 @@ struct DjVoiceCard: View {
     @State private var voices: [JSON]?
     @State private var status = ""
     @State private var busy: String?
+    @State private var ahead: Task<Void, Never>?
 
     var body: some View {
         let chosen = model.musicSettings.s("djVoice")
@@ -729,13 +730,48 @@ struct DjVoiceCard: View {
         }
         .task {
             guard voices == nil, let account = model.musicAccount else { return }
-            status = "Checking your PC…"
+            // The PC loads its voice now; last time's list shows at once and the PC's answer replaces it.
+            Task { _ = try? await Core.shared.obj("music.dj.warm", ["accountId": account]) }
+            if let kept = try? await Core.shared.obj("music.dj.voices", ["accountId": account, "cached": true]).a("voices"),
+               !kept.isEmpty {
+                voices = kept
+            } else {
+                status = "Checking your PC…"
+            }
             do {
                 voices = try await Core.shared.obj("music.dj.voices", ["accountId": account]).a("voices")
                 status = ""
             } catch {
-                voices = []
+                if voices?.isEmpty ?? true { voices = [] }
                 status = error.localizedDescription
+            }
+            fetchAhead(mood: currentMood, chosen: model.musicSettings.s("djVoice"))
+        }
+        .onDisappear { ahead?.cancel() }
+    }
+
+    private var currentMood: String {
+        model.musicSettings.s("djMood").isEmpty ? "normal" : model.musicSettings.s("djMood")
+    }
+
+    /// Samples fetched ahead, one at a time: the mood showing for every voice, then every mood of the chosen voice.
+    /// Sidecar makes them all ahead and the core keeps each one it fetched, so a click plays straight away.
+    private func fetchAhead(mood: String, chosen: String) {
+        guard let account = model.musicAccount, let list = voices, !list.isEmpty else { return }
+        var wanted: [(String, String, String)] = []
+        for v in list.filter({ $0.id == chosen }) + list.filter({ $0.id != chosen }) { wanted.append((v.id, v.s("name"), mood)) }
+        if let c = list.first(where: { $0.id == chosen }) {
+            for m in moods where m.0 != mood { wanted.append((c.id, c.s("name"), m.0)) }
+        }
+        ahead?.cancel()
+        ahead = Task {
+            for (id, name, m) in wanted {
+                if Task.isCancelled { return }
+                do {
+                    _ = try await Core.shared.obj("music.dj.sample", ["accountId": account, "voice": id, "name": name, "mood": m])
+                } catch {
+                    return  // the PC isn't answering: no point asking for the rest
+                }
             }
         }
     }
@@ -745,16 +781,24 @@ struct DjVoiceCard: View {
         model.setMusicSetting("djVoice", id)
         guard !id.isEmpty else { return }
         busy = id
-        status = "Making a sample on your PC (the first one can take up to a minute)…"
+        let mood = currentMood
+        // Samples are on this Mac or made ahead on the PC, so they play at once; say so only when one isn't.
+        let slow = Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if !Task.isCancelled { status = "Making a sample on your PC…" }
+        }
         Task {
             do {
-                let r = try await Core.shared.obj("music.dj.sample", ["accountId": account, "voice": id, "name": name])
+                let r = try await Core.shared.obj("music.dj.sample", ["accountId": account, "voice": id, "name": name, "mood": mood])
+                slow.cancel()
                 status = ""
                 model.djSample(r)
             } catch {
+                slow.cancel()
                 status = "Couldn't make the sample: \(error.localizedDescription)"
             }
             busy = nil
+            fetchAhead(mood: mood, chosen: id)
         }
     }
 
@@ -769,6 +813,7 @@ struct DjVoiceCard: View {
             } catch {
                 status = "Couldn't play the sample: \(error.localizedDescription)"
             }
+            fetchAhead(mood: m, chosen: voice)
         }
     }
 }

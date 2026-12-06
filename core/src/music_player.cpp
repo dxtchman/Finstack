@@ -491,9 +491,17 @@ struct MusicPlayer::Impl {
         const std::string accountId = str(next.song, "accountId");
         auto make = host.djVoice;
         auto write = host.djWrite;
+        auto warm = host.djWarm;
         const std::string draft = line->text;
         const Json facts = djFacts(&cur, next);
-        std::thread([line, make, write, accountId, draft, facts] {
+        std::thread([line, make, write, warm, accountId, draft, facts] {
+            // The voice loads on the PC while the writer works (the model takes longer to load than a line to write).
+            if (warm) {
+                try {
+                    warm(accountId);
+                } catch (const std::exception&) {
+                }
+            }
             // The PC's writer says it better when it can (and vouches for every fact); then the PC voice says it.
             std::string text = draft;
             if (write) {

@@ -11,6 +11,8 @@
 #include <fstream>
 #include <ctime>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <thread>
 
@@ -19,6 +21,7 @@
 #include "finstack/log.hpp"
 #include "finstack/url.hpp"
 #include "autoeq.hpp"
+#include "dj_clips.hpp"
 #include "lyrics.hpp"
 #include "mixes.hpp"
 #include "genre_families.hpp"
@@ -210,6 +213,10 @@ MusicPlayer& Core::musicPlayer() {
             const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
             if (s.djVoice.empty()) return std::string();
             return pcVoiceLine(accountId, s.djVoice, text, 75000, s.djMood);
+        };
+        host.djWarm = [this](const std::string& accountId) {
+            const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+            if (!s.djVoice.empty()) warmPcVoice(accountId);
         };
         host.radioMore = [this](const std::string& accountId, const std::string& mode, const std::vector<std::string>& original,
                                 const std::vector<std::string>& inQueue, const std::string& current) -> std::vector<Json> {
@@ -1071,8 +1078,17 @@ void Core::registerMusicCommands() {
         return j;
     };
     // ---- the DJ's voices from the PC (the companion on the server, /jellywave/voice/)
+    // {"cached": true}: the list from last time at once, without asking the PC (the picker shows it straight away,
+    // then asks again). Each answer from the PC is kept, with the lines each voice says in the picker.
     commands_["music.dj.voices"] = [this](const Json& p) {
         const std::string accountId = requireString(p, "accountId");
+        const std::string listKey = "music.djVoice.list." + accountId;
+        if (optBool(p, "cached", false)) {
+            const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+            const Json kept = getSetting(listKey, Json::object());
+            return Json{{"voices", kept.is_object() ? kept.value("voices", Json::array()) : Json::array()},
+                        {"chosen", s.djVoice}, {"mood", s.djMood}, {"moods", djMoods()}, {"cached", true}};
+        }
         Open o = open(accountId);
         HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/voices", {}, "GET", "", 20000);
         if (!r.ok()) {
@@ -1085,17 +1101,25 @@ void Core::registerMusicCommands() {
         }
         Json out = Json::array();
         Json versions = Json::object();
+        Json samples = Json::object();
         try {
-            for (const auto& v : Json::parse(r.body).value("voices", Json::array())) {
+            const Json j = Json::parse(r.body);
+            for (const auto& v : j.value("voices", Json::array())) {
                 if (!v.is_object()) continue;
                 out.push_back(Json{{"id", v.value("id", "")}, {"name", v.value("name", "")}});
                 versions[v.value("id", "")] = v.value("v", 0LL);
             }
+            // Sidecar's own picker lines (it makes every voice's ahead); the old companion has none.
+            if (const auto it = j.find("samples"); it != j.end() && it->is_object())
+                for (const auto& [mood, text] : it->items())
+                    if (text.is_string() && text.get<std::string>().find("{N}") != std::string::npos) samples[mood] = text;
         } catch (const std::exception&) {
             throw Error(ErrorCode::Parse, "Your PC's voice sent a list that couldn't be read");
         }
         // Each voice's version: lines saved from before a voice was remade aren't used.
         setSetting("music.djVoice.versions", versions);
+        setSetting("music.djVoice.samples." + accountId, samples);
+        setSetting(listKey, Json{{"voices", out}});
         const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
         return Json{{"voices", out}, {"chosen", s.djVoice}, {"mood", s.djMood}, {"moods", djMoods()}};
     };
@@ -1295,12 +1319,45 @@ void Core::registerMusicCommands() {
         };
         const auto it = kHello.find(mood);
         std::string text = it == kHello.end() ? kHello.at("normal") : it->second;
-        text.replace(text.find("{N}"), 3, name);
+        // A PC voice says the PC's own line for the mood when it sent one: those are made ahead and come at once.
+        if (!voice.empty()) {
+            const Json pcLines = getSetting("music.djVoice.samples." + accountId, Json::object());
+            if (pcLines.is_object() && pcLines.contains(mood) && pcLines[mood].is_string()) text = pcLines[mood].get<std::string>();
+        }
+        if (const auto at = text.find("{N}"); at != std::string::npos) text.replace(at, 3, name);
         // The phone's own voice: just the words, for the phone to say.
         if (voice.empty()) return Json{{"text", text}, {"mood", mood}};
         const std::string wav = pcVoiceLine(accountId, voice, text, 150000, mood);
         if (wav.empty()) throw Error(ErrorCode::Network, "Couldn't make the sample on your PC");
         return Json{{"wav", wav}, {"text", text}, {"mood", mood}};
+    };
+    // The DJ voice picker opened (or the DJ is starting): the PC loads its voice now, in the background, so what
+    // isn't made ahead doesn't wait for it. Quick; {"ok": false} when the PC didn't answer.
+    commands_["music.dj.warm"] = [this](const Json& p) {
+        return Json{{"ok", warmPcVoice(requireString(p, "accountId"))}};
+    };
+    // A DJ line or a sample (a WAV file from music.dj.say or music.dj.sample) played by the core, for desktop apps
+    // that have no player of their own for it (Linux). duck: the music is turned down while it talks.
+    commands_["music.dj.play"] = [this](const Json& p) {
+        const std::string wav = requireString(p, "wav");
+        if (!std::filesystem::exists(wav)) throw Error(ErrorCode::NotFound, "That line isn't on this computer");
+        std::shared_ptr<DjClips> clips;
+        {
+            std::lock_guard<std::mutex> g(djClipsMutex_);
+            if (!djClips_) djClips_ = std::make_shared<DjClips>([this](bool on) { musicPlayer().setDuck(on); });
+            clips = djClips_;
+        }
+        clips->play(wav, optBool(p, "duck", false));
+        return Json::object();
+    };
+    commands_["music.dj.quiet"] = [this](const Json&) {
+        std::shared_ptr<DjClips> clips;
+        {
+            std::lock_guard<std::mutex> g(djClipsMutex_);
+            clips = djClips_;
+        }
+        if (clips) clips->stop();
+        return Json::object();
     };
     // ---- Room Tune: the phone plays the sweep and records it; the core works out the speaker's correction
     commands_["music.roomTune.sweep"] = [this](const Json&) {
@@ -1687,8 +1744,19 @@ void Core::syncAnalysis(Open& o) {
     }
 }
 
-// One line in a PC voice, made by the companion on the server (Chatterbox on the PC's graphics card) and kept on the
-// phone (the DJ's openers come back often; up to 40 MB). "" when it can't be made.
+// Asks the PC to load its voice now (Sidecar's /warm returns at once and loads in the background).
+bool Core::warmPcVoice(const std::string& accountId) {
+    try {
+        Open o = open(accountId);
+        return o.connector->companion(o.session, "/jellywave/voice/warm", {}, "POST", "{}", 8000).ok();
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+// One line in a PC voice, made by Sidecar on the PC behind the server (Chatterbox on its graphics card) and kept on
+// the phone (the DJ's openers and the picker's samples come back often; up to 40 MB). "" when it can't be made. The
+// same line asked for twice at once (a sample being fetched ahead and tapped) is fetched once.
 std::string Core::pcVoiceLine(const std::string& accountId, const std::string& voice, const std::string& text, int timeoutMs,
                               const std::string& mood) {
     if (config_.dataDir.empty() || config_.dataDir == ":memory:" || text.empty()) return {};
@@ -1696,8 +1764,19 @@ std::string Core::pcVoiceLine(const std::string& accountId, const std::string& v
     const fs::path dir = fs::path(config_.dataDir) / "djvoice";
     const long long version = getSetting("music.djVoice.versions", Json::object()).value(voice, 0LL);
     const std::string moodKey = mood.empty() || mood == "normal" ? "" : "~" + mood;
-    const fs::path file = dir / (fnvHex(voice + moodKey + "@" + std::to_string(version) + "|" + text) + ".wav");
+    const std::string key = fnvHex(voice + moodKey + "@" + std::to_string(version) + "|" + text);
+    const fs::path file = dir / (key + ".wav");
     std::error_code ec;
+    if (fs::exists(file, ec)) return file.string();
+    static std::mutex fetchingMutex;
+    static std::map<std::string, std::weak_ptr<std::mutex>> fetching;
+    std::shared_ptr<std::mutex> one;
+    {
+        std::lock_guard<std::mutex> g(fetchingMutex);
+        one = fetching[key].lock();
+        if (!one) fetching[key] = one = std::make_shared<std::mutex>();
+    }
+    std::lock_guard<std::mutex> only(*one);
     if (fs::exists(file, ec)) return file.string();
     Open o = open(accountId);
     HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/speak", {}, "POST",
@@ -1707,11 +1786,15 @@ std::string Core::pcVoiceLine(const std::string& accountId, const std::string& v
         return {};
     }
     fs::create_directories(dir, ec);
+    // Said by Sidecar's fallback voice (its graphics card was busy): played, but not kept as the real thing.
+    const bool fallback = !r.header("X-Voice-Fallback").empty();
+    const fs::path out = fallback ? dir / ("fallback-" + key + ".wav") : file;
     {
-        std::ofstream out(file, std::ios::binary);
-        out.write(r.body.data(), static_cast<std::streamsize>(r.body.size()));
-        if (!out) return {};
+        std::ofstream f(out, std::ios::binary);
+        f.write(r.body.data(), static_cast<std::streamsize>(r.body.size()));
+        if (!f) return {};
     }
+    if (fallback) return out.string();
     // Keep the newest 40 MB.
     std::vector<std::pair<fs::file_time_type, fs::path>> files;
     for (const auto& e : fs::directory_iterator(dir, ec))

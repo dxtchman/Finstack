@@ -79,6 +79,10 @@ struct FakeJellyfin : finstack::HttpTransport {
     bool analyzer = false;             // the server offers the music analyzer's results at /jellywave/
     finstack::Json analysisSongs;      // the analyzer's songs (id → [bpm, energy, beat ms, first beat ms, wave]) when set
     int spoken = 0;                    // lines the PC voice was asked to make
+    std::string lastSpoken;            // the last line's text
+    bool sidecar = false;              // the PC is Sidecar: its picker lines come in /voices
+    bool voiceFallback = false;        // Sidecar's graphics card is busy: its fallback voice answers
+    int warmed = 0;                    // /warm asked
     int stemsAsked = 0;                // Sing mode's PC vocals asked for
     int lrclibAsks = 0;                // requests that reached LRCLIB
     int musicbrainzAsks = 0;           // artist lookups on MusicBrainz
@@ -179,7 +183,14 @@ struct FakeJellyfin : finstack::HttpTransport {
         // The PC companion's DJ voices.
         if (path == "/jellywave/voice/voices") {
             if (!analyzer) return reply(404, "");
-            return reply(200, finstack::Json{{"voices", {{{"id", "ava"}, {"name", "Ava"}, {"v", 3}}}}}.dump());
+            finstack::Json j{{"voices", {{{"id", "ava"}, {"name", "Ava"}, {"v", 3}}}}};
+            if (sidecar) j["samples"] = {{"normal", "Hi there, {N} here. Ready when you are."}, {"hype", "{N}! Let's go!"}};
+            return reply(200, j.dump());
+        }
+        if (path == "/jellywave/voice/warm" && m == "POST") {
+            if (!analyzer) return reply(404, "");
+            warmed++;
+            return reply(200, R"({"ok":true,"loaded":false})");
         }
         if (path == "/jellywave/voice/karaoke/stems" && m == "POST") {
             if (!analyzer) return reply(404, "");
@@ -191,10 +202,13 @@ struct FakeJellyfin : finstack::HttpTransport {
         if (path == "/jellywave/voice/speak" && m == "POST") {
             if (!analyzer) return reply(404, "");
             spoken++;
+            lastSpoken = finstack::Json::parse(r.body).value("text", std::string());
             std::string wav = "RIFF";
             wav += std::string("\x24\x00\x00\x00", 4) + "WAVEfmt " + std::string("\x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00", 20);
             wav += "data" + std::string("\x04\x00\x00\x00\x00\x00\x00\x00", 8);
-            return reply(200, wav);
+            finstack::HttpResponse a = reply(200, wav);
+            if (voiceFallback) a.headers.emplace_back("X-Voice-Fallback", "kokoro");
+            return a;
         }
         if (path == "/jellywave/waves-0123456789abcdef.bin") {
             std::string range;

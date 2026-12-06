@@ -330,14 +330,18 @@ private fun DjVoiceCard(model: AppModel) {
     var busy by remember { mutableStateOf<String?>(null) }
     val chosen = model.musicSettings.optString("djVoice")
     LaunchedEffect(account) {
-        status = "Checking your PC…"
+        DjPreviews.warm(model, account, scope)
+        DjPreviews.cachedVoices(model, account).takeIf { it.isNotEmpty() }?.let { voices = it }
+        if (voices == null) status = "Checking your PC…"
         try {
             voices = objects(model.core.obj("music.dj.voices", JSONObject().put("accountId", account)).optJSONArray("voices"))
             status = ""
         } catch (e: com.andy.finstack.core.CoreException) {
-            voices = emptyList()
+            if (voices.isNullOrEmpty()) voices = emptyList()
             status = e.message ?: ""
         }
+        DjPreviews.fetchAhead(model, account, scope, voices.orEmpty(),
+            model.musicSettings.optString("djMood").ifBlank { "normal" }, chosen)
     }
     SettingsCard {
         Text("DJ voice", style = MaterialTheme.typography.titleSmall, color = theme.text.toColor(),
@@ -350,17 +354,25 @@ private fun DjVoiceCard(model: AppModel) {
             VoiceRow(v.optString("name"), chosen == id, busy = busy == id) {
                 model.setMusicSetting("djVoice", id)
                 busy = id
-                status = "Making a sample on your PC (the first one can take up to a minute)…"
+                val mood = model.musicSettings.optString("djMood").ifBlank { "normal" }
                 scope.launch {
+                    // Samples come from the phone or Sidecar's ready-made ones at once; say so only when one doesn't.
+                    val slow = launch {
+                        kotlinx.coroutines.delay(1500)
+                        status = "Making a sample on your PC…"
+                    }
                     try {
                         val wav = model.core.obj("music.dj.sample", JSONObject().put("accountId", account).put("voice", id)
-                            .put("name", v.optString("name"))).optString("wav")
+                            .put("name", v.optString("name")).put("mood", mood)).optString("wav")
+                        slow.cancel()
                         status = ""
                         com.andy.finstack.core.DjVoice.playFile(context, model.core, wav, duck = false)
                     } catch (e: com.andy.finstack.core.CoreException) {
+                        slow.cancel()
                         status = "Couldn't make the sample: ${e.message}"
                     }
                     busy = null
+                    DjPreviews.fetchAhead(model, account, scope, voices.orEmpty(), mood, id)
                 }
             }
         }
@@ -382,6 +394,7 @@ private fun DjVoiceCard(model: AppModel) {
                     } catch (e: com.andy.finstack.core.CoreException) {
                         status = "Couldn't play the sample: ${e.message}"
                     }
+                    DjPreviews.fetchAhead(model, account, scope, voices.orEmpty(), m, chosen)
                 }
             }
         }

@@ -2,6 +2,7 @@
 //
 //   finstack-sidecar [--port 8097] [--host 127.0.0.1] [--data DIR] [--voices DIR] [--sound DIR]
 //                    [--writer LLAMA_SERVER --writer-model MODEL.gguf] [--threads N]
+//                    [--chatterbox-python PYTHON --chatterbox-model DIR --chatterbox-voices DIR]
 //
 // Settings can also come from ~/.config/finstack-sidecar/config.json (the same names without the dashes).
 #include <cstdlib>
@@ -41,6 +42,14 @@ int main(int argc, char** argv) {
             cfg.mediaFrom = j.value("media-from", cfg.mediaFrom);
             cfg.mediaTo = j.value("media-to", cfg.mediaTo);
             cfg.indexAt = j.value("index-at", cfg.indexAt);
+            cfg.chatterboxPython = j.value("chatterbox-python", cfg.chatterboxPython);
+            cfg.chatterboxWorker = j.value("chatterbox-worker", cfg.chatterboxWorker);
+            cfg.chatterboxModel = j.value("chatterbox-model", cfg.chatterboxModel);
+            cfg.chatterboxVoices = j.value("chatterbox-voices", cfg.chatterboxVoices);
+            cfg.chatterboxPort = j.value("chatterbox-port", cfg.chatterboxPort);
+            if (j.contains("chatterbox-env") && j["chatterbox-env"].is_object())
+                for (const auto& [k, v] : j["chatterbox-env"].items())
+                    if (v.is_string()) cfg.chatterboxEnv[k] = v.get<std::string>();
         } catch (const std::exception& e) {
             std::cerr << settings << ": " << e.what() << "\n";
         }
@@ -59,6 +68,9 @@ int main(int argc, char** argv) {
         else if (k == "--jellyfin-db") cfg.jellyfinDb = v;
         else if (k == "--media-to") cfg.mediaTo = v;
         else if (k == "--index-at") cfg.indexAt = v;
+        else if (k == "--chatterbox-python") cfg.chatterboxPython = v;
+        else if (k == "--chatterbox-model") cfg.chatterboxModel = v;
+        else if (k == "--chatterbox-voices") cfg.chatterboxVoices = v;
         else {
             std::cerr << "Unknown option " << k << "\n";
             return 2;
@@ -70,5 +82,7 @@ int main(int argc, char** argv) {
     if (cfg.separatorDir.empty()) cfg.separatorDir = cfg.dataDir + "/models/roformer";
     if (cfg.karaokeDir.empty()) cfg.karaokeDir = cfg.dataDir + "/karaoke";
     if (cfg.jellyfinDb.empty()) cfg.jellyfinDb = h + "/jellyfin/config/data/jellyfin.db";
+    if (cfg.chatterboxWorker.empty()) cfg.chatterboxWorker = cfg.dataDir + "/chatterbox/worker.py";
+    if (cfg.chatterboxVoices.empty()) cfg.chatterboxVoices = cfg.dataDir + "/voices";
     return sidecar::serve(cfg);
 }

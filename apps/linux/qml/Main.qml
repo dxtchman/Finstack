@@ -380,6 +380,8 @@ ApplicationWindow {
             else if (type === "music.error" && data && data.message) say(data.message)
             else if (type === "video.error" && data && data.message) say(data.message)
             else if (type === "video.state" && data && data.ended) videoWin.hide()
+            // The DJ's line in your PC's voice: the core plays it, the music turned down while it talks.
+            else if (type === "music.dj.say" && data && data.wav) core.call("music.dj.play", { wav: data.wav, duck: true })
         }
     }
 

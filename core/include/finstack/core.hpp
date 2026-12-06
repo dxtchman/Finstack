@@ -23,6 +23,7 @@ namespace finstack {
 namespace sonic {
 class SoundMap;
 }
+class DjClips;
 
 struct CoreConfig {
     std::string dataDir;      // ":memory:" for an in-memory database
@@ -103,6 +104,7 @@ private:
     void syncAnalysis(Open& o);
     std::string pcVoiceLine(const std::string& accountId, const std::string& voice, const std::string& text, int timeoutMs,
                             const std::string& mood = "normal");
+    bool warmPcVoice(const std::string& accountId);
     std::optional<Library> cachedLibrary(const std::string& accountId, const std::string& libraryId);
 
     HttpTransport& http();
@@ -145,6 +147,10 @@ private:
     // Last, so they go first: their threads call back into everything above.
     std::unique_ptr<MusicPlayer> musicPlayer_;
     std::unique_ptr<VideoPlayer> videoPlayer_;
+    // The DJ's voice on desktops whose app doesn't play it (music.dj.play), made on first use. After the music
+    // player, so it goes before it (it turns the music down and up).
+    std::mutex djClipsMutex_;
+    std::shared_ptr<DjClips> djClips_;
 };
 
 Json toJson(const ServerInfo& s);

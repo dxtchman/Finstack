@@ -290,6 +290,8 @@ struct MusicHost {
     // One of the DJ's lines in the PC voice (made by the companion on the server), as a WAV file on the phone; ""
     // when there's no PC voice or it couldn't make it. Blocking (it can take a while): called off the player's lock.
     std::function<std::string(const std::string& accountId, const std::string& text)> djVoice;
+    // Tells the PC voice a line is coming, so it loads (or stays loaded) while the writer works. Quick, off the lock.
+    std::function<void(const std::string& accountId)> djWarm;
     // The DJ's line said better by the PC's writer (the companion's /dj/write), from the phone's own line and the facts
     // behind it. The phone's line back when there's no writer or it wouldn't vouch for its own. Blocking, off the lock.
     std::function<std::string(const std::string& accountId, const std::string& draft, const Json& facts)> djWrite;

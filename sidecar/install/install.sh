@@ -6,9 +6,40 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 data="${XDG_DATA_HOME:-$HOME/.local/share}/finstack-sidecar"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/finstack-sidecar/config.json"
 install -Dm755 "$here/build-sidecar/sidecar/finstack-sidecar" "$HOME/.local/bin/finstack-sidecar"
 install -Dm644 "$here/sidecar/install/finstack-sidecar.service" "$HOME/.config/systemd/user/finstack-sidecar.service"
-mkdir -p "$data/models" "$data/cache" "$data/sound"
+install -Dm644 "$here/sidecar/chatterbox/worker.py" "$data/chatterbox/worker.py"
+mkdir -p "$data/models" "$data/cache" "$data/sound" "$data/voices"
+
+# The natural voices (Chatterbox Turbo on the graphics card) use what the old companion left on this PC: its Python
+# environment (PyTorch for ROCm, the chatterbox package), its copy of the model and the narrators' clips. Nothing is
+# downloaded. Without them the Sidecar speaks with Kokoro.
+old="${XDG_DATA_HOME:-$HOME/.local/share}/jellywave-voice"
+if [[ -d "$old/voices" ]]; then
+    mkdir -p "$data/chatterbox/conds" "$data/chatterbox/miopen"
+    # -p keeps the clips' dates: each voice's conditionals are named by them, so the old ones are used as they are.
+    cp -pn "$old"/voices/*.wav "$data/voices/" 2>/dev/null || true
+    cp -pn "$old"/conds/*.pt "$data/chatterbox/conds/" 2>/dev/null || true
+    cp -pn "$old"/miopen/* "$data/chatterbox/miopen/" 2>/dev/null || true
+fi
+model="$(ls -d "$old"/hf/hub/models--ResembleAI--chatterbox-turbo/snapshots/*/ 2>/dev/null | head -1)"
+if [[ -x "$old/venv/bin/python" && -n "$model" ]]; then
+    # The card's override, as the old companion's service had it (RDNA2 cards other than the 6800/6900 need one).
+    gfx="$(grep -ho 'HSA_OVERRIDE_GFX_VERSION=[0-9.]*' "$HOME/.config/systemd/user/jellywave-voice.service" 2>/dev/null | head -1 | cut -d= -f2 || true)"
+    mkdir -p "$(dirname "$config")"
+    python3 - "$config" "$old/venv/bin/python" "${model%/}" "$gfx" <<'EOF'
+import json, os, sys
+path, python, model, gfx = sys.argv[1:5]
+cfg = json.load(open(path)) if os.path.exists(path) else {}
+cfg.setdefault("chatterbox-python", python)
+cfg.setdefault("chatterbox-model", model)
+if gfx:
+    cfg.setdefault("chatterbox-env", {}).setdefault("HSA_OVERRIDE_GFX_VERSION", gfx)
+json.dump(cfg, open(path, "w"), indent=2)
+EOF
+fi
+
 if [[ "${1:-}" == "--models" ]]; then
     # Kokoro-82M (Apache-2.0) in the sherpa-onnx package layout: about 125 MB.
     url="https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2"

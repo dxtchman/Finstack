@@ -21,6 +21,8 @@ Item {
     readonly property var qualities: [[0, "Original file"], [320, "320 kbit/s"], [256, "256 kbit/s"], [192, "192 kbit/s"], [128, "128 kbit/s"], [96, "96 kbit/s"]]
     property var voices: null
     property string voiceStatus: ""
+    property var ahead: []          // samples still to fetch ahead: [voice, mood] pairs
+    property bool fetching: false
     property var presets: []
     // Automix's rows as the core words them (music.automix), asked again whenever the settings change.
     property var automixRows: []
@@ -28,6 +30,49 @@ Item {
     Connections {
         target: win
         function onMusicSettingsChanged() { if (pg.which === "music") pg.loadAutomix() }
+    }
+    function djMood() { return pg.s.djMood || "normal" }
+    function voiceName(id) {
+        var list = pg.voices || []
+        for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].name
+        return "your DJ"
+    }
+    // A PC voice's sample in a mood, played by the core. Sidecar makes every one ahead and the core keeps each it
+    // fetched, so it plays at once; the note only shows when one takes a while. The built-in voice has no sound here.
+    function sample(id, mood) {
+        if (!id) return
+        slowSample.restart()
+        core.call("music.dj.sample", { accountId: win.musicAccount, voice: id, name: pg.voiceName(id), mood: mood }, function(ok, r) {
+            slowSample.stop()
+            if (ok && r.wav) {
+                pg.voiceStatus = ""
+                core.call("music.dj.play", { wav: r.wav, duck: false })
+            } else {
+                pg.voiceStatus = "Couldn't make the sample: " + (r.message || "")
+            }
+            pg.fetchAhead(mood, id)
+        })
+    }
+    Timer { id: slowSample; interval: 1500; onTriggered: pg.voiceStatus = "Making a sample on your PC…" }
+    // Samples fetched ahead, one at a time: the mood showing for every voice, then every mood of the chosen voice.
+    function fetchAhead(mood, chosen) {
+        var list = pg.voices || [], wanted = []
+        var moods = ["normal", "hype", "chill", "sassy", "angry", "sad", "funny"]
+        for (var i = 0; i < list.length; i++) if (list[i].id === chosen) wanted.push([chosen, mood])
+        for (i = 0; i < list.length; i++) if (list[i].id !== chosen) wanted.push([list[i].id, mood])
+        if (chosen) for (i = 0; i < moods.length; i++) if (moods[i] !== mood) wanted.push([chosen, moods[i]])
+        pg.ahead = wanted
+        if (!pg.fetching) pg.nextAhead()
+    }
+    function nextAhead() {
+        if (pg.ahead.length === 0) { pg.fetching = false; return }
+        pg.fetching = true
+        var item = pg.ahead[0]
+        pg.ahead = pg.ahead.slice(1)
+        core.call("music.dj.sample", { accountId: win.musicAccount, voice: item[0], name: pg.voiceName(item[0]), mood: item[1] }, function(ok) {
+            if (ok) pg.nextAhead()
+            else { pg.ahead = []; pg.fetching = false }  // the PC isn't answering: no point asking for the rest
+        })
     }
     function setSound(key, value) {
         var copy = JSON.parse(JSON.stringify(sound))
@@ -44,10 +89,20 @@ Item {
         if (which !== "music" || !win.musicAccount) return
         win.loadMusicStatus()
         loadAutomix()
-        voiceStatus = "Checking your PC…"
+        // The PC loads its voice now; last time's list shows at once and the PC's answer replaces it.
+        core.call("music.dj.warm", { accountId: win.musicAccount })
+        var kept = core.callNow("music.dj.voices", { accountId: win.musicAccount, cached: true })
+        if (kept && kept.voices && kept.voices.length) pg.voices = kept.voices
+        else voiceStatus = "Checking your PC…"
         core.call("music.dj.voices", { accountId: win.musicAccount }, function(ok, r) {
-            pg.voices = ok ? (r.voices || []) : []
-            pg.voiceStatus = ok ? "" : (r.message || "")
+            if (ok) {
+                pg.voices = r.voices || []
+                pg.voiceStatus = ""
+            } else {
+                if (!pg.voices || !pg.voices.length) pg.voices = []
+                pg.voiceStatus = r.message || ""
+            }
+            pg.fetchAhead(pg.djMood(), pg.s.djVoice || "")
         })
         core.call("music.eq.presets", {}, function(ok, r) { if (ok) pg.presets = r.presets || [] })
     }
@@ -150,7 +205,7 @@ Item {
             SettingsCard {
                 visible: pg.which === "music" && !!win.musicAccount
                 title: "DJ voice"
-                detail: "The built-in voice, or a natural one made on your PC."
+                detail: "The built-in voice, or a natural one made on your PC. Click a PC voice or a mood to hear it."
                 Repeater {
                     model: [{ id: "", name: "The built-in voice" }].concat(pg.voices || [])
                     Item {
@@ -170,7 +225,14 @@ Item {
                             Rectangle { anchors.centerIn: parent; width: 10; height: 10; radius: 5; color: Theme.accent; visible: parent.parent.chosen }
                         }
                         Text { anchors { left: dot.right; leftMargin: 12; verticalCenter: parent.verticalCenter } text: modelData.name || ""; color: Theme.text; font.pixelSize: Theme.bodyLarge }
-                        Press { id: vp; target: null; onClicked: win.setMusicSetting("djVoice", modelData.id) }
+                        Press {
+                            id: vp
+                            target: null
+                            onClicked: {
+                                win.setMusicSetting("djVoice", modelData.id)
+                                pg.sample(modelData.id, pg.djMood())
+                            }
+                        }
                     }
                 }
                 Text { visible: pg.voiceStatus !== ""; width: parent ? parent.width : 400; text: pg.voiceStatus; color: Theme.dim; font.pixelSize: Theme.bodySmall; wrapMode: Text.WordWrap; bottomPadding: 6 }
@@ -181,7 +243,15 @@ Item {
                     bottomPadding: 10
                     Repeater {
                         model: [["normal", "Normal"], ["hype", "Hype"], ["chill", "Chill"], ["sassy", "Sassy"], ["angry", "Angry"], ["sad", "Sad"], ["funny", "Funny"]]
-                        Chip { small: true; label: modelData[1]; selected: (pg.s.djMood || "normal") === modelData[0]; onClicked: win.setMusicSetting("djMood", modelData[0]) }
+                        Chip {
+                            small: true
+                            label: modelData[1]
+                            selected: (pg.s.djMood || "normal") === modelData[0]
+                            onClicked: {
+                                win.setMusicSetting("djMood", modelData[0])
+                                pg.sample(pg.s.djVoice || "", modelData[0])
+                            }
+                        }
                     }
                 }
             }
