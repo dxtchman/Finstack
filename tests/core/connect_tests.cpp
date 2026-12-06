@@ -505,6 +505,10 @@ TEST_CASE("connect: other devices control this one through the server's socket")
     REQUIRE(waitUntil([&] { return sockets->opened() == 2; }, 6000));
     CHECK(f.countPath("/Sessions/Capabilities/Full") == 2);
     CHECK(f.ok("connect.status")["sockets"][0]["connecting"] == true);
+
+    // Signed out: the socket closes straight away.
+    f.ok("accounts.remove", {{"accountId", f.accountId}});
+    REQUIRE(waitUntil([&] { return !sockets->hasLive(); }, 3000));
 }
 
 #endif

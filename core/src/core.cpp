@@ -360,6 +360,7 @@ Account Core::finishSignIn(Connector& connector, const SignInResult& r) {
     } catch (const Error& e) {
         log::warn(kTag, std::string("Signed in, but the libraries didn't load: ") + e.what());
     }
+    connect_->accountsChanged();
     return account(a.id);
 }
 
@@ -487,6 +488,7 @@ void Core::registerCommands() {
         }
         secrets().remove("token." + a.id);
         db_->run("DELETE FROM accounts WHERE id = ?", {a.id});
+        connect_->accountsChanged();
         return Json{{"removed", a.id}};
     };
 

@@ -205,6 +205,14 @@ void Connect::wake() {
     wakeCv_.notify_all();
 }
 
+void Connect::accountsChanged() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (watching_) refreshAt_ = Clock::now();
+    }
+    wake();
+}
+
 void Connect::listen(bool on) {
     {
         std::lock_guard<std::mutex> lock(mutex_);

@@ -44,6 +44,8 @@ public:
     // A command went to a device: shows its effect at once and asks again shortly.
     void commanded(const std::string& accountId, const std::string& sessionId, const std::string& command,
                    int64_t positionMs);
+    // An account was added or removed: its socket opens or closes now rather than at the next turn.
+    void accountsChanged();
     // Where a device is in its song now (its last report plus the time since, while it plays).
     static int64_t positionNow(const RemoteSession& s);
     // The sockets and what's been heard, for connect.status.
