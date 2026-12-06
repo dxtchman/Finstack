@@ -439,7 +439,7 @@ struct ProfileTab: View {
                 SectionTitle("About")
                 Text(aboutText).font(.bodySmall).foregroundStyle(G.dim)
                 WhitePill(text: "Check for updates", icon: "arrow.down.circle") {
-                    if let url = URL(string: "https://github.com/dxtchman/Finstack/releases/tag/android-preview") {
+                    if let url = URL(string: "https://github.com/dxtchman/Firefin/releases/tag/android-preview") {
                         NSWorkspace.shared.open(url)
                     }
                 }

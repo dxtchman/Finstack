@@ -212,7 +212,7 @@ Flickable {
         PillButton {
             icon: "arrowDown"
             text: "Check for updates"
-            onClicked: Qt.openUrlExternally("https://github.com/dxtchman/Finstack/releases/tag/android-preview")
+            onClicked: Qt.openUrlExternally("https://github.com/dxtchman/Firefin/releases/tag/android-preview")
         }
     }
     GlassDialog {

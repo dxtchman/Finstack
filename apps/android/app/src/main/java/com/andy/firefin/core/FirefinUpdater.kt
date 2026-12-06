@@ -26,9 +26,9 @@ enum class FirefinInstallResult {
 
 object FirefinUpdater {
     private const val releaseApi =
-        "https://api.github.com/repos/dxtchman/Finstack/releases/tags/android-preview"
+        "https://api.github.com/repos/dxtchman/Firefin/releases/tags/android-preview"
     private const val releasePage =
-        "https://github.com/dxtchman/Finstack/releases/tag/android-preview"
+        "https://github.com/dxtchman/Firefin/releases/tag/android-preview"
     private val client = OkHttpClient()
 
     suspend fun check(): FirefinUpdate? = withContext(Dispatchers.IO) {
