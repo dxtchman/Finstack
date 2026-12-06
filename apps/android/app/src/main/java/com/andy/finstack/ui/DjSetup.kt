@@ -190,10 +190,11 @@ fun DjSetupScreen(model: AppModel, page: DjSetupPage) {
             // Saved before the DJ starts (not alongside it), so its first lines are made in this voice; and the DJ is
             // started before this page goes (leaving it would cancel what's still to do here).
             try {
-                model.musicSettings = model.core.obj("music.settings.set",
-                    JSONObject().put("djVoice", page.voice).put("djMood", page.mood))
+                model.core.obj("music.settings.set", JSONObject().put("djVoice", page.voice).put("djMood", page.mood))
             } catch (_: CoreException) {
             }
+            model.setMusicSetting("djVoice", page.voice)  // the app's copy of the settings, in step
+            model.setMusicSetting("djMood", page.mood)
             DjSetup.markDone(context)
             DjSetup.toggle(model, context, page.accountId, on = true)
             model.back()
