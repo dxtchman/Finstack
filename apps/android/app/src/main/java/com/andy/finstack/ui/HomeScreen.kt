@@ -119,8 +119,10 @@ fun HomeScreen(model: AppModel) {
     val top = model.pages.lastOrNull()
     BackHandler(enabled = top != null) { model.back() }
     if (top != null) {
-        // The song playing stays at the bottom of every page but the players and the queue.
-        val mini = model.playback.musicActive && !model.playback.miniGone && top !is PlayerPage && top !is NowPlayingPage && top !is QueuePage &&
+        // The song playing (here, or on another device: "Playing on …") stays at the bottom of every page but the
+        // players and the queue.
+        val mini = (model.playback.musicActive || model.connect.elsewhere != null) && !model.playback.miniGone &&
+            top !is PlayerPage && top !is NowPlayingPage && top !is QueuePage &&
             top !is TastePickerPage && top !is DjSetupPage && top !is MediaTastePage
         // A page over the tabs. In the Glass theme the page is what the floating mini player's glass shows.
         val floatMini = mini && theme.floatingBar

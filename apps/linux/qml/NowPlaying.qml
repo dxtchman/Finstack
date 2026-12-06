@@ -603,7 +603,20 @@ Item {
                     color: np.main
                     onClicked: speedDialog.open()
                 }
-                NowTool { icon: "infinite"; label: "Automix"; on: !!win.musicSettings.automix; color: np.main; onClicked: win.setMusicSetting("automix", !win.musicSettings.automix) }
+                // Automix on or off (with a word about it); hold or right-click for its options, as Sonicwave has it.
+                NowTool {
+                    icon: "infinite"
+                    label: "Automix"
+                    on: !!win.musicSettings.automix
+                    color: np.main
+                    holdable: true
+                    onClicked: {
+                        var want = !win.musicSettings.automix
+                        win.setMusicSetting("automix", want)
+                        win.say(want ? "Automix on (hold the button, or right-click it, for styles and options)" : "Automix off")
+                    }
+                    onHeld: automixSheet.open()
+                }
                 NowTool { icon: "queue"; label: "Queue"; color: np.main; onClicked: win.open("queue", {}) }
             }
         }
@@ -648,5 +661,6 @@ Item {
         ]
     }
     SleepDialog { id: sleepDialog; accent: np.main }
+    AutomixDialog { id: automixSheet }
     SpeedDialog { id: speedDialog; accent: np.main }
 }

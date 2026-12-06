@@ -8,6 +8,8 @@
 #include <mutex>
 #include <regex>
 
+#include "sonica/automix.hpp"
+
 namespace finstack::dj {
 
 const std::vector<std::string>& plan() {
@@ -221,6 +223,32 @@ void commit(Session& s, const Set& set, bool switching, int step) {
     }
     s.kind = set.kind;
     s.title = set.title;
+}
+
+std::vector<std::string> tempoOrder(const std::vector<std::string>& ids, size_t picked,
+                                    const std::function<std::optional<double>(const std::string& id)>& bpm, std::mt19937& rng) {
+    if (ids.size() < 3) return ids;
+    std::map<std::string, double> known;
+    for (const auto& id : ids)
+        if (const auto t = bpm(id)) known[id] = *t;
+    if (known.size() < 3) return ids;
+    const auto tempo = [&known](const std::string& id) -> std::optional<double> {
+        const auto it = known.find(id);
+        return it == known.end() ? std::nullopt : std::optional<double>(it->second);
+    };
+    picked = std::clamp<size_t>(picked, 1, ids.size());
+    const std::vector<std::string> head(ids.begin(), ids.begin() + static_cast<std::ptrdiff_t>(picked));
+    const std::vector<std::string> tail(ids.begin() + static_cast<std::ptrdiff_t>(picked), ids.end());
+    std::vector<std::string> out = sonica::automix::order(head, tempo, head.front(), rng);
+    if (!tail.empty()) {
+        // The rest of the mix on from the set's last song (which leads the order, and isn't added again).
+        const std::string last = out.back();
+        std::vector<std::string> keys{last};
+        keys.insert(keys.end(), tail.begin(), tail.end());
+        for (const auto& k : sonica::automix::order(keys, tempo, last, rng))
+            if (k != last) out.push_back(k);
+    }
+    return out;
 }
 
 std::string switchLine(const Set& set, const std::string& firstTitle, const std::string& firstArtist, std::mt19937& rng) {

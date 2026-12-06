@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -328,6 +329,7 @@ fun NowPlayingScreen(model: AppModel) {
     var picking by remember { mutableStateOf(false) }
     var blockAsk by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var automixOpen by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         playback.loadMusic()
         while (true) {
@@ -599,7 +601,12 @@ fun NowPlayingScreen(model: AppModel) {
                 on = sleep != null, color = main) { sleepOpen = true }
             ToolButton(Icons.Filled.Speed, if (abs(speed - 1) > 0.001) String.format(Locale.US, "%.2g×", speed) else "Speed",
                 on = abs(speed - 1) > 0.001 || abs(music.optDouble("pitch", 1.0) - 1) > 0.001, color = main) { speedOpen = true }
-            ToolButton(Icons.Filled.AllInclusive, "Automix", on = automix, color = main) { model.setMusicSetting("automix", !automix) }
+            // Automix on or off, with a word about it; hold for its options (as Sonicwave has it).
+            ToolButton(Icons.Filled.AllInclusive, "Automix", on = automix, color = main, onLongClick = { automixOpen = true }) {
+                model.setMusicSetting("automix", !automix)
+                android.widget.Toast.makeText(context, if (!automix) "Automix on (hold the button for styles and options)" else "Automix off",
+                    android.widget.Toast.LENGTH_SHORT).show()
+            }
             ToolButton(Icons.AutoMirrored.Filled.QueueMusic, "Queue", on = false, color = main) { model.open(QueuePage()) }
         }
         music.optString("singStatus").takeIf { it.isNotBlank() && singing }?.let {
@@ -619,6 +626,8 @@ fun NowPlayingScreen(model: AppModel) {
             PlayerLook.set(context, id)
         }
     }
+    // Automix's options, in a sheet of glass over the player.
+    if (automixOpen) AutomixSheet(model) { automixOpen = false }
     }
     if (speedOpen) SpeedDialog(model, main) { speedOpen = false }
     if (sleepOpen) SleepDialog(model, main) { sleepOpen = false }
@@ -674,6 +683,45 @@ private fun SideButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
         }
         Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) color else Color.White.copy(alpha = 0.75f),
             maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+/**
+ * Automix's options from the player (hold its button), as Sonicwave has them: a sheet from the bottom, liquid glass in
+ * the Glass theme, with the rows as the core words them (Music's settings have the same). Tap outside or Back closes it.
+ */
+@Composable
+private fun AutomixSheet(model: AppModel, onDismiss: () -> Unit) {
+    val theme = LocalTheme.current
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val rise by androidx.compose.animation.core.animateFloatAsState(if (shown) 0f else 1f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
+        label = "automix sheet")
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
+    val outside = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val inside = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val corner = if (theme.glass) 28.dp else theme.cardRadius.coerceAtMost(28f).dp
+    val shape = RoundedCornerShape(topStart = corner, topEnd = corner)
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f * (1f - rise)))
+        .clickable(interactionSource = outside, indication = null, onClick = onDismiss)) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 600.dp)
+                .graphicsLayer { translationY = size.height * rise }
+                .then(if (theme.glass) Modifier.liquidGlass(shape, theme.surface.toColor().copy(alpha = 0.30f), blur = 26.dp)
+                      else Modifier.clip(shape).background(theme.surfaceHigh.toColor()))
+                .clickable(interactionSource = inside, indication = null) {}
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
+        ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp))
+                .background(theme.textDim.toColor().copy(alpha = 0.5f)))
+            Text("Automix", style = MaterialTheme.typography.titleLarge, color = theme.text.toColor(), fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                AutomixSettings(model)
+            }
+        }
     }
 }
 
@@ -743,15 +791,17 @@ private fun SeekWave(playback: Playback, positionMs: Long, durationMs: Long, wav
 }
 
 /** One of the tools along the bottom: an icon over its name, in the song's colour when on. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ToolButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, color: Color,
-                       enabled: Boolean = true, onClick: () -> Unit) {
+                       enabled: Boolean = true, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val tint = when {
         !enabled -> Color.White.copy(alpha = 0.3f)
         on -> color
         else -> Color.White.copy(alpha = 0.82f)
     }
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp),
+    Column(Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(enabled = enabled, onLongClick = onLongClick, onClick = onClick)
+        .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
         Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)

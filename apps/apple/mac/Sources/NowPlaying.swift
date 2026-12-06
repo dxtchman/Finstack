@@ -32,6 +32,7 @@ struct NowPlayingPage: View {
     @State private var wave: [Double]?
     @State private var prevWave: [Double]?
     @State private var showLyrics = false
+    @State private var automixOpen = false
     @State private var lines: [JSON] = []
     @State private var timed = false
     @State private var lyricsSource = ""
@@ -69,7 +70,7 @@ struct NowPlayingPage: View {
                     }
                     .frame(maxWidth: .infinity)
                     Spacer(minLength: 8)
-                    NowPlayingTools(main: main, hasLyrics: !lines.isEmpty, showLyrics: $showLyrics)
+                    NowPlayingTools(main: main, hasLyrics: !lines.isEmpty, showLyrics: $showLyrics, automixOpen: $automixOpen)
                         .frame(maxWidth: 720)
                         .padding(.bottom, 20)
                 } else {
@@ -81,6 +82,10 @@ struct NowPlayingPage: View {
             .padding(.horizontal, 28)
             .frame(width: g.size.width, height: g.size.height)
         }
+        .overlay {
+            if automixOpen { AutomixSheet { automixOpen = false }.transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.18), value: automixOpen)
         .background { NowPlayingBackdrop(cover: song?.image, main: main) }
         .environmentObject(viz)
         .task(id: song?.image) {
@@ -685,6 +690,7 @@ struct NowPlayingTools: View {
     let main: Color
     let hasLyrics: Bool
     @Binding var showLyrics: Bool
+    @Binding var automixOpen: Bool
 
     var body: some View {
         let sleep = model.music.o("sleep")
@@ -701,7 +707,19 @@ struct NowPlayingTools: View {
                        on: abs(speed - 1) > 0.001, color: main) {}
                 .allowsHitTesting(false)
                 .overlay { Color.clear.contentShape(Rectangle()).opensMenu { speedMenu(speed) } }
-            ToolButton(icon: "infinity", label: "Automix", on: automix, color: main) { model.setMusicSetting("automix", !automix) }
+            // Automix on or off, with a word about it; hold it (or right-click) for its options, as Sonicwave has it.
+            ToolButton(icon: "infinity", label: "Automix", on: automix, color: main) {}
+                .allowsHitTesting(false)
+                .overlay {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture {
+                            model.setMusicSetting("automix", !automix)
+                            model.say(automix ? "Automix off" : "Automix on (hold the button, or right-click it, for styles and options)")
+                        }
+                        .onLongPressGesture(minimumDuration: 0.45) { automixOpen = true }
+                        .contextMenu { Button("Automix options…") { automixOpen = true } }
+                        .help("Automix (hold or right-click for its options)")
+                }
             ToolButton(icon: "list.bullet", label: "Queue", on: false, color: main) { model.open(.queue) }
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
@@ -728,6 +746,34 @@ struct NowPlayingTools: View {
             MenuEntry(v == 1 ? "1×" : "\(String(format: "%g", v))×", nil, chosen: abs(speed - v) < 0.01) {
                 model.setMusicSetting("speed", v)
             }
+        }
+    }
+}
+
+/// Automix's options from the player (hold or right-click its button), as Sonicwave has them: a panel of glass over
+/// the player with the rows as the core words them (Music's settings have the same). A click outside, Escape or Done
+/// closes it; a choice's menu opens over it.
+struct AutomixSheet: View {
+    let close: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { close() }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Automix").font(.titleLarge).foregroundStyle(G.text)
+                AutomixRows()
+                HStack {
+                    Spacer()
+                    GlassPill(text: "Done") { close() }
+                        .keyboardShortcut(.cancelAction)
+                }
+                .padding(.top, 6)
+            }
+            .padding(22)
+            .frame(width: 480)
+            .floatingGlass(RoundedRectangle(cornerRadius: 26, style: .continuous), tint: 0.55)
         }
     }
 }
