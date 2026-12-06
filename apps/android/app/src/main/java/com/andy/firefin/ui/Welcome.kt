@@ -100,12 +100,12 @@ fun WelcomeScreen(model: AppModel) {
     var name by remember { mutableStateOf("") }
     var themeId by remember { mutableStateOf("glass") }
     LaunchedEffect(Unit) {
-        Backdrops.load(context)
         name = (runCatching { model.core.call("settings.get", JSONObject().put("key", "profile.name").put("default", "")) }
             .getOrNull() as? String).orEmpty()
         // Glass is the default look; the preview and the app follow each choice at once.
         if (model.themes.any { it.id == "glass" } && theme.id != "glass") model.chooseTheme("glass")
         themeId = model.theme.id
+        Backdrops.load(context, model.theme.id)
     }
     val askLocal = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         LocalMusic.permissionChanged(granted)
@@ -165,12 +165,14 @@ fun WelcomeScreen(model: AppModel) {
                                 }
                             }
                         }
-                        if (model.theme.glass) {
+                        if (model.theme.hasBackdrop) {
                             Text("Backdrop", style = MaterialTheme.typography.titleSmall, color = theme.text.toColor(),
                                 modifier = Modifier.padding(top = 6.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
                                 items(Backdrops.all, key = { it.first }) { (id, label) ->
-                                    MusicChip(label, selected = Backdrops.current == id) { Backdrops.set(context, id) }
+                                    MusicChip(label, selected = Backdrops.current == id) {
+                                        Backdrops.set(context, model.theme.id, id)
+                                    }
                                 }
                             }
                         }
@@ -216,6 +218,9 @@ private fun ThemeChip(choice: ThemeChoice, selected: Boolean, onClick: () -> Uni
         .then(if (selected) Modifier.border(2.dp, theme.accent.toColor(), shape) else Modifier)
         .clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(8.dp)).background(t.backgroundBrush())) {
+            if (t.hasBackdrop) {
+                BackdropArt(Backdrops.defaultFor(t.id), null, Modifier.fillMaxSize(), glow = 2.5f)
+            }
             Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(width = 34.dp, height = 18.dp)
                 .clip(RoundedCornerShape(t.cardRadius.coerceAtMost(6f).dp)).background(t.surfaceHigh.toColor()))
             Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(14.dp).clip(CircleShape).background(t.accentBrush()))
@@ -257,7 +262,7 @@ private fun PreviewMusicPage(model: AppModel) {
     androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides backdrop) {
         Box(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
             Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-                if (theme.glass) GlassBackdrop(null)
+                if (theme.hasBackdrop) ThemeBackdrop(null)
                 androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides true) {
                     Column(Modifier.fillMaxSize().padding(top = 24.dp)) {
                         Header("Music", onMenu = {}, onSettings = {}, refreshing = false, showRefresh = true, onSearch = null, onRefresh = {})

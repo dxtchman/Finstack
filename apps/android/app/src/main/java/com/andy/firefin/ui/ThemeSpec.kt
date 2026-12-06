@@ -35,6 +35,9 @@ data class ThemeSpec(
     val glass: Boolean,
     val glow: Boolean,
 ) {
+    /** Themes that draw a backdrop beneath their cards and controls. */
+    val hasBackdrop: Boolean get() = glass || id == "cinema" || id == "wave"
+
     companion object {
         /** Cinema's values: what the app shows before the core has answered. */
         val Default = ThemeSpec(

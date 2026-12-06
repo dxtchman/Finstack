@@ -133,7 +133,7 @@ fun HomeScreen(model: AppModel) {
         androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides pageBackdrop) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().backdropSource(pageBackdrop)) {
-                if (theme.glass) GlassBackdrop(model.playback.song?.primaryImage)
+                if (theme.hasBackdrop) ThemeBackdrop(model.playback.song?.primaryImage)
                 androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides (pageBackdrop != null),
                     LocalPageBottom provides (if (floatMini) BarHeight + 16.dp else 0.dp)) {
                 Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
@@ -187,7 +187,7 @@ fun HomeScreen(model: AppModel) {
         // The page, with the Glass theme's backdrop under it: what the floating glass (the bar, the mini player)
         // blurs. Glass inside it is drawn without the blur (it would blur itself).
         Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-        if (theme.glass) GlassBackdrop(model.playback.song?.primaryImage)
+        if (theme.hasBackdrop) ThemeBackdrop(model.playback.song?.primaryImage)
         androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides true) {
         Column(Modifier.fillMaxSize()) {
             // On the Music tab, Refresh copies the music library again.
@@ -733,6 +733,25 @@ private fun ProfileTab(model: AppModel) {
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = bottomRoom),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (model.librariesLoading) {
+            Surface(
+                color = theme.surface.toColor().copy(alpha = 0.94f),
+                shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(12f).dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = theme.accent.toColor())
+                    Column {
+                        Text("Loading your libraries…", color = theme.text.toColor(), fontWeight = FontWeight.SemiBold)
+                        Text("You can keep using Firefin while they appear.", color = theme.textDim.toColor(),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         SectionTitle("Servers")
         for (account in model.accounts) {
             val cardShape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(8f).dp)
@@ -770,8 +789,8 @@ private fun ProfileTab(model: AppModel) {
             ThemeRow(choice, selected = choice.id == theme.id) { scope.launch { model.chooseTheme(choice.id) } }
         }
 
-        if (theme.glass) {
-            // The Glass theme's backdrop: tiles of glass, each showing its backdrop.
+        if (theme.hasBackdrop) {
+            // Each backdrop is remembered separately for the selected theme.
             SectionTitle("Backdrop")
             BackdropPicker(model.playback.song?.primaryImage)
         }
