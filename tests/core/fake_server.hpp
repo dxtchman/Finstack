@@ -2,17 +2,24 @@
 
 // A pretend Jellyfin for the tests: answers the core's requests from the fixture files, and records what it was
 // asked, so tests can check both directions.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "firefin/http.hpp"
 #include "firefin/json.hpp"
+#include "firefin/stream.hpp"
 
 namespace fftest {
 
@@ -555,6 +562,131 @@ private:
 };
 
 // Hands the core a transport that it owns but that forwards to a FakeJellyfin the test keeps.
+// A pretend GitHub with Firefin's newest release: the API's answer to "the latest release", its checksums.txt, and
+// (through streams()) its files, a range at a time.
+struct FakeGitHub : firefin::HttpTransport {
+    static constexpr const char* kApi = "https://api.github.com/repos/dxtchman/Firefin/releases/latest";
+    std::string tag = "v0.1.9";
+    std::string notes = "Faster start\nFixes for the queue";
+    bool prerelease = false;
+    bool draft = false;
+    int apiStatus = 200;               // what the API answers with
+    std::string apiBody;               // sent instead of the release when set
+    bool offline = false;              // nothing answers
+    std::string filesAt = "https://github.com/dxtchman/Firefin/releases/download/";  // where the files' links point
+    std::map<std::string, std::string> files;  // the release's files: name → bytes
+    std::string checksums;             // checksums.txt ("" → the release has none)
+    bool ignoreRange = false;          // files always come whole, with 200
+    long long dropAfter = -1;          // each connection to a file fails after this many bytes
+    int failOpens = 0;                 // the next file requests get no answer
+    int goodOpens = -1;                // after this many file requests the rest get no answer (-1: all are answered)
+    int slowMs = 0;                    // each read of a file takes this long
+    int apiAsks = 0, checksumAsks = 0, fileOpens = 0;
+    std::vector<long long> offsets;    // where each file request started
+    std::vector<firefin::HttpRequest> seen;
+    std::vector<firefin::Headers> fileHeaders;
+    std::mutex mutex;
+
+    std::string fileUrl(const std::string& name) const { return filesAt + tag + "/" + name; }
+
+    firefin::Json release() const {
+        firefin::Json assets = firefin::Json::array();
+        for (const auto& [name, bytes] : files)
+            assets.push_back({{"name", name}, {"size", bytes.size()}, {"browser_download_url", fileUrl(name)}});
+        if (!checksums.empty())
+            assets.push_back({{"name", "checksums.txt"}, {"size", checksums.size()}, {"browser_download_url", fileUrl("checksums.txt")}});
+        return firefin::Json{{"tag_name", tag}, {"name", "Firefin " + tag}, {"body", notes}, {"draft", draft},
+                              {"prerelease", prerelease}, {"assets", assets},
+                              {"html_url", "https://github.com/dxtchman/Firefin/releases/tag/" + tag}};
+    }
+
+    firefin::HttpResponse send(const firefin::HttpRequest& r) override {
+        std::lock_guard<std::mutex> lock(mutex);
+        seen.push_back(r);
+        firefin::HttpResponse out;
+        if (offline) {
+            out.error = "Could not establish connection";
+            return out;
+        }
+        if (r.url == kApi) {
+            apiAsks++;
+            out.status = apiStatus;
+            if (apiStatus == 200) out.body = apiBody.empty() ? release().dump() : apiBody;
+            return out;
+        }
+        if (r.url == fileUrl("checksums.txt")) {
+            checksumAsks++;
+            out.status = checksums.empty() ? 404 : 200;
+            out.body = checksums;
+            return out;
+        }
+        out.status = 404;
+        return out;
+    }
+
+    // One read of a file, which can break off part-way.
+    struct Read : firefin::ByteSource {
+        std::string data;
+        size_t at;
+        long long left;
+        int slowMs;
+        std::atomic<bool> cancelled{false};
+        Read(std::string d, size_t a, long long l, int slow) : data(std::move(d)), at(a), left(l), slowMs(slow) {}
+        long long read(void* buf, size_t n) override {
+            if (slowMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slowMs));
+            if (cancelled || left == 0) return -1;
+            size_t take = std::min(n, data.size() - at);
+            // A little at a time, as a network gives it.
+            take = std::min<size_t>(take, 4096);
+            if (left > 0) take = std::min<size_t>(take, static_cast<size_t>(left));
+            if (take == 0) return 0;
+            std::memcpy(buf, data.data() + at, take);
+            at += take;
+            if (left > 0) left -= static_cast<long long>(take);
+            return static_cast<long long>(take);
+        }
+        void cancel() override { cancelled = true; }
+    };
+
+    struct Streams : firefin::StreamTransport {
+        explicit Streams(FakeGitHub& h) : hub(h) {}
+        FakeGitHub& hub;
+        firefin::StreamOpen open(const std::string& url, const firefin::Headers& headers, long long offset, int) override {
+            std::lock_guard<std::mutex> lock(hub.mutex);
+            hub.fileOpens++;
+            hub.offsets.push_back(offset);
+            hub.fileHeaders.push_back(headers);
+            firefin::StreamOpen o;
+            if (hub.offline || hub.failOpens > 0 || (hub.goodOpens >= 0 && hub.fileOpens > hub.goodOpens)) {
+                if (hub.failOpens > 0) hub.failOpens--;
+                o.error = "Connection refused";
+                return o;
+            }
+            const std::string prefix = hub.filesAt + hub.tag + "/";
+            const auto it = startsWith(url, prefix) ? hub.files.find(url.substr(prefix.size())) : hub.files.end();
+            if (it == hub.files.end()) {
+                o.status = 404;
+                return o;
+            }
+            const long long size = static_cast<long long>(it->second.size());
+            if (hub.ignoreRange || offset == 0) {
+                o.status = 200;
+                o.headers = {{"Content-Length", std::to_string(size)}};
+                o.source = std::make_unique<Read>(it->second, 0, hub.dropAfter, hub.slowMs);
+            } else if (offset >= size) {
+                o.status = 416;
+            } else {
+                o.status = 206;
+                o.headers = {{"Content-Range", "bytes " + std::to_string(offset) + "-" + std::to_string(size - 1) + "/" + std::to_string(size)},
+                             {"Content-Length", std::to_string(size - offset)}};
+                o.source = std::make_unique<Read>(it->second, static_cast<size_t>(offset), hub.dropAfter, hub.slowMs);
+            }
+            return o;
+        }
+    };
+    std::unique_ptr<firefin::StreamTransport> streams() { return std::make_unique<Streams>(*this); }
+};
+
 struct Forward : firefin::HttpTransport {
     explicit Forward(firefin::HttpTransport& t) : target(t) {}
     firefin::HttpResponse send(const firefin::HttpRequest& r) override { return target.send(r); }

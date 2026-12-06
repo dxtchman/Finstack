@@ -13,6 +13,7 @@
 #include "firefin/version.hpp"
 #include "connect.hpp"
 #include "params.hpp"
+#include "updates.hpp"
 #include "sonica/sonica.h"
 
 #if defined(__APPLE__)
@@ -177,6 +178,7 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
     streams_ = makeBuiltinStreamTransport();
     sockets_ = makeBuiltinSocketTransport();
     connect_ = std::make_unique<Connect>(*this);
+    updates_ = std::make_unique<Updates>(*this);
     secrets_ = std::make_unique<DatabaseSecretStore>(*db_);
     musicLibrary_ = std::make_unique<MusicLibrary>(*db_);
     musicLibrary_->setRetryDelay(std::chrono::milliseconds(std::max(0, config_.retryDelayMs)));
@@ -184,7 +186,10 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
     log::info(kTag, "Firefin core " + std::string(FIREFIN_VERSION) + " started on " + config_.platform);
 }
 
-Core::~Core() { stopDj(); }
+Core::~Core() {
+    updates_.reset();
+    stopDj();
+}
 
 void Core::setHttp(std::unique_ptr<HttpTransport> http) {
     std::lock_guard<std::mutex> lock(setupMutex_);
@@ -209,6 +214,11 @@ void Core::setSockets(std::unique_ptr<SocketTransport> sockets) {
 std::shared_ptr<SocketTransport> Core::socketTransport() {
     std::lock_guard<std::mutex> lock(setupMutex_);
     return sockets_;
+}
+
+std::shared_ptr<StreamTransport> Core::streamTransport() {
+    std::lock_guard<std::mutex> lock(setupMutex_);
+    return streams_;
 }
 
 std::unique_ptr<ByteStream> Core::openStream(const std::string& url, const Headers& headers) {
@@ -445,6 +455,7 @@ void Core::registerCommands() {
     // ---- about
     commands_["core.info"] = [this](const Json&) {
         return Json{{"version", FIREFIN_VERSION},
+                    {"appVersion", config_.clientVersion},
                     {"platform", config_.platform},
                     {"deviceName", identity_.deviceName},
                     {"deviceId", identity_.deviceId},
@@ -649,6 +660,7 @@ void Core::registerCommands() {
     registerMusicCommands();
     registerVideoCommands();
     registerConnectCommands();
+    registerUpdateCommands();
 
     // ---- settings
     commands_["settings.get"] = [this](const Json& p) {
@@ -659,8 +671,21 @@ void Core::registerCommands() {
         const Json value = p.contains("value") ? p["value"] : Json();
         if (key == "ui.theme") builtinTheme(value.is_string() ? value.get<std::string>() : "");  // throws if unknown
         setSetting(key, value);
+        if (key == "updates.auto") updates_->wake();
         return Json{{"key", key}, {"value", value}};
     };
+}
+
+// In-app updates (updates.hpp): the newest release on GitHub, downloaded and checked, for the app to put in place.
+void Core::registerUpdateCommands() {
+    commands_["app.update.start"] = [this](const Json& p) {
+        return updates_->start(params::optBool(p, "selfUpdate", false), optString(p, "why"));
+    };
+    commands_["app.update.check"] = [this](const Json&) { return updates_->check(); };
+    commands_["app.update.download"] = [this](const Json& p) { return updates_->download(params::optBool(p, "wait", false)); };
+    commands_["app.update.status"] = [this](const Json&) { return updates_->status(); };
+    commands_["app.update.offered"] = [this](const Json&) { return updates_->offered(); };
+    commands_["app.update.discard"] = [this](const Json& p) { return updates_->discard(optString(p, "why")); };
 }
 
 } // namespace firefin

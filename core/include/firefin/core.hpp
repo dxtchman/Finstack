@@ -26,6 +26,7 @@ class SoundMap;
 }
 class DjClips;
 class Connect;
+class Updates;
 
 struct CoreConfig {
     std::string dataDir;      // ":memory:" for an in-memory database
@@ -38,6 +39,7 @@ struct CoreConfig {
     std::string videoOutput = "auto";     // "auto": video draws into the window it's given; "null" for tests
     std::string videoDir;                 // the video player's fonts (subfont.ttf), where there's no fontconfig
     int retryDelayMs = 1500;              // the first pause before asking the server again for a dropped page
+    int updateCheckSec = 6 * 3600;        // how often GitHub is asked for a newer release while the app runs
 
     static CoreConfig fromJson(const Json& j);
 };
@@ -80,12 +82,14 @@ public:
 
 private:
     friend class Connect;
+    friend class Updates;
     using Handler = std::function<Json(const Json&)>;
     void registerCommands();
     void registerMediaCommands();
     void registerMusicCommands();
     void registerVideoCommands();
     void registerConnectCommands();
+    void registerUpdateCommands();
     // Connect: this device as the list shows it (what plays here), whether anything plays, what another device
     // asked of this one (a socket's Playstate, Play or GeneralCommand), and carrying playback over.
     Json selfDevice();
@@ -94,6 +98,7 @@ private:
     Json playHere(const std::string& accountId, const std::string& sessionId);
     Json playThere(const std::string& accountId, const std::string& sessionId);
     std::shared_ptr<SocketTransport> socketTransport();
+    std::shared_ptr<StreamTransport> streamTransport();
     MusicPlayer* musicPlayerIfAny();
     VideoPlayer* videoPlayerIfAny();
     MusicPlayer& musicPlayer();
@@ -175,6 +180,8 @@ private:
     std::shared_ptr<DjClips> djClips_;
     // After the players, so it goes before them: its thread drives them.
     std::unique_ptr<Connect> connect_;
+    // In-app updates (app.update.*). Last of all, so its thread stops before anything it uses goes.
+    std::unique_ptr<Updates> updates_;
 };
 
 Json toJson(const ServerInfo& s);

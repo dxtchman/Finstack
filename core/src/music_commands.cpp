@@ -38,6 +38,7 @@
 #include "sonica/dsp/eq_math.hpp"
 #include "sound.hpp"
 #include "palette.hpp"
+#include "updates.hpp"
 #include "params.hpp"
 #include "dj.hpp"
 #include "viz.hpp"
@@ -1731,6 +1732,8 @@ void Core::registerMusicCommands() {
     // Which network the phone is on: metered (mobile data) streams at mobileKbps from the next song.
     commands_["music.network"] = [this](const Json& p) {
         metered_.store(optBool(p, "metered", false));
+        // An update waiting for Wi-Fi may come down now.
+        if (updates_) updates_->wake();
         return Json{{"metered", metered_.load()}};
     };
     commands_["music.settings.set"] = [this](const Json& p) {

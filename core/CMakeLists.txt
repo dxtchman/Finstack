@@ -90,6 +90,7 @@ add_library(firefin_core STATIC
     src/log.cpp
     src/model.cpp
     src/theme.cpp
+    src/updates.cpp
     src/url.cpp
     src/video_commands.cpp
     src/video_player.cpp
