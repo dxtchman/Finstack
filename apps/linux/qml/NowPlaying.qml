@@ -1,65 +1,544 @@
 import QtQuick
 import QtQuick.Controls
+import Qt5Compat.GraphicalEffects
 
-// The full player: the cover large over its own colours, the song, the controls, and the radio modes (hold the
-// repeat button on the phone; here they're right under the controls).
-Rectangle {
+// Now playing, as the phone has it: over the cover's own blurred colours, where it's playing from, the record
+// (it turns while the song plays, with the visualizer's ring around it; click it for the square cover), Sing and
+// the DJ either side, the line being sung, the song in its colours, like and leave out, the waveform (or the glass
+// slider) to seek, the controls, and the tools along the bottom. A wide window puts the record beside the rest.
+Item {
     id: np
-    signal close()
-    color: Theme.base
-    property var m: win.music || ({})
-    property var song: m.song || null
-    property string radioMode: "off"
-    function loadRadio() { core.call("music.radioModes", {}, function(ok, r) { if (ok) { modes.model = r.modes; radioMode = r.mode } }) }
-    onVisibleChanged: if (visible) loadRadio()
+    readonly property var m: win.music || ({})
+    readonly property var song: m.song || null
+    readonly property bool live: !!(song && song.radio)
+    property real position: m.positionMs || 0
+    onMChanged: if (!seeking) position = m.positionMs || 0
+    property bool seeking: false
+    property real seekTo: 0
+    property bool showLyrics: false
+    property bool disc: true
+    property var colors: []
+    property var lyrics: []
+    property bool timed: false
+    property string lyricsSource: ""
+    property var bars: null
+    property var bands: []
+    property bool liked: false
+    readonly property color main: colors.length ? colors[0] : Theme.accent
+    readonly property color second: colors.length > 1 ? colors[1] : main
+    readonly property color third: colors.length > 2 ? colors[2] : second
+    readonly property real shown: seeking ? seekTo : position
+    readonly property int currentLine: { if (!timed) return -1; var c = -1; for (var i = 0; i < lyrics.length; i++) if (lyrics[i].timeMs >= 0 && lyrics[i].timeMs <= position) c = i; return c }
+    readonly property bool wide: width >= 1040
+    readonly property string radioMode: (win.musicSettings && win.musicSettings.radioMode) || "off"
+    readonly property string repeatMode: m.repeat || "off"
+    readonly property bool radioOn: radioMode !== "off" && repeatMode === "off"
+    readonly property string account: win.musicAccount
 
-    Image {
-        anchors.fill: parent; source: Theme.image(np.song); fillMode: Image.PreserveAspectCrop; opacity: 0.25; asynchronous: true
-        sourceSize.width: 64   // small and stretched: a soft blur of the cover's colours
-        smooth: true
+    Timer {
+        interval: 200; repeat: true; running: np.visible && !!np.m.playing && !np.live
+        onTriggered: np.position = Math.min(np.position + 200 * (np.m.speed || 1), np.m.durationMs || np.position + 200)
     }
-    Rectangle { anchors.fill: parent; gradient: Gradient { GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.35) } GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.85) } } }
-    IconButton { anchors { left: parent.left; top: parent.top; margins: 18 }
-        glyph: "⌄"; size: 44; onClicked: np.close() }
+    Timer {
+        interval: 1000; repeat: true; running: np.visible && !!np.m.playing && np.live
+        onTriggered: np.position += 1000
+    }
+    // The visualizer's bands, about 30 times a second while playing.
+    Timer {
+        interval: 33; repeat: true; running: np.visible && !!np.m.playing && np.disc && !np.showLyrics
+        onTriggered: core.call("music.spectrum", { bands: 48 }, function(ok, r) {
+            if (!ok || !r.bands) return
+            var old = np.bands.length === r.bands.length ? np.bands : r.bands.map(function() { return 0 })
+            np.bands = r.bands.map(function(b, i) { return b > old[i] ? b : old[i] * 0.8 + b * 0.2 })
+        })
+    }
+    onSongChanged: songExtras()
+    Component.onCompleted: { core.call("music.state", {}, win.musicDone); songExtras() }
+    property string extrasFor: ""
+    function songExtras() {
+        if (!song || song.id === extrasFor) return
+        extrasFor = song.id
+        liked = !!(song.userData && song.userData.favorite)
+        lyrics = []
+        timed = false
+        lyricsSource = ""
+        bars = null
+        bands = []
+        var id = song.id
+        if (!live) {
+            core.call("music.waveform", { accountId: account, id: id }, function(ok, r) { if (ok && np.extrasFor === id) np.bars = r.bars || null })
+            core.call("music.lyrics", { accountId: account, id: id }, function(ok, r) {
+                if (!ok || np.extrasFor !== id) return
+                np.lyrics = r.lines || []
+                np.timed = !!r.timed
+                np.lyricsSource = r.source || ""
+            })
+        }
+        var url = Theme.image(song)
+        if (url) { if (sampler.isImageLoaded(url)) sampler.sample(url); else sampler.loadImage(url) }
+        else colors = []
+    }
+    function seek(ms) { position = ms; core.call("music.seek", { positionMs: Math.round(ms) }, win.musicDone) }
+    function along(f) {
+        var stops = [main, second, third]
+        var x = Math.max(0, Math.min(1, f)) * 2, i = Math.min(1, Math.floor(x)), t = x - i
+        var a = stops[i], b = stops[i + 1]
+        return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, 1)
+    }
+    function cycleRepeat() {
+        var next = repeatMode === "off" ? "all" : repeatMode === "all" ? "one" : "off"
+        core.call("music.setRepeat", { mode: next }, win.musicDone)
+    }
+    function radioMenu(item, x, y) {
+        var e = Theme.radioModes.map(function(r) {
+            return { text: r[1], icon: Theme.radioIcon(r[0]), chosen: r[0] === np.radioMode, action: function() {
+                win.setMusicSetting("radioMode", r[0])
+                if (r[0] !== "off" && np.repeatMode !== "off") core.call("music.setRepeat", { mode: "off" }, win.musicDone)
+            } }
+        })
+        if (np.song) {
+            e.push({ text: "Song radio from this song", icon: "radio", action: function() { win.openRadio(np.song, "music.radio") } })
+            e.push({ text: "Sonic radio from this song", icon: "sonic", action: function() { win.openRadio(np.song, "music.sonicRadio") } })
+        }
+        win.showMenu(item, x, y, e, true)
+    }
+    function artistId() { return Theme.albumArtistId(song) || (song && song.artists && song.artists.length ? song.artists[0].id || "" : "") }
 
-    Row {
+    // Behind it all, whatever the backdrop: the cover, large and blurred, dimmed so the words stay clear.
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.rgba(Theme.base.r + (np.main.r - Theme.base.r) * 0.35, Theme.base.g + (np.main.g - Theme.base.g) * 0.35, Theme.base.b + (np.main.b - Theme.base.b) * 0.35, 1) }
+            GradientStop { position: 1; color: Theme.base }
+        }
+    }
+    Item {
+        anchors.fill: parent
+        clip: true
+        Image {
+            id: blurArt
+            anchors.centerIn: parent
+            width: parent.width * 1.8
+            height: parent.height * 1.8
+            source: Theme.image(np.song)
+            fillMode: Image.PreserveAspectCrop
+            sourceSize.width: 80
+            asynchronous: true
+            visible: false
+        }
+        FastBlur { anchors.fill: blurArt; source: blurArt; radius: 64; opacity: 0.9 }
+    }
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.30) }
+            GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, 0.55) }
+            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.82) }
+        }
+    }
+
+    // The cover's colours: its pixels, shrunk to 32 × 32 here, picked by the core.
+    Canvas {
+        id: sampler
+        x: -64
+        width: 32
+        height: 32
+        opacity: 0
+        onImageLoaded: if (np.song && Theme.image(np.song) && isImageLoaded(Theme.image(np.song))) sample(Theme.image(np.song))
+        function sample(url) {
+            var c = getContext("2d")
+            c.clearRect(0, 0, 32, 32)
+            c.drawImage(url, 0, 0, 32, 32)
+            var d = c.getImageData(0, 0, 32, 32).data
+            var px = []
+            for (var i = 0; i + 3 < d.length; i += 4) px.push(((d[i + 3] * 16777216) + (d[i] << 16) + (d[i + 1] << 8) + d[i + 2]))
+            core.call("music.palette", { pixels: px }, function(ok, r) {
+                if (ok && r.colors && np.song && Theme.image(np.song) === url) np.colors = r.colors.map(function(h) { return Qt.darker(h, 1.0) })
+            })
+        }
+    }
+
+    // The top: close, where it's playing from, and the menu.
+    GlassIcon { id: closeButton; x: 20; y: 14; size: 42; iconSize: 28; icon: "down"; onClicked: win.back() }
+    Column {
+        anchors { horizontalCenter: parent.horizontalCenter; verticalCenter: closeButton.verticalCenter }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: {
+                if (np.live) return "INTERNET RADIO  •  LIVE"
+                for (var i = 0; i < win.accounts.length; i++) if (win.accounts[i].id === np.account && win.accounts[i].server) return String(win.accounts[i].server.kindName || win.accounts[i].server.kind || "Server").toUpperCase() + "  •  STREAMING"
+                return "SERVER  •  STREAMING"
+            }
+            color: Theme.alpha("white", 0.62)
+            font.pixelSize: Theme.labelMedium
+            font.weight: Font.Medium
+            font.letterSpacing: 2
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: !!np.m.format
+            text: String(np.m.format || "").toUpperCase()
+            color: Theme.alpha("white", 0.3)
+            font.pixelSize: Theme.labelSmall
+            font.letterSpacing: 1.5
+        }
+    }
+    GlassIcon {
+        id: moreButton
+        anchors { right: parent.right; rightMargin: 20; verticalCenter: closeButton.verticalCenter }
+        size: 42
+        iconSize: 22
+        icon: "more"
+        onClicked: {
+            if (!np.song) return
+            var e = []
+            if (np.song.albumId) e.push({ text: "Go to album", icon: "album", action: function() { win.openAlbum(np.song.albumId) } })
+            if (np.artistId()) e.push({ text: "Go to artist", icon: "person", action: function() { win.openArtist(np.artistId()) } })
+            e.push({ text: "Song radio", icon: "radio", action: function() { win.openRadio(np.song, "music.radio") } })
+            e.push({ text: "Instant mix", icon: "sparkle", action: function() { win.openRadio(np.song, "music.instantMix") } })
+            e.push({ text: "Sound settings", icon: "equalizer", action: function() { win.open("settings", { which: "music" }) } })
+            win.showMenu(moreButton, moreButton.width, moreButton.height + 8, e, true)
+        }
+    }
+
+    Text {
         anchors.centerIn: parent
-        spacing: 56
-        Rectangle {
-            width: Math.min(np.height * 0.6, 520); height: width; radius: 24; color: Theme.panel; clip: true
-            Image { anchors.fill: parent; source: Theme.image(np.song); fillMode: Image.PreserveAspectCrop; asynchronous: true }
+        visible: !np.song
+        text: "Nothing is playing."
+        color: Theme.alpha("white", 0.62)
+        font.pixelSize: Theme.bodyLarge
+    }
+
+    // The record (or the lyrics), with Sing and the DJ either side.
+    Item {
+        id: stage
+        visible: !!np.song
+        x: np.wide ? Math.max(24, (np.width - panel.width - width - 64) / 2) : (np.width - width) / 2
+        y: np.wide ? closeButton.y + closeButton.height + 12 + (np.height - closeButton.height - 40 - height) / 2 : closeButton.y + closeButton.height + 8
+        width: np.wide ? Math.min(np.height - 120, np.width - panel.width - 120, 620) : Math.min(np.width - 48, 560)
+        height: np.wide ? width : Math.max(160, np.height - panel.height - closeButton.height - 40)
+        CoverView {
+            anchors.fill: parent
+            visible: !np.showLyrics || np.lyrics.length === 0
+            url: Theme.image(np.song)
+            playing: !!np.m.playing
+            disc: np.disc
+            bands: np.bands
+            colors: [np.main, np.second, np.third]
+            onToggle: np.disc = !np.disc
         }
-        Column {
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 14
-            width: 420
-            Text { text: np.song ? np.song.name : ""; color: Theme.text; font.pixelSize: 36; font.weight: Font.Bold; width: parent.width; wrapMode: Text.WordWrap }
-            Text { text: Theme.artistOf(np.song); color: Theme.dim; font.pixelSize: 18; width: parent.width; wrapMode: Text.WordWrap }
-            Text { text: np.song && np.song.album ? np.song.album : ""; color: Theme.dim; font.pixelSize: 15; width: parent.width; elide: Text.ElideRight }
-            Item { width: 1; height: 10 }
-            Row {
-                spacing: 18
-                IconButton { glyph: "⏮"; size: 48; onClicked: core.call("music.previous", {}, function(ok, r) { if (ok) win.music = r }) }
-                Rectangle {
-                    width: 72; height: 72; radius: 36; color: "white"
-                    Text { anchors.centerIn: parent; text: np.m.playing ? "❚❚" : "▶"; color: "black"; font.pixelSize: 26 }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: core.call("music.toggle", {}, function(ok, r) { if (ok) win.music = r }) }
-                }
-                IconButton { glyph: "⏭"; size: 48; onClicked: core.call("music.next", {}, function(ok, r) { if (ok) win.music = r }) }
-            }
-            Text { text: "When the queue runs out"; color: Theme.dim; font.pixelSize: 12; topPadding: 12 }
-            Flow {
-                width: parent.width; spacing: 8
-                Chip { label: "Off"; selected: np.radioMode === "off"; onClicked: { core.callNow("music.settings.set", { radioMode: "off" }); np.radioMode = "off" } }
-                Repeater {
-                    id: modes
-                    Chip { label: modelData.title; selected: np.radioMode === modelData.id; onClicked: { core.callNow("music.settings.set", { radioMode: modelData.id }); np.radioMode = modelData.id } }
-                }
-            }
-            Row {
-                spacing: 10; topPadding: 8
-                Button { text: "Sonic radio from this song"; enabled: !!np.song; onClicked: core.call("music.sonicRadio", { accountId: win.musicAccount, id: np.song.id }, function(ok, r) { if (ok) win.playIds(r.songs.map(function(s) { return s.id }), "", false); else win.say(r.message) }) }
-            }
+        LyricsView {
+            anchors.fill: parent
+            visible: np.showLyrics && np.lyrics.length > 0
+            lines: np.lyrics
+            timed: np.timed
+            current: np.currentLine
+            accent: np.main
+            source: np.lyricsSource
+            onSeek: function(ms) { np.seek(ms) }
+        }
+        SideButton {
+            visible: !np.showLyrics
+            anchors { left: parent.left; bottom: parent.bottom }
+            icon: "mic"
+            label: "Sing"
+            on: np.m.vocals !== undefined && np.m.vocals < 0.999
+            color: np.main
+            onClicked: core.call("music.sing", { on: !on }, win.musicDone)
+        }
+        SideButton {
+            visible: !np.showLyrics
+            anchors { right: parent.right; bottom: parent.bottom }
+            icon: "sonic"
+            label: on ? "DJ on" : "Start DJ"
+            on: !!np.m.dj
+            color: np.main
+            onClicked: core.call("music.dj", { accountId: np.account, on: !on }, win.musicDone)
         }
     }
+
+    // The song, and everything to do with it.
+    Column {
+        id: panel
+        visible: !!np.song
+        width: np.wide ? Math.min(500, np.width * 0.42) : Math.min(np.width - 48, 560)
+        x: np.wide ? stage.x + stage.width + 64 : (np.width - width) / 2
+        y: np.wide ? Math.max(closeButton.y + closeButton.height + 12, (np.height - height) / 2 + 20) : np.height - height - 16
+        spacing: 0
+        // The line being sung (click for all of them).
+        Item {
+            width: parent.width
+            height: 44
+            visible: np.lyrics.length > 0 && !np.showLyrics
+            Text {
+                anchors.centerIn: parent
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: "♪  " + (np.currentLine >= 0 ? (np.lyrics[np.currentLine].text || "♪") : (np.lyrics.length ? (np.lyrics.filter(function(l) { return l.text })[0] || { text: "" }).text : ""))
+                color: Theme.alpha("white", 0.62)
+                font.pixelSize: Theme.titleMedium
+                elide: Text.ElideRight
+            }
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: np.showLyrics = true }
+        }
+        // The song, in its colours.
+        Item {
+            width: parent.width
+            height: title.implicitHeight + 4
+            Text {
+                id: title
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: np.song ? np.song.name || "" : ""
+                font.pixelSize: 26
+                font.weight: Font.Bold
+                elide: Text.ElideRight
+                color: "white"
+                visible: false
+            }
+            LinearGradient {
+                anchors.fill: title
+                source: title
+                start: Qt.point(0, 0)
+                end: Qt.point(title.width, title.height)
+                gradient: Gradient {
+                    GradientStop { position: 0; color: Qt.lighter(np.main, 1.25) }
+                    GradientStop { position: 1; color: Qt.lighter(np.second, 1.25) }
+                }
+            }
+        }
+        LinkText {
+            width: parent.width
+            text: Theme.artistOf(np.song)
+            color: "white"
+            size: Theme.titleMedium
+            link: np.artistId() !== ""
+            onClicked: win.openArtist(np.artistId())
+        }
+        LinkText {
+            width: parent.width
+            visible: !!(np.song && np.song.album)
+            text: np.song ? np.song.album || "" : ""
+            color: Theme.alpha("white", 0.62)
+            size: Theme.titleMedium
+            link: !!(np.song && np.song.albumId)
+            onClicked: win.openAlbum(np.song.albumId)
+        }
+        // Less of this, block · copy, add to a playlist, like.
+        Item {
+            width: parent.width
+            height: 58
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 10
+                GlassIcon { icon: "thumbDown"; tip: "Less like this"; onClicked: { win.blockSong(np.song, false); win.nextSong() } }
+                GlassIcon { icon: "block"; tip: "Block the artist"; onClicked: blockAsk.open() }
+            }
+            Row {
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                spacing: 10
+                GlassIcon { icon: "addCircle"; tip: "Add to a playlist"; onClicked: playlistPicker.pick([np.song.id]) }
+                GlassIcon {
+                    icon: np.liked ? "favorite" : "favoriteBorder"
+                    iconColor: np.liked ? np.main : "white"
+                    tip: np.liked ? "Liked" : "Like"
+                    onClicked: {
+                        var want = !np.liked
+                        np.liked = want
+                        core.call("music.setFavorite", { accountId: np.account, id: np.song.id, favorite: want }, function(ok, r) { if (!ok) { np.liked = !want; win.say(r.message) } })
+                    }
+                }
+            }
+        }
+        // Where in the song: the waveform, else the glass slider; live radio has neither.
+        Item {
+            width: parent.width
+            height: np.live ? 40 : (np.bars && np.bars.length ? 60 : 34)
+            Text {
+                visible: np.live
+                anchors.centerIn: parent
+                text: "LIVE  ·  " + Theme.time(np.position)
+                color: np.main
+                font.pixelSize: Theme.labelLarge
+                font.weight: Font.DemiBold
+            }
+            Waveform {
+                anchors.fill: parent
+                anchors.topMargin: 6
+                visible: !np.live && !!np.bars && np.bars.length > 0
+                bars: np.bars || []
+                fraction: np.m.durationMs > 0 ? np.shown / np.m.durationMs : 0
+                played: np.along
+                onDrag: function(f) { np.seeking = true; np.seekTo = f * (np.m.durationMs || 0) }
+                onDropped: function(f) { np.seeking = false; np.seek(f * (np.m.durationMs || 0)) }
+            }
+            GlassSlider {
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                visible: !np.live && !(np.bars && np.bars.length)
+                from: 0
+                to: Math.max(1, np.m.durationMs || 1)
+                value: np.position
+                accent: np.main
+                onMoved: function(v) { np.seeking = true; np.seekTo = v }
+                onReleased: function(v) { np.seeking = false; np.seek(v) }
+            }
+        }
+        Item {
+            visible: !np.live
+            width: parent.width
+            height: 22
+            Text { text: Theme.time(np.shown); color: Theme.alpha("white", 0.62); font.pixelSize: Theme.labelLarge; font.weight: Font.Medium }
+            Text { anchors.right: parent.right; text: "-" + Theme.time((np.m.durationMs || 0) - np.shown); color: Theme.alpha("white", 0.62); font.pixelSize: Theme.labelLarge; font.weight: Font.Medium }
+        }
+        // The controls.
+        Item {
+            width: parent.width
+            height: 100
+            IconButton {
+                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                size: 48
+                iconSize: 28
+                icon: "shuffle"
+                color: np.m.shuffle ? np.main : Theme.alpha("white", 0.62)
+                onClicked: core.call("music.setShuffle", { on: !np.m.shuffle }, win.musicDone)
+            }
+            IconButton {
+                x: parent.width * 0.27 - width / 2
+                anchors.verticalCenter: parent.verticalCenter
+                size: 60
+                iconSize: 44
+                icon: "previous"
+                onClicked: win.previousSong()
+            }
+            Item {
+                id: playButton
+                anchors.centerIn: parent
+                width: 80
+                height: 80
+                RectangularGlow { anchors.fill: parent; glowRadius: 14; spread: 0; color: Qt.rgba(0, 0, 0, 0.45); cornerRadius: 40 + glowRadius }
+                Rectangle { anchors.fill: parent; radius: 40; color: Qt.rgba(1, 1, 1, playPress.containsMouse ? 0.22 : 0.16) }
+                Edge { anchors.fill: parent; radius: 40; strength: 1.3 }
+                Icon { anchors.centerIn: parent; visible: !np.m.buffering; name: np.m.playing ? "pause" : "play"; size: 42; color: "white" }
+                Spinner { anchors.centerIn: parent; visible: !!np.m.buffering; size: 30; color: "white" }
+                Press { id: playPress; onClicked: win.toggleMusic() }
+            }
+            IconButton {
+                x: parent.width * 0.73 - width / 2
+                anchors.verticalCenter: parent.verticalCenter
+                size: 60
+                iconSize: 44
+                icon: "next"
+                enabled: !!np.m.hasNext
+                onClicked: win.nextSong()
+            }
+            // Repeat; hold it (or right-click) for radio: what plays when the queue runs out.
+            Item {
+                id: repeatButton
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                width: 64
+                height: 58
+                Rectangle { anchors.fill: parent; radius: 14; color: Qt.rgba(1, 1, 1, repeatArea.containsMouse ? 0.08 : 0) }
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 2
+                    Icon {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        name: np.repeatMode === "one" ? "repeatOne" : np.radioOn ? Theme.radioIcon(np.radioMode) : "repeat"
+                        size: 28
+                        color: np.repeatMode !== "off" || np.radioOn ? np.main : Theme.alpha("white", 0.62)
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: np.repeatMode === "one" ? "repeat 1" : np.repeatMode === "all" ? "repeat" : np.radioOn ? (Theme.radioModes.filter(function(r) { return r[0] === np.radioMode })[0] || ["", "radio"])[1] : "hold"
+                        color: Theme.alpha("white", 0.62)
+                        font.pixelSize: Theme.labelSmall
+                    }
+                }
+                MouseArea {
+                    id: repeatArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    pressAndHoldInterval: 450
+                    property bool held: false
+                    onPressed: held = false
+                    onPressAndHold: { held = true; np.radioMenu(repeatButton, repeatButton.width, 0) }
+                    onClicked: function(m) {
+                        if (m.button === Qt.RightButton) np.radioMenu(repeatButton, repeatButton.width, 0)
+                        else if (!held) np.cycleRepeat()
+                    }
+                }
+            }
+        }
+        // The tools.
+        Item {
+            width: parent.width
+            height: 66
+            Rectangle { anchors.fill: parent; radius: height / 2; color: Qt.rgba(1, 1, 1, 0.05) }
+            Edge { anchors.fill: parent; radius: height / 2; strength: 1 }
+            Row {
+                anchors.centerIn: parent
+                spacing: Math.max(0, (parent.width - 16 - 6 * 66) / 5)
+                NowTool { icon: "quote"; label: "Lyrics"; on: np.showLyrics; color: np.main; enabled: np.lyrics.length > 0; onClicked: np.showLyrics = !np.showLyrics }
+                NowTool { icon: "equalizer"; label: "Sound"; color: np.main; onClicked: win.open("settings", { which: "music" }) }
+                NowTool {
+                    icon: "timer"
+                    label: !np.m.sleep ? "Sleep" : np.m.sleep.endOfSong ? "End" : Theme.time(np.m.sleep.leftMs)
+                    on: !!np.m.sleep
+                    color: np.main
+                    onClicked: sleepDialog.open()
+                }
+                NowTool {
+                    icon: "speed"
+                    label: Math.abs((np.m.speed || 1) - 1) > 0.001 ? Number(np.m.speed).toFixed(2).replace(/0$/, "") + "×" : "Speed"
+                    on: Math.abs((np.m.speed || 1) - 1) > 0.001 || Math.abs((np.m.pitch || 1) - 1) > 0.001
+                    color: np.main
+                    onClicked: speedDialog.open()
+                }
+                NowTool { icon: "infinite"; label: "Automix"; on: !!win.musicSettings.automix; color: np.main; onClicked: win.setMusicSetting("automix", !win.musicSettings.automix) }
+                NowTool { icon: "queue"; label: "Queue"; color: np.main; onClicked: win.open("queue", {}) }
+            }
+        }
+        // How loud.
+        Row {
+            anchors.horizontalCenter: parent.horizontalCenter
+            topPadding: 14
+            spacing: 10
+            Icon { name: "volume"; size: 18; color: Theme.alpha("white", 0.62); anchors.verticalCenter: parent.verticalCenter }
+            GlassSlider {
+                width: Math.min(260, panel.width - 80)
+                anchors.verticalCenter: parent.verticalCenter
+                from: 0
+                to: 1
+                value: np.m.volume !== undefined ? np.m.volume : 1
+                accent: "white"
+                onMoved: function(v) { core.call("music.settings.set", { volume: v }, function() {}) }
+                onReleased: function(v) { core.call("music.settings.set", { volume: v }, function(ok, r) { if (ok) win.musicSettings = r }) }
+            }
+        }
+        Text {
+            visible: !!np.m.singStatus && np.m.vocals !== undefined && np.m.vocals < 0.999
+            width: parent.width
+            topPadding: 6
+            horizontalAlignment: Text.AlignHCenter
+            text: np.m.singStatus || ""
+            color: np.main
+            font.pixelSize: Theme.labelSmall
+            elide: Text.ElideRight
+        }
+    }
+
+    GlassDialog {
+        id: blockAsk
+        readonly property string artist: Theme.artistOf(np.song).split(", ")[0]
+        title: "Block " + artist + "?"
+        text: "Their songs won't play in your mixes, song radio or the DJ's sets. You can undo it on the taste page."
+        buttons: [
+            PillButton { text: "Block"; onClicked: { blockAsk.close(); win.blockSong(np.song, true); win.nextSong() } },
+            PillButton { kind: "text"; text: "Cancel"; onClicked: blockAsk.close() }
+        ]
+    }
+    SleepDialog { id: sleepDialog; accent: np.main }
+    SpeedDialog { id: speedDialog; accent: np.main }
 }

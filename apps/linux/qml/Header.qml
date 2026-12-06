@@ -1,0 +1,82 @@
+import QtQuick
+
+// A tab's header, as the phone's: the title large and bold with a small ⌄ after it (it opens a menu of the tabs),
+// and on the right the tab's Settings and Refresh as round glass buttons (a spinner in Refresh's place while
+// refreshing). A settings page keeps the title exactly where it was and puts Back where the gear was.
+Item {
+    id: h
+    property string title: ""
+    property string subtitle: ""          // a settings page: "Settings" after the tab's title
+    property bool settingsMode: false
+    property bool showSettings: true
+    property bool showRefresh: true
+    property bool refreshing: false
+    signal menu()
+    signal settings()
+    signal refresh()
+    signal back()
+    height: 12 + 46 + 8
+
+    Item {
+        id: titleBox
+        x: 12
+        y: 12
+        height: 46
+        width: titleRow.width + 16
+        Rectangle {
+            anchors.fill: parent
+            radius: 12
+            color: Qt.rgba(1, 1, 1, titlePress.containsMouse && !h.settingsMode ? 0.06 : 0)
+            Behavior on color { ColorAnimation { duration: 120 } }
+        }
+        Row {
+            id: titleRow
+            x: 8
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 10
+            Text {
+                text: h.title
+                color: Theme.text
+                font.pixelSize: Theme.pageTitle
+                font.weight: Font.Bold
+                font.letterSpacing: -0.6
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                visible: h.subtitle !== ""
+                text: h.subtitle
+                color: Theme.text
+                font.pixelSize: Theme.pageTitle
+                font.weight: Font.Bold
+                font.letterSpacing: -0.6
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Icon {
+                visible: !h.settingsMode
+                name: "down"
+                size: 22
+                color: Theme.dim
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenterOffset: 2
+            }
+        }
+        Press { id: titlePress; enabled: !h.settingsMode; hoverScale: 1; pressScale: 0.97; onClicked: h.menu() }
+    }
+
+    Row {
+        anchors { right: parent.right; rightMargin: 8; verticalCenter: titleBox.verticalCenter }
+        spacing: 8
+        HeaderButton {
+            visible: h.settingsMode || h.showSettings
+            icon: h.settingsMode ? "back" : "settings"
+            onClicked: h.settingsMode ? h.back() : h.settings()
+        }
+        Item {
+            visible: h.showRefresh || h.settingsMode
+            width: 42
+            height: 42
+            HeaderButton { anchors.fill: parent; visible: !h.refreshing && !h.settingsMode; icon: "refresh"; onClicked: h.refresh() }
+            Spinner { anchors.centerIn: parent; visible: h.refreshing && !h.settingsMode }
+        }
+    }
+}

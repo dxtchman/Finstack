@@ -1,129 +1,488 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
+import Qt5Compat.GraphicalEffects
 
-// The window: the backdrop, the sidebar, the page, and the player bar along the bottom (as the Sonicwave desktop
-// app has it). Server setup first when there's no server yet.
+// The window, laid out as the phone's tabs: the backdrop, the tab's header, search and sections, pages opened over
+// the tabs, and floating at the bottom the mini player above the tab bar (Media, Music, Profile). Server setup first
+// when there's no server yet. What floats is liquid glass over a blurred copy of the page under it.
 ApplicationWindow {
     id: win
-    width: 1280; height: 820
+    width: dev.width || 1280; height: dev.height || 820
     minimumWidth: 900; minimumHeight: 600
-    visible: true
+    // Start options while working on the look (FINSTACK_DEV): {"hidden": true} keeps the window off the screen for
+    // screenshots, and the rest picks the tab, section and size.
+    readonly property var dev: { try { return devOptions ? JSON.parse(devOptions) : ({}) } catch (e) { return ({}) } }
+    visible: !dev.hidden
     title: "Finstack"
     color: Theme.base
 
     property var accounts: []
+    property bool accountsLoaded: false
+    property bool librariesLoaded: false   // the tabs are made once the libraries are known
     property var libraries: []
-    property string page: "media"        // media, foryou, songs, albums, artists, playlists, genres, local, search, settings
-    property var album: null             // an album (or mix) opened over the page: {kind, id, title, ...}
-    property var music: ({})             // music.state
-    property bool playerOpen: false
+    property var music: ({})              // music.state
+    property var musicSettings: ({})
+    property var videoSettings: ({})
+    property var musicStatus: ({})
+    property var musicSync: null          // {done, total} while the music library is being copied
+    property string musicSyncError: ""
+    property int musicVersion: 0          // goes up after each copy of the library: the lists load again
+    property bool refreshing: false
+    property int refreshCount: 0          // goes up with Refresh: the Media pages load again
+    property string tab: dev.tab || ""
+    property bool barCompact: false       // scrolled down: the tab bar shows its icons only
     property string problem: ""
-    readonly property string musicAccount: { for (var i = 0; i < libraries.length; i++) if (libraries[i].tab === "music") return libraries[i].accountId; return accounts.length ? accounts[0].id : "" }
-    readonly property string mediaAccount: { for (var i = 0; i < libraries.length; i++) if (libraries[i].tab === "movies_tv") return libraries[i].accountId; return accounts.length ? accounts[0].id : "" }
 
-    function say(text) { problem = text; problemTimer.restart() }
+    readonly property var mediaLibraries: libraries.filter(function(l) { return l.tab === "movies_tv" })
+    readonly property bool hasMusic: libraries.some(function(l) { return l.tab === "music" })
+    readonly property string musicAccount: { for (var i = 0; i < libraries.length; i++) if (libraries[i].tab === "music") return libraries[i].accountId; return "" }
+    readonly property string mediaAccount: { for (var i = 0; i < libraries.length; i++) if (libraries[i].tab === "movies_tv") return libraries[i].accountId; return accounts.length ? accounts[0].id : "" }
+    readonly property var tabs: {
+        var t = []
+        if (mediaLibraries.length) t.push({ id: "media", title: "Media", icon: "tv" })
+        if (hasMusic) t.push({ id: "music", title: "Music", icon: "music" })
+        t.push({ id: "profile", title: "Profile", icon: "person" })
+        return t
+    }
+    readonly property string currentTab: { for (var i = 0; i < tabs.length; i++) if (tabs[i].id === tab) return tab; return tabs.length ? tabs[0].id : "profile" }
+    readonly property string currentTitle: { for (var i = 0; i < tabs.length; i++) if (tabs[i].id === currentTab) return tabs[i].title; return "" }
+
+    // The pages over the tabs, the top one last.
+    property var pageStack: []
+    readonly property Item topPage: pageStack.length ? pageStack[pageStack.length - 1] : null
+    readonly property string topKind: topPage ? topPage.kind : ""
+    readonly property bool musicActive: !!(music && music.song)
+    readonly property bool miniShown: musicActive && accounts.length > 0 && ["nowplaying", "queue"].indexOf(topKind) < 0
+    readonly property bool tabBarShown: accounts.length > 0 && pageStack.length === 0
+    // Room a page leaves at its bottom for what floats over it.
+    readonly property real bottomRoom: (tabBarShown ? 120 : 24) + (miniShown ? (tabBarShown ? 72 : 78) : 0)
+    // What floating glass shows through it.
+    readonly property Item glassSource: pageBlur
+
+    // Ctrl+F: the tab showing puts the cursor in its search field.
+    signal findRequested()
+
+    // A tab's page scrolled by d (now at y): down shrinks the tab bar to its icons, up (or the top) brings it back.
+    function scrolledBy(d, y) {
+        if (y <= 8) barCompact = false
+        else if (d > 6) barCompact = true
+        else if (d < -6) barCompact = false
+    }
+    function say(text) { if (!text) return; problem = text; problemTimer.restart() }
+    function loadLibraries(refresh) {
+        core.call("libraries.list", { refresh: !!refresh }, function(ok, l) {
+            if (ok) libraries = l.libraries || []
+            Qt.callLater(function() { librariesLoaded = true })
+        })
+    }
     function refresh() {
         core.call("accounts.list", {}, function(ok, r) {
+            accountsLoaded = true
             if (!ok) return
             accounts = r
             if (r.length === 0) return
-            core.call("libraries.list", {}, function(ok2, l) { if (ok2) libraries = l.libraries })
+            loadLibraries(false)
             core.call("music.state", {}, function(ok3, s) { if (ok3) music = s })
+            core.call("music.settings.get", {}, function(ok4, s) { if (ok4) musicSettings = s })
+            core.call("video.settings.get", {}, function(ok5, s) { if (ok5) videoSettings = s })
         })
     }
-    function open(p) { album = null; page = p }
-    // Plays songs from a list (ids), starting at one.
+    // Refresh: the servers' libraries and home rows again; on Music, the library copy catches up.
+    function refreshTab() {
+        if (currentTab === "music") { syncMusic(false); return }
+        refreshing = true
+        core.call("libraries.list", { refresh: true }, function(ok, l) {
+            refreshing = false
+            if (ok) libraries = l.libraries || []
+            refreshCount++
+        })
+    }
+    function loadMusicStatus(then) {
+        if (!musicAccount) return
+        core.call("music.status", { accountId: musicAccount }, function(ok, r) {
+            if (ok) musicStatus = r
+            if (then) then(ok ? r : null)
+        })
+    }
+    // Brings the music library's copy up to date (progress in musicSync).
+    function syncMusic(full) {
+        if (!musicAccount || musicSync) return
+        musicSync = { done: 0, total: 0 }
+        musicSyncError = ""
+        core.call("music.sync", { accountId: musicAccount, full: !!full }, function(ok, r) {
+            musicSync = null
+            if (ok) {
+                musicStatus = r
+                musicVersion++
+                core.call("music.sound.sync", { accountId: musicAccount }, function() {})
+            } else musicSyncError = r.message || "The music library couldn't be copied"
+        })
+    }
+    function setMusicSetting(key, value) {
+        var p = {}
+        p[key] = value
+        var copy = JSON.parse(JSON.stringify(musicSettings || {}))
+        copy[key] = value
+        musicSettings = copy
+        core.call("music.settings.set", p, function(ok, r) { if (ok) musicSettings = r; else say(r.message) })
+    }
+    function setVideoSetting(key, value) {
+        var p = {}
+        p[key] = value
+        var copy = JSON.parse(JSON.stringify(videoSettings || {}))
+        copy[key] = value
+        videoSettings = copy
+        core.call("video.settings.set", p, function(ok, r) { if (ok) videoSettings = r; else say(r.message) })
+    }
+    function setBackdrop(id) {
+        Theme.backdrop = id
+        core.call("settings.set", { key: "ui.backdrop", value: id }, function() {})
+    }
+
+    // ------------------------------------------------------------ playing
+
+    function musicDone(ok, r) { if (ok) music = r; else say(r.message) }
+    // Plays songs by id, starting at one.
     function playIds(ids, startId, shuffle) {
+        if (!ids || !ids.length) return
         var p = { accountId: musicAccount, ids: ids, shuffle: !!shuffle }
         if (startId) p.startId = startId
-        core.call("music.play", p, function(ok, r) { if (ok) music = r; else say(r.message) })
+        core.call("music.play", p, musicDone)
     }
-    function playVideo(item) {
+    function playWhich(which, startId, shuffle) {
+        var p = { accountId: musicAccount, shuffle: !!shuffle }
+        for (var k in which) p[k] = which[k]
+        if (startId) p.startId = startId
+        core.call("music.play", p, musicDone)
+    }
+    function queueIds(ids, next) {
+        core.call("music.queue.add", { accountId: musicAccount, ids: ids, next: !!next }, function(ok, r) {
+            if (ok) say(next ? "Plays next" : "Added to the queue"); else say(r.message)
+        })
+    }
+    function queueWhich(which, next) {
+        var p = { accountId: musicAccount, next: !!next }
+        for (var k in which) p[k] = which[k]
+        core.call("music.queue.add", p, function(ok, r) { if (ok) say("Added to the queue"); else say(r.message) })
+    }
+    function toggleMusic() { core.call("music.toggle", {}, musicDone) }
+    function nextSong() { core.call("music.next", {}, musicDone) }
+    function previousSong() { core.call("music.previous", {}, musicDone) }
+    // The whole library shuffled (up to 1000 songs picked at random).
+    function shuffleLibrary() {
+        core.call("music.songs", { accountId: musicAccount, sortBy: "random", limit: 1000 }, function(ok, r) {
+            if (ok && r.items && r.items.length) playIds(r.items.map(function(s) { return s.id }), "", false)
+            else if (!ok) say(r.message)
+        })
+    }
+    function playVideo(item, fromStart) {
+        if (dev.hidden) return  // never on the screen while working on the look
         videoWin.show()
         videoWin.raise()
         core.attachVideo(videoWin)
-        core.call("video.open", { accountId: item.accountId || mediaAccount, itemId: item.id, startMs: (item.userData && item.userData.positionMs) || 0 }, function(ok, r) { if (!ok) { say(r.message); videoWin.hide() } })
+        var start = fromStart ? 0 : ((item.userData && item.userData.positionMs) || 0)
+        core.call("video.open", { accountId: item.accountId || mediaAccount, itemId: item.id, startMs: start }, function(ok, r) {
+            if (!ok) { say(r.message); videoWin.hide() }
+        })
+    }
+    // A film or episode plays; a show plays its next episode.
+    function play(item) {
+        if (!item) return
+        if (item.type === "series") {
+            core.call("tv.nextUp", { accountId: item.accountId || mediaAccount, seriesId: item.id }, function(ok, r) {
+                if (ok && r.item) playVideo(r.item); else openItem(item)
+            })
+        } else if (Theme.isPlayable(item)) playVideo(item)
+        else openItem(item)
     }
 
-    Component.onCompleted: refresh()
+    // ------------------------------------------------------------ pages
+
+    // Where clicking an item goes: its details (a season opens its show at that season).
+    function openItem(item) {
+        if (!item) return
+        if (item.type === "season" && item.seriesId) open("details", { accountId: item.accountId || mediaAccount, itemId: item.seriesId, season: item.id })
+        else if (item.type === "folder" || (item.isFolder && item.type !== "series" && item.type !== "boxset" && item.type !== "season"))
+            open("library", { accountId: item.accountId || mediaAccount, parentId: item.id, title: item.name || "" })
+        else open("details", { accountId: item.accountId || mediaAccount, itemId: item.id })
+    }
+    function openAlbum(id) { if (id) open("album", { albumId: id }) }
+    function openArtist(id) { if (id) open("artist", { artistId: id }) }
+    function open(kind, props) {
+        var comp = ({ album: albumPage, artist: artistPage, songs: songsPage, details: detailsPage, library: libraryPage,
+                      queue: queuePage, nowplaying: nowPlayingPage, settings: settingsPage, genre: genrePage,
+                      taste: tastePage, addserver: addServerPage })[kind]
+        if (!comp) return
+        menu.close()
+        var shell = pageShell.createObject(pageHost, { kind: kind })
+        var content = comp.createObject(shell.holder, props || {})
+        content.anchors.fill = shell.holder
+        shell.content = content
+        if (topPage) topPage.covered = true
+        var s = pageStack.slice()
+        s.push(shell)
+        pageStack = s
+        Qt.callLater(function() { shell.shown = true })
+    }
+    // Escape and the back buttons: the menu, then the top page.
+    function back() {
+        if (menu.isOpen) { menu.close(); return true }
+        if (!pageStack.length) return false
+        var s = pageStack.slice()
+        var top = s.pop()
+        pageStack = s
+        if (s.length) s[s.length - 1].covered = false
+        top.leave()
+        return true
+    }
+    function closeAllPages() {
+        while (pageStack.length) back()
+    }
+    // A glass menu beside a point in the window: entries are {text, icon, chosen, action}.
+    function showMenu(item, x, y, entries, alignRight) {
+        var p = item ? item.mapToItem(win.contentItem, x, y) : Qt.point(x, y)
+        menu.show(p.x, p.y, entries, alignRight !== false)
+    }
+    // A song's menu: queue it, go to its album or artist, like it, radio, leave it out.
+    function songMenu(item, x, y, song, opts) {
+        opts = opts || {}
+        var e = []
+        e.push({ text: "Play next", icon: "playNext", action: function() { queueIds([song.id], true) } })
+        e.push({ text: "Add to queue", icon: "queue", action: function() { queueIds([song.id], false) } })
+        if (song.albumId && opts.showAlbum !== false) e.push({ text: "Go to album", icon: "album", action: function() { openAlbum(song.albumId) } })
+        var artistId = Theme.albumArtistId(song) || (song.artists && song.artists.length ? song.artists[0].id : "")
+        if (artistId) e.push({ text: "Go to artist", icon: "person", action: function() { openArtist(artistId) } })
+        var fav = !!(song.userData && song.userData.favorite)
+        e.push({ text: fav ? "Remove from favorites" : "Add to favorites", icon: fav ? "favorite" : "favoriteBorder", action: function() {
+            core.call("music.setFavorite", { accountId: musicAccount, id: song.id, favorite: !fav }, function(ok, r) {
+                if (ok) { if (!song.userData) song.userData = {}; song.userData.favorite = !fav; say(fav ? "Removed from favorites" : "Added to favorites") }
+                else say(r.message)
+            })
+        } })
+        e.push({ text: "Add to playlist…", icon: "playlistAdd", action: function() { playlistPicker.pick([song.id]) } })
+        e.push({ text: "Song radio", icon: "radio", action: function() { openRadio(song, "music.radio") } })
+        e.push({ text: "Sonic radio", icon: "sonic", action: function() { openRadio(song, "music.sonicRadio") } })
+        e.push({ text: "Instant mix", icon: "sparkle", action: function() { openRadio(song, "music.instantMix") } })
+        e.push({ text: "Don't play this song", icon: "block", action: function() { blockSong(song, false) } })
+        e.push({ text: "Don't play this artist", icon: "block", action: function() { blockSong(song, true) } })
+        if (opts.onRemove) e.push({ text: "Remove from this playlist", icon: "removeCircle", action: opts.onRemove })
+        showMenu(item, x, y, e, true)
+    }
+    // Song radio, Sonic radio or the server's Instant mix for a song, as a page of songs.
+    function openRadio(song, method) {
+        var title = method === "music.instantMix" ? "Instant mix" : method === "music.sonicRadio" ? song.name + " sonic radio" : song.name + " radio"
+        var sub = method === "music.instantMix" ? "From your server, like " + song.name : method === "music.sonicRadio" ? "Songs that sound like " + song.name : "Songs like " + song.name
+        open("songs", { fetch: method, fetchId: song.id, title: title, subtitle: sub, covers: [Theme.image(song)] })
+    }
+    // Leaves a song or its artist out of every mix and song radio (undone on the taste page).
+    function blockSong(song, artist) {
+        var name = artist ? Theme.artistOf(song).split(", ")[0] : song.name
+        core.call("music.block", { accountId: musicAccount, kind: artist ? "artist" : "song", id: artist ? name : song.id, name: name }, function(ok, r) {
+            if (ok) { say(artist ? name + " won't play in your mixes" : "That song won't play in your mixes"); musicVersion++ } else say(r.message)
+        })
+    }
+
+    Component.onCompleted: {
+        var b = core.callNow("settings.get", { key: "ui.backdrop", default: "jellyfin" })
+        if (b) Theme.backdrop = b
+        if (dev.backdrop) Theme.backdrop = dev.backdrop
+        refresh()
+    }
+    onAccountsChanged: if (accounts.length === 0) { pageStack.forEach(function(p) { p.destroy() }); pageStack = [] }
+    // The start options' page, once there's something to show.
+    property bool devPageOpened: false
+    function devOpen() {
+        if (devPageOpened || !dev.page || !libraries.length) return
+        devPageOpened = true
+        if (dev.page === "nowplaying" || dev.page === "queue") open(dev.page, {})
+        else if (dev.page === "settings") open("settings", { which: currentTab })
+        else if (dev.page === "album" || dev.page === "artist") {
+            core.call(dev.page === "album" ? "music.albums" : "music.artists", { accountId: musicAccount, start: dev.index || 0, limit: 1, sortBy: "name" }, function(ok, r) {
+                if (ok && r.items && r.items.length) { if (dev.page === "album") openAlbum(r.items[0].id); else openArtist(r.items[0].id) }
+            })
+        } else if (dev.page === "details") {
+            core.call("home.rows", { tab: "movies_tv", cached: true }, function(ok, r) {
+                if (!ok) return
+                for (var i = 0; i < r.rows.length; i++) {
+                    var items = r.rows[i].items || []
+                    if (items.length > (dev.index || 0) && (!dev.type || items[dev.index || 0].type === dev.type)) { openItem(items[dev.index || 0]); return }
+                }
+            })
+        } else if (dev.page === "library" && mediaLibraries.length) {
+            var l = mediaLibraries[0]
+            open("library", { accountId: l.accountId, parentId: l.id, title: l.name })
+        }
+    }
+    onLibrariesChanged: { Qt.callLater(devOpen); Qt.callLater(devSong) }
+    // {"song": n}: shows the nth song as playing (nothing plays: the screens only), to see the player's look.
+    property var devMusic: null
+    function devSong() {
+        if (dev.song === undefined || devMusic || !musicAccount) return
+        core.call("music.songs", { accountId: musicAccount, sortBy: "name", start: dev.song, limit: 1 }, function(ok, r) {
+            if (!ok || !r.items || !r.items.length) return
+            var s = r.items[0]
+            devMusic = { song: s, playing: true, positionMs: Math.round((s.runtimeMs || 200000) * 0.38), durationMs: s.runtimeMs || 200000,
+                         hasNext: true, volume: 0.8, repeat: "off", shuffle: false, format: "FLAC 16-bit 44.1 kHz", speed: 1, pitch: 1 }
+            music = devMusic
+        })
+    }
+    Timer { running: !!win.devMusic; repeat: true; interval: 300; onTriggered: if (win.music !== win.devMusic) win.music = win.devMusic }
+
     Timer { id: problemTimer; interval: 5000; onTriggered: problem = "" }
     Connections {
         target: core
         function onEvent(type, data) {
             if (type === "music.state") music = data
+            else if (type === "music.sync" && musicSync) musicSync = { done: data.done || 0, total: data.total || 0 }
             else if (type === "music.error" && data && data.message) say(data.message)
             else if (type === "video.error" && data && data.message) say(data.message)
             else if (type === "video.state" && data && data.ended) videoWin.hide()
         }
     }
 
-    // The backdrop: the theme's colours, a wash from the top and from the bottom.
-    Rectangle {
-        id: bg
-        anchors.fill: parent
-        property var c: Theme.backdrops[Theme.backdrop] || Theme.backdrops.jellyfin
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: bg.c[0] }
-            GradientStop { position: 0.45; color: bg.c[1] }
-            GradientStop { position: 1.0; color: bg.c[2] }
-        }
-    }
+    // ------------------------------------------------------------ what's drawn
 
-    Loader {
-        anchors.fill: parent
-        active: accounts.length === 0
-        sourceComponent: ServerSetup { onDone: refresh() }
-    }
-
+    // The page: everything the floating glass shows through it.
     Item {
+        id: page
         anchors.fill: parent
-        visible: accounts.length > 0
-        Sidebar {
-            id: sidebar
-            anchors { left: parent.left; top: parent.top; bottom: bar.top; margins: 12 }
-            width: 232
-        }
-        Item {
-            anchors { left: sidebar.right; right: parent.right; top: parent.top; bottom: bar.top; margins: 12; leftMargin: 16 }
-            clip: true
-            Loader {
-                anchors.fill: parent
-                active: !album
-                sourceComponent: page === "media" ? mediaPage : page === "settings" ? settingsPage : musicPage
-            }
-            Loader {
-                anchors.fill: parent
-                active: !!album
-                sourceComponent: AlbumPage { info: album; onBack: album = null }
-            }
-        }
-        PlayerBar {
-            id: bar
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12; topMargin: 0 }
-            height: music && music.song ? 84 : 0
-            visible: height > 0
-            onOpen: playerOpen = true
-        }
-        NowPlaying {
+        Backdrop { anchors.fill: parent; cover: Theme.image(music ? music.song : null) }
+
+        Loader {
             anchors.fill: parent
-            visible: playerOpen
-            onClose: playerOpen = false
+            active: win.accountsLoaded && win.accounts.length === 0
+            sourceComponent: ServerSetup { onDone: win.refresh() }
+        }
+
+        // The tabs (each made the first time it's shown, then kept: it stays where it was scrolled to).
+        Item {
+            id: tabsArea
+            anchors.fill: parent
+            property bool covered: win.pageStack.length > 0
+            visible: win.accounts.length > 0 && opacity > 0
+            opacity: covered ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+            Header {
+                id: header
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                title: win.currentTitle
+                showSettings: win.currentTab !== "profile"
+                showRefresh: win.currentTab !== "profile"
+                refreshing: win.currentTab === "music" ? !!win.musicSync : win.refreshing
+                onMenu: win.showMenu(header, 16, header.height - 2, win.tabs.map(function(t) {
+                    return { text: t.title, icon: t.icon, chosen: t.id === win.currentTab, action: function() { win.tab = t.id } }
+                }), false)
+                onSettings: win.open("settings", { which: win.currentTab })
+                onRefresh: win.refreshTab()
+            }
+            Item {
+                id: tabBody
+                anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom }
+                TabSlot { tabId: "media"; sourceComponent: mediaTab }
+                TabSlot { tabId: "music"; sourceComponent: musicTab }
+                TabSlot { tabId: "profile"; sourceComponent: profileTab }
+            }
+        }
+        Item { id: pageHost; anchors.fill: parent }
+    }
+
+    component TabSlot: Loader {
+        property string tabId
+        property bool chosen: win.currentTab === tabId
+        anchors.fill: parent
+        active: win.librariesLoaded && (chosen || item !== null)
+        visible: opacity > 0
+        opacity: chosen ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+    }
+    Component { id: mediaTab; MediaTab {} }
+    Component { id: musicTab; MusicTab {} }
+    Component { id: profileTab; ProfileTab {} }
+
+    Component { id: pageShell; PageShell {} }
+    Component { id: albumPage; AlbumPage {} }
+    Component { id: artistPage; ArtistPage {} }
+    Component { id: songsPage; SongsPage {} }
+    Component { id: genrePage; GenrePage {} }
+    Component { id: detailsPage; DetailsPage {} }
+    Component { id: libraryPage; LibraryPage {} }
+    Component { id: queuePage; QueuePage {} }
+    Component { id: nowPlayingPage; NowPlaying {} }
+    Component { id: settingsPage; TabSettings {} }
+    Component { id: tastePage; TastePage {} }
+    Component { id: addServerPage; AddServerPage {} }
+
+    // A blurred copy of the page, for the floating glass (only kept up to date while something floats).
+    ShaderEffectSource {
+        id: pageTex
+        width: page.width
+        height: page.height
+        visible: false
+        sourceItem: page
+        live: win.miniShown || win.tabBarShown || menu.isOpen || win.problem !== ""
+        textureSize: Qt.size(Math.max(1, Math.round(page.width / 2)), Math.max(1, Math.round(page.height / 2)))
+    }
+    FastBlur { id: pageBlur; width: page.width; height: page.height; source: pageTex; radius: 40; visible: false }
+
+    // Floating at the bottom: the mini player above the tab bar, the same width.
+    Column {
+        id: floating
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: win.tabBarShown ? 10 : 8
+        width: Math.min(Theme.barMaxWidth, win.width - 32)
+        spacing: 10
+        MiniPlayer {
+            width: parent.width
+            visible: win.miniShown
+            height: win.barCompact && win.tabBarShown ? Theme.barHeightCompact : Theme.barHeight
+            Behavior on height { SpringAnimation { spring: 5; damping: 0.4; epsilon: 0.2 } }
+        }
+        GlassTabBar {
+            width: parent.width
+            visible: win.tabBarShown
+            compact: win.barCompact
         }
     }
-    Component { id: mediaPage; MediaHome {} }
-    Component { id: musicPage; MusicPage { section: page } }
-    Component { id: settingsPage; Settings {} }
 
     // A problem, at the top for a few seconds.
-    Glass {
-        visible: problem !== ""
-        high: true
-        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 16 }
-        width: Math.min(560, msg.implicitWidth + 40); height: 44
-        Text { id: msg; anchors.centerIn: parent; text: problem; color: Theme.text; font.pixelSize: 14 }
-        MouseArea { anchors.fill: parent; onClicked: problem = "" }
+    FloatingGlass {
+        id: toast
+        source: win.glassSource
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: win.problem !== "" ? 18 : -height - 20
+        Behavior on y { SpringAnimation { spring: 4; damping: 0.45; epsilon: 0.3 } }
+        visible: y > -height - 10
+        width: Math.min(win.width - 48, toastText.implicitWidth + 44)
+        height: Math.max(44, toastText.implicitHeight + 22)
+        tintAlpha: 0.4
+        property string shown: ""
+        Connections { target: win; function onProblemChanged() { if (win.problem !== "") toast.shown = win.problem } }
+        Text {
+            id: toastText
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, win.width - 88)
+            text: toast.shown
+            color: Theme.text
+            font.pixelSize: Theme.bodyMedium
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+        }
+        MouseArea { anchors.fill: parent; onClicked: win.problem = "" }
     }
+
+    GlassMenu { id: menu; anchors.fill: parent; source: win.glassSource }
+    PlaylistPicker { id: playlistPicker; anchors.fill: parent }
+
+    // Keys: Escape goes back, Space plays and pauses (when not typing), Ctrl+F finds.
+    readonly property bool typing: !!activeFocusItem && activeFocusItem.hasOwnProperty("cursorPosition")
+    Shortcut { sequence: "Escape"; onActivated: { if (!win.back() && win.typing) win.contentItem.forceActiveFocus() } }
+    Shortcut { sequence: "Back"; onActivated: win.back() }
+    Shortcut { sequence: "Space"; enabled: !win.typing && win.musicActive; onActivated: win.toggleMusic() }
+    Shortcut { sequence: StandardKey.Find; onActivated: { win.closeAllPages(); win.findRequested() } }
+    Shortcut { sequence: "Ctrl+Right"; enabled: win.musicActive; onActivated: win.nextSong() }
+    Shortcut { sequence: "Ctrl+Left"; enabled: win.musicActive; onActivated: win.previousSong() }
 
     // Films and shows play in their own window, handed to the player.
     Window {

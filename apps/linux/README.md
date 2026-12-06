@@ -1,9 +1,10 @@
 # Finstack for Linux
 
 A native Qt 6 app (C++, with Qt Quick for the window) over the same C++ core as the phone. The Mac has its own
-SwiftUI app in [apps/apple/mac](../apple/mac/README.md). Media's home page with
-the spotlight and Quick movie, Music laid out like the Sonicwave desktop app (a sidebar, the page, a player bar),
-sentence playlists, radio modes, the DJ, and songs from folders you pick.
+SwiftUI app in [apps/apple/mac](../apple/mac/README.md). It looks and works like the phone in its Glass theme
+([docs/desktop-look.md](../../docs/desktop-look.md)): Media, Music and Profile in a floating glass tab bar, the
+mini player above it, Media's spotlight and Quick movie, Music's For You, libraries with the letter scrubber, Now
+playing with the record and lyrics, sentence playlists, radio modes, the DJ, and songs from folders you pick.
 
 Finstack never asks for access to all your files: it reads only the music folders you choose, during server setup
 or later under Local.

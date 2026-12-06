@@ -1,37 +1,84 @@
 import QtQuick
 
-// One song in a list: its number or cover, name, who it's by, album, length. Click to play.
-Rectangle {
-    id: r
+// A song in a list: its cover (or its track number on an album), the name, a dim "artist · album", the time, and
+// a ⋮ menu. The song playing is in semibold. Click to play.
+Item {
+    id: row
     property var song: ({})
-    property int number: 0
-    property bool showCover: true
+    property string lead: ""          // the track number; empty shows the cover
+    property bool useLead: false
+    property bool showAlbum: true
+    property bool showMenu: true
+    property var menuOptions: ({})
+    property string extraLine: ""
     signal play()
     width: ListView.view ? ListView.view.width : 600
-    height: 52
-    radius: 10
-    readonly property bool current: win.music && win.music.song && win.music.song.id === song.id
-    color: area.containsMouse ? Theme.panel : "transparent"
-    Row {
-        anchors.verticalCenter: parent.verticalCenter
-        x: 10; spacing: 12
-        Item {
-            width: 38; height: 38
-            Text { anchors.centerIn: parent; visible: !r.showCover; text: r.current ? "♪" : r.number; color: r.current ? Theme.accent : Theme.dim; font.pixelSize: 13 }
-            Rectangle {
-                anchors.fill: parent; radius: 6; color: Theme.panel; clip: true; visible: r.showCover
-                Image { anchors.fill: parent; source: Theme.image(r.song); fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 80 }
-            }
-        }
-        Column {
-            width: r.width * 0.42
-            anchors.verticalCenter: parent.verticalCenter
-            Text { text: r.song.name || ""; color: r.current ? Theme.accent : Theme.text; font.pixelSize: 14; elide: Text.ElideRight; width: parent.width }
-            Text { text: Theme.artistOf(r.song); color: Theme.dim; font.pixelSize: 12; elide: Text.ElideRight; width: parent.width }
-        }
-        Text { width: r.width * 0.3; anchors.verticalCenter: parent.verticalCenter; text: r.song.album || ""; color: Theme.dim; font.pixelSize: 13; elide: Text.ElideRight }
+    height: 58
+    readonly property bool current: !!win.music && !!win.music.song && !!song && win.music.song.id === song.id
+
+    Rectangle {
+        anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+        radius: 14
+        color: Qt.rgba(1, 1, 1, press.pressed ? 0.08 : (press.containsMouse ? 0.045 : 0))
+        Behavior on color { ColorAnimation { duration: 120 } }
     }
-    Text { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
-        text: Theme.time(r.song.runtimeMs); color: Theme.dim; font.pixelSize: 12 }
-    MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.play() }
+    Press { id: press; target: null; onClicked: row.play() }
+    Item {
+        id: leadBox
+        x: 16
+        width: row.useLead ? 28 : 44
+        height: 44
+        anchors.verticalCenter: parent.verticalCenter
+        Text {
+            anchors.centerIn: parent
+            visible: row.useLead
+            text: row.lead
+            color: row.current ? Theme.accent : Theme.dim
+            font.pixelSize: Theme.bodyMedium
+            font.weight: row.current ? Font.DemiBold : Font.Normal
+        }
+        Cover {
+            anchors.fill: parent
+            visible: !row.useLead
+            source: Theme.image(row.song)
+            radius: 6
+        }
+    }
+    Column {
+        anchors { left: leadBox.right; leftMargin: 12; right: time.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
+        Text {
+            width: parent.width
+            text: row.song ? row.song.name || "" : ""
+            color: Theme.text
+            font.pixelSize: Theme.bodyLarge
+            font.weight: row.current ? Font.DemiBold : Font.Normal
+            elide: Text.ElideRight
+        }
+        Text {
+            width: parent.width
+            text: row.extraLine !== "" ? row.extraLine : [Theme.artistOf(row.song), row.showAlbum && row.song ? row.song.album || "" : ""].filter(function(s) { return s !== "" }).join(" · ")
+            visible: text !== ""
+            color: Theme.dim
+            font.pixelSize: Theme.bodySmall
+            elide: Text.ElideRight
+        }
+    }
+    Text {
+        id: time
+        anchors { right: menuButton.visible ? menuButton.left : parent.right; rightMargin: menuButton.visible ? 2 : 20; verticalCenter: parent.verticalCenter }
+        text: row.song && row.song.runtimeMs > 0 ? Theme.time(row.song.runtimeMs) : ""
+        color: Theme.dim
+        font.pixelSize: Theme.labelMedium
+        font.weight: Font.Medium
+    }
+    IconButton {
+        id: menuButton
+        visible: row.showMenu
+        anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+        size: 40
+        iconSize: 22
+        icon: "more"
+        color: Theme.dim
+        onClicked: win.songMenu(menuButton, menuButton.width, menuButton.height * 0.7, row.song, row.menuOptions)
+    }
 }
