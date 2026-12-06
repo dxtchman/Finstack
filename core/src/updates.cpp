@@ -25,7 +25,7 @@ const char* kReleasesPage = "https://github.com/dxtchman/Firefin/releases/latest
 constexpr long long kRetrySec = 30 * 60;     // after an automatic check or download failed
 constexpr long long kSameAnswerSec = 60;     // "Check for updates" tapped again within this: the last answer
 constexpr size_t kMaxNotes = 6000;
-constexpr int kOpenTimeoutMs = 30000;
+constexpr int kOpenTimeoutMs = 20000;
 constexpr int kDrops = 4;                    // dropped connections a download carries on from before giving up
 
 long long nowSeconds() {
@@ -171,7 +171,7 @@ Json Updates::toJson(const Release& r) {
                 {"url", r.url},         {"size", r.size},   {"checksumsUrl", r.checksumsUrl}};
 }
 
-Updates::Release Updates::releaseFromJson(const Json& j) {
+Updates::Release Updates::releaseFromJson(const Json& j, const std::string& platform) {
     Release r;
     r.version = params::optString(j, "version");
     r.notes = params::optString(j, "notes");
@@ -180,9 +180,14 @@ Updates::Release Updates::releaseFromJson(const Json& j) {
     r.url = params::optString(j, "url");
     r.checksumsUrl = params::optString(j, "checksumsUrl");
     r.size = params::optInt(j, "size", 0);
-    // What was saved is checked again: nothing but GitHub's release files is ever fetched.
-    if (parseVersion(r.version).empty()) return Release{};
-    if (!updates::isReleaseUrl(r.url) || !updates::isReleaseUrl(r.checksumsUrl)) r.asset.clear();
+    // What was saved is checked again: nothing but GitHub's release files is ever fetched, under their own names.
+    const std::vector<int> v = parseVersion(r.version);
+    if (v.empty()) return Release{};
+    r.version = joinVersion(v);
+    if (!updates::isReleaseUrl(r.url) || !updates::isReleaseUrl(r.checksumsUrl) ||
+        r.asset != updates::assetName(platform, r.version))
+        r.asset.clear();
+    if (!r.page.empty() && !updates::isReleaseUrl(r.page)) r.page.clear();
     return r;
 }
 
@@ -216,7 +221,7 @@ void Updates::dropDownloads(const std::string& keepVersion) {
 
 // What the last run left: the release it found, a finished download, and which version it was.
 void Updates::loadSaved() {
-    const Release release = releaseFromJson(core_.getSetting("updates.release", Json::object()));
+    const Release release = releaseFromJson(core_.getSetting("updates.release", Json::object()), core_.config_.platform);
     const Json at = core_.getSetting("updates.checkedAt", 0);
     const Json ready = core_.getSetting("updates.ready", Json::object());
     const Json ran = core_.getSetting("updates.ranVersion", "");
@@ -373,11 +378,13 @@ Json Updates::check() {
     ensureLoaded();
     {
         std::unique_lock<std::mutex> lock(mutex_);
-        if (working_) {
-            // A download carries on; a check that's already running answers for this one too.
+        while (working_) {
+            // A download carries on; anything else is waited for (a check that just ran answers for this one too).
             if (state_ != State::Downloading) cv_.wait(lock, [&] { return stopping_ || !working_; });
-            lock.unlock();
-            return status();
+            if (working_ || stopping_) {
+                lock.unlock();
+                return status();
+            }
         }
         if (checkedAt_ > 0 && nowSeconds() - checkedAt_ < kSameAnswerSec && state_ != State::Failed) {
             lock.unlock();

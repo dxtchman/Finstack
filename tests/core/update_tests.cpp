@@ -353,6 +353,31 @@ TEST_CASE("files are only ever taken from GitHub over https") {
     }
 }
 
+TEST_CASE("what was saved about a release is checked again before anything is fetched") {
+    const std::string good = "https://github.com/dxtchman/Firefin/releases/download/v0.1.9/";
+    for (const Json& saved : std::vector<Json>{
+             // Another host's file, a name that isn't the release's, a path out of the folder, checksums over http.
+             {{"version", "0.1.9"}, {"asset", "Firefin-x86_64.AppImage"}, {"url", "https://example.com/Firefin-x86_64.AppImage"},
+              {"checksumsUrl", good + "checksums.txt"}, {"size", 200000}},
+             {{"version", "0.1.9"}, {"asset", "something-else.AppImage"}, {"url", good + "something-else.AppImage"},
+              {"checksumsUrl", good + "checksums.txt"}, {"size", 200000}},
+             {{"version", "0.1.9"}, {"asset", "../../Firefin-x86_64.AppImage"}, {"url", good + "Firefin-x86_64.AppImage"},
+              {"checksumsUrl", good + "checksums.txt"}, {"size", 200000}},
+             {{"version", "0.1.9"}, {"asset", "Firefin-x86_64.AppImage"}, {"url", good + "Firefin-x86_64.AppImage"},
+              {"checksumsUrl", "http://github.com/checksums.txt"}, {"size", 200000}}}) {
+        Fixture f;
+        f.ok("settings.set", {{"key", "updates.release"}, {"value", saved}});
+        f.ok("settings.set", {{"key", "updates.checkedAt"}, {"value", nowSeconds()}});
+        Json s = f.status();
+        CHECK(s["latest"] == "0.1.9");
+        CHECK(s["asset"] == "");
+        Json e = f.fail("app.update.download", {{"wait", true}});
+        CHECK(e["message"].get<std::string>().find("no download") != std::string::npos);
+        CHECK(f.hub.fileOpens == 0);
+        CHECK(f.hub.seen.empty());
+    }
+}
+
 TEST_CASE("downloading: progress, the checksum, ready with the file") {
     Fixture f("android");
     // Left from an older update.
@@ -608,6 +633,35 @@ TEST_CASE("the phone downloads by itself only off mobile data") {
     // On Wi-Fi: it comes down.
     f.ok("music.network", {{"metered", false}});
     s = f.waitFor("ready");
+    CHECK(readFile(s["file"].get<std::string>()) == f.hub.files["Firefin-0.1.9.apk"]);
+}
+
+TEST_CASE("a download started by itself stops on mobile data and carries on off it") {
+    Fixture f("android");
+    f.hub.files["Firefin-0.1.9.apk"] = bytes(2 * 1024 * 1024, 7);
+    f.sums();
+    f.hub.slowMs = 2;
+    f.ok("app.update.start", {{"selfUpdate", true}});
+    const auto part = f.downloaded("Firefin-0.1.9.apk.part");
+    for (int i = 0; i < 2000 && (!std::filesystem::exists(part) || std::filesystem::file_size(part) < 40000); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // The phone leaves Wi-Fi: the download stops where it is.
+    f.ok("music.network", {{"metered", true}});
+    Json s = f.waitFor("idle");
+    CHECK(s["available"] == true);
+    REQUIRE(std::filesystem::exists(part));
+    const long long had = static_cast<long long>(std::filesystem::file_size(part));
+    CHECK(had >= 40000);
+    CHECK(had < 2 * 1024 * 1024);
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    CHECK(static_cast<long long>(std::filesystem::file_size(part)) == had);
+    CHECK(f.hub.fileOpens == 1);
+
+    // Back on Wi-Fi: the rest comes down from there.
+    f.hub.slowMs = 0;
+    f.ok("music.network", {{"metered", false}});
+    s = f.waitFor("ready");
+    CHECK(f.hub.offsets == std::vector<long long>{0, had});
     CHECK(readFile(s["file"].get<std::string>()) == f.hub.files["Firefin-0.1.9.apk"]);
 }
 

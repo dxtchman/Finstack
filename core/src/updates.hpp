@@ -90,7 +90,7 @@ private:
     Json statusLocked() const;
     void changed();
     static Json toJson(const Release& r);
-    static Release releaseFromJson(const Json& j);
+    static Release releaseFromJson(const Json& j, const std::string& platform);
 
     Core& core_;
     const std::string current_;
