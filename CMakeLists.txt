@@ -1,7 +1,15 @@
 cmake_minimum_required(VERSION 3.21)
 
+# What this build calls itself. CI passes -DFIREFIN_VERSION=0.1.<its run number>, the same on every platform (the
+# Android app's versionName is that too), so the apps can tell whether a release on GitHub is newer than they are.
+# A build made by hand stays 0.1.0: a development build, which never updates itself.
+set(FIREFIN_VERSION "0.1.0" CACHE STRING "This build's version: 0.1.<CI run number>, or 0.1.0 for one made by hand")
+if(NOT FIREFIN_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "FIREFIN_VERSION must be three numbers like 0.1.123, not \"${FIREFIN_VERSION}\"")
+endif()
+
 project(Firefin
-    VERSION 0.1.0
+    VERSION ${FIREFIN_VERSION}
     DESCRIPTION "Firefin: one client for Jellyfin, Plex, Emby, Navidrome, Audiobookshelf and more"
     LANGUAGES C CXX)
 

@@ -13,6 +13,10 @@ val mediaJniLibs = layout.buildDirectory.dir("media-jni-libs")
 // The release key: CI decodes it from the repository's secrets to a file outside the checkout and hands over its path
 // and passwords in FIREFIN_KEYSTORE_FILE, FIREFIN_KEYSTORE_PASSWORD, FIREFIN_KEY_ALIAS and FIREFIN_KEY_PASSWORD.
 // Without them (forks, pull requests, a build on your own computer) the release APK is signed with the debug key.
+// The build's number: CI's run number, the same one the Linux and Mac apps and the release carry (0.1.<number>).
+// A build made by hand is 0.1.0, a development build that never updates itself.
+val buildNumber: String = System.getenv("GITHUB_RUN_NUMBER") ?: "0"
+
 val releaseKeyStore: File? = System.getenv("FIREFIN_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile }
 
 android {
@@ -25,8 +29,8 @@ android {
         applicationId = "com.andy.firefin"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionCode = buildNumber.toInt().coerceAtLeast(1)
+        versionName = "0.1.$buildNumber"
 
         // 64-bit ARM phones (like the S25 Ultra).
         ndk {
@@ -42,6 +46,7 @@ android {
                     "-DFIREFIN_BUILD_TESTS=OFF",
                     "-DFIREFIN_BUILD_TOOLS=OFF",
                     "-DFIREFIN_BUILD_AUDIO_TESTS=OFF",
+                    "-DFIREFIN_VERSION=0.1.$buildNumber",
                 )
                 if (mediaRoot != null) {
                     arguments += listOf("-DFIREFIN_WITH_MEDIA=ON", "-DFIREFIN_MEDIA_ROOT=$mediaRoot")
