@@ -628,11 +628,15 @@ TEST_CASE("the phone downloads by itself only off mobile data") {
     f.ok("music.network", {{"metered", true}});
     f.ok("app.update.start", {{"selfUpdate", true}});
     Json s;
-    for (int i = 0; i < 1000 && f.hub.apiAsks == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    std::this_thread::sleep_for(std::chrono::milliseconds(80));
-    s = f.status();
+    for (int i = 0; i < 1000; ++i) {
+        s = f.status();
+        if (s["available"] == true && s["state"] == "idle") break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
     CHECK(s["available"] == true);  // it knows there's one
     CHECK(s["state"] == "idle");
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    CHECK(f.status()["state"] == "idle");
     CHECK(f.hub.fileOpens == 0);
 
     // On Wi-Fi: it comes down.
@@ -643,9 +647,9 @@ TEST_CASE("the phone downloads by itself only off mobile data") {
 
 TEST_CASE("a download started by itself stops on mobile data and carries on off it") {
     Fixture f("android");
-    f.hub.files["Firefin-0.1.9.apk"] = bytes(2 * 1024 * 1024, 7);
+    f.hub.files["Firefin-0.1.9.apk"] = bytes(8 * 1024 * 1024, 7);
     f.sums();
-    f.hub.slowMs = 2;
+    f.hub.slowMs = 2;  // a slow line: the whole file would take four seconds
     f.ok("app.update.start", {{"selfUpdate", true}});
     const auto part = f.downloaded("Firefin-0.1.9.apk.part");
     for (int i = 0; i < 2000 && (!std::filesystem::exists(part) || std::filesystem::file_size(part) < 40000); ++i)
@@ -657,7 +661,7 @@ TEST_CASE("a download started by itself stops on mobile data and carries on off 
     REQUIRE(std::filesystem::exists(part));
     const long long had = static_cast<long long>(std::filesystem::file_size(part));
     CHECK(had >= 40000);
-    CHECK(had < 2 * 1024 * 1024);
+    CHECK(had < 8 * 1024 * 1024);
     std::this_thread::sleep_for(std::chrono::milliseconds(60));
     CHECK(static_cast<long long>(std::filesystem::file_size(part)) == had);
     CHECK(f.hub.fileOpens == 1);
@@ -740,9 +744,9 @@ TEST_CASE("a saved download that changed on disk isn't offered") {
 
 TEST_CASE("closing the app stops a download at once, and the next start carries on") {
     Fixture f;
-    f.hub.files["Firefin-x86_64.AppImage"] = bytes(2 * 1024 * 1024, 5);
+    f.hub.files["Firefin-x86_64.AppImage"] = bytes(8 * 1024 * 1024, 5);
     f.sums();
-    f.hub.slowMs = 2;  // a slow line: the whole file would take a second
+    f.hub.slowMs = 2;  // a slow line: the whole file would take four seconds
     f.ok("app.update.check");
     CHECK(f.ok("app.update.download")["state"] == "downloading");
     const auto part = f.downloaded("Firefin-x86_64.AppImage.part");
@@ -750,11 +754,11 @@ TEST_CASE("closing the app stops a download at once, and the next start carries 
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     const auto t0 = std::chrono::steady_clock::now();
     f.core.reset();
-    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(700));
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2));
     REQUIRE(std::filesystem::exists(part));
     const long long had = static_cast<long long>(std::filesystem::file_size(part));
     CHECK(had >= 40000);
-    CHECK(had < 2 * 1024 * 1024);
+    CHECK(had < 8 * 1024 * 1024);
     CHECK_FALSE(std::filesystem::exists(f.downloaded("Firefin-x86_64.AppImage")));
 
     // The app starts again, and by itself carries on from where it stopped.

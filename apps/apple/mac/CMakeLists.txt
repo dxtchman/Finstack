@@ -26,10 +26,7 @@ add_executable(firefin-mac MACOSX_BUNDLE
     Sources/Video.swift
     Sources/Connect.swift
     Sources/Updates.swift
-    update-helper.sh
 )
-# The helper that swaps a new version in as the app quits (Updates.swift), in the app's Resources.
-set_source_files_properties(update-helper.sh PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 target_compile_options(firefin-mac PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>"
     "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-swift-version 5>"
@@ -43,3 +40,9 @@ set_target_properties(firefin-mac PROPERTIES
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION_PATCH}
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.andy.firefin
 )
+# The helper that swaps a new version in as the app quits (Updates.swift), in the app's Resources.
+add_custom_command(TARGET firefin-mac POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:firefin-mac>/Resources"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/update-helper.sh"
+            "$<TARGET_BUNDLE_CONTENT_DIR:firefin-mac>/Resources/update-helper.sh"
+    VERBATIM)
