@@ -511,4 +511,28 @@ TEST_CASE("connect: other devices control this one through the server's socket")
     REQUIRE(waitUntil([&] { return !sockets->hasLive(); }, 3000));
 }
 
+TEST_CASE("connect: a server that drops the socket when asked for its live list isn't asked again") {
+    ConnectFixture f;
+    auto* sockets = new FakeSockets;
+    f.core->setSockets(std::unique_ptr<SocketTransport>(sockets));
+    f.ok("connect.listen", {{"on", true}});
+    f.ok("connect.watch", {{"on", true}});
+    REQUIRE(waitUntil([&] { return sockets->opened() == 1; }, 3000));
+    sockets->event(SocketEvent::Open);
+    REQUIRE(waitUntil([&] { return sockets->wasSent("\"SessionsStart\""); }, 3000));
+    sockets->event(SocketEvent::Closed, "not allowed");
+    REQUIRE(waitUntil([&] { return sockets->opened() == 2; }, 6000));
+    {
+        std::lock_guard<std::mutex> lock(sockets->mutex);
+        sockets->sent.clear();
+    }
+    sockets->event(SocketEvent::Open);
+    sockets->say({{"MessageType", "ForceKeepAlive"}, {"Data", 60}});
+    REQUIRE(waitUntil([&] { return sockets->wasSent("\"KeepAlive\""); }, 3000));
+    CHECK_FALSE(sockets->wasSent("\"SessionsStart\""));
+    // The list is still asked for now and then.
+    const int asked = f.countPath("/Sessions");
+    REQUIRE(waitUntil([&] { return f.countPath("/Sessions") > asked; }, 15000));
+}
+
 #endif

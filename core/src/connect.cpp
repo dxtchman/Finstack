@@ -561,6 +561,11 @@ void Connect::handle(std::map<std::string, Line>& lines, const Message& m, Clock
     case SocketEvent::Closed:
         // A connection that lasted starts the pauses between tries over.
         if (line.open && now - line.openedAt > std::chrono::seconds(60)) line.failures = 0;
+        // Dropped just after asking for the live list (a server that keeps it for administrators): not asked again.
+        if (line.sessionsOn && now - line.sessionsAskedAt < std::chrono::seconds(10)) {
+            line.sessionsRefused = true;
+            log::info(kTag, "The server won't send its list of devices over the socket; asking for it now and then instead");
+        }
         line.socket.reset();
         line.open = false;
         line.sessionsOn = false;
@@ -609,10 +614,12 @@ void Connect::heard(const std::string& accountId, Line& line, const std::string&
 }
 
 void Connect::setSessionsFeed(Line& line, bool on) {
-    if (!line.open || !line.socket || line.sessionsOn == on) return;
+    if (!line.open || !line.socket || line.sessionsOn == on || (on && line.sessionsRefused)) return;
     const Json msg = on ? Json{{"MessageType", "SessionsStart"}, {"Data", "0,1500"}}
                         : Json{{"MessageType", "SessionsStop"}, {"Data", ""}};
-    if (line.socket->send(msg.dump())) line.sessionsOn = on;
+    if (!line.socket->send(msg.dump())) return;
+    line.sessionsOn = on;
+    if (on) line.sessionsAskedAt = std::chrono::steady_clock::now();
 }
 
 } // namespace finstack

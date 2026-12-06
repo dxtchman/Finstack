@@ -73,7 +73,8 @@ private:
         Clock::time_point openedAt{}, heardAt{}, sentAt{};
         int keepAliveSec = 30;
         bool sessionsOn = false;      // asked for the live list of sessions
-        Clock::time_point sessionsHeardAt{};
+        bool sessionsRefused = false; // the server dropped the socket when asked: the list is polled instead
+        Clock::time_point sessionsAskedAt{}, sessionsHeardAt{};
         std::string why;              // the last reason it closed
     };
     struct Message {
