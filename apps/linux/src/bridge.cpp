@@ -1,6 +1,8 @@
 #include "bridge.hpp"
 
 #include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -63,8 +65,29 @@ Bridge::Bridge(QObject* parent) : QObject(parent) {
 }
 
 Bridge::~Bridge() {
+    keepAwake(false);
     pool_.waitForDone(3000);
     core_.reset();
+}
+
+void Bridge::keepAwake(bool on) {
+    if (on == awake_) return;
+    awake_ = on;
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected()) return;
+    const QString service = QStringLiteral("org.freedesktop.ScreenSaver"), path = QStringLiteral("/org/freedesktop/ScreenSaver");
+    if (on) {
+        QDBusMessage ask = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Inhibit"));
+        ask << QStringLiteral("Finstack") << QStringLiteral("Now playing is open and music is playing");
+        const QDBusMessage reply = bus.call(ask, QDBus::Block, 2000);
+        if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty())
+            awakeCookie_ = reply.arguments().first().toUInt();
+    } else if (awakeCookie_) {
+        QDBusMessage done = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("UnInhibit"));
+        done << awakeCookie_;
+        bus.call(done, QDBus::NoBlock);
+        awakeCookie_ = 0;
+    }
 }
 
 QString Bridge::platform() const {

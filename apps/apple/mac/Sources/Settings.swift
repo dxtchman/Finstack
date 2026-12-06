@@ -247,6 +247,15 @@ struct SoundSettings: View {
                 SettingSwitch(title: "Lyrics from LRCLIB", detail: "When your server has none for a song",
                               on: s["onlineLyrics"] == nil ? true : s.b("onlineLyrics")) { model.setMusicSetting("onlineLyrics", $0) }
             }
+            // Now playing.
+            SettingsCard {
+                SettingSwitch(title: "Keep the screen on", detail: "While Now playing shows and music plays, the Mac doesn't sleep or dim the screen",
+                              on: s["keepScreenOn"] == nil ? true : s.b("keepScreenOn")) { model.setMusicSetting("keepScreenOn", $0) }
+                SettingSwitch(title: "Visualizer", detail: "Bars round the cover and waves round the play button, moving with the music (or right-click the cover)",
+                              on: s["vizPulse"] == nil ? true : s.b("vizPulse")) { model.setMusicSetting("vizPulse", $0) }
+                SettingSwitch(title: "Spinning record", detail: "The song as a record that turns while it plays (or click the cover)",
+                              on: s["discArt"] == nil ? true : s.b("discArt")) { model.setMusicSetting("discArt", $0) }
+            }
             EqCard()
             SettingsCard {
                 SettingSlider(title: "Balance", value: sound.d("balance"), range: -1...1, step: 0.1, label: { v in

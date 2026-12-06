@@ -37,6 +37,9 @@ public:
     // Songs in folders the person picked (nothing else on the computer is read): for music.local.play.
     Q_INVOKABLE QVariantList scanFolders(const QStringList& folders);
     Q_INVOKABLE QString localPath(const QUrl& url) const { return url.toLocalFile(); }
+    // While Now playing shows and music plays: the screen doesn't sleep or lock by itself (the desktop's
+    // org.freedesktop.ScreenSaver Inhibit over D-Bus; nothing happens where there's none).
+    Q_INVOKABLE void keepAwake(bool on);
 
 Q_SIGNALS:
     void event(const QString& type, const QVariant& data);
@@ -47,4 +50,6 @@ private:
     QQmlEngine* engine_ = nullptr;
     QHash<int, QJSValue> callbacks_;
     int nextId_ = 1;
+    bool awake_ = false;
+    uint awakeCookie_ = 0;
 };

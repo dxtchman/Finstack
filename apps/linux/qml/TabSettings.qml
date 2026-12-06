@@ -165,6 +165,13 @@ Item {
                 SettingSwitch { title: "Skip silence"; detail: "Leaves out long quiet stretches, such as a song's silent ending"; checked: !!pg.s.skipSilence; onToggled: function(on) { win.setMusicSetting("skipSilence", on) } }
                 SettingSwitch { title: "Lyrics from LRCLIB"; detail: "When your server has none for a song"; checked: pg.s.onlineLyrics !== false; divider: false; onToggled: function(on) { win.setMusicSetting("onlineLyrics", on) } }
             }
+            // Now playing.
+            SettingsCard {
+                visible: pg.which === "music" && !!win.musicAccount
+                SettingSwitch { title: "Keep the screen on"; detail: "While Now playing shows and music plays, the screen doesn't sleep or lock by itself"; checked: pg.s.keepScreenOn !== false; onToggled: function(on) { win.setMusicSetting("keepScreenOn", on) } }
+                SettingSwitch { title: "Visualizer"; detail: "Bars round the cover and waves round the play button, moving with the music (or hold the cover)"; checked: pg.s.vizPulse !== false; onToggled: function(on) { win.setMusicSetting("vizPulse", on) } }
+                SettingSwitch { title: "Spinning record"; detail: "The song as a record that turns while it plays (or click the cover)"; checked: pg.s.discArt !== false; divider: false; onToggled: function(on) { win.setMusicSetting("discArt", on) } }
+            }
             // The equalizer.
             SettingsCard {
                 visible: pg.which === "music" && !!win.musicAccount

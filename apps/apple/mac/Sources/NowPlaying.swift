@@ -17,12 +17,20 @@ func radioIcon(_ mode: String) -> String {
     }
 }
 
-/// Now playing, as the phone lays it out for a wide window: over the cover, large and blurred, the big cover with
-/// Sing and the DJ either side (or the lyrics in its place), and beside it the song in its colours, like and dislike,
-/// the glass slider, the controls and the radios; the tools along the bottom.
+/// Now playing, as the phone lays it out for a wide window (and Sonicwave before it): over the cover, large and
+/// blurred, the record (or the square cover) with the visualizer's bars round it and Sing and the DJ either side (or
+/// the lyrics in its place), and beside it the song in its colours, like and dislike, the waveform moving with the
+/// music, the controls with waves round the play button, and the radios; the tools along the bottom. While it shows
+/// and music plays, the Mac doesn't sleep (Settings: Keep the screen on).
 struct NowPlayingPage: View {
     @EnvironmentObject var model: AppModel
+    @StateObject private var viz = LiveViz()
     @State private var colors: [Color] = []
+    /// The song's own colours (Sonicwave's song gradient: music.palette "song") for the waveform and the rings.
+    @State private var songColors: [RGB] = []
+    /// The song's waveform shaped for the moving waveform, and the song before's (for a blend).
+    @State private var wave: [Double]?
+    @State private var prevWave: [Double]?
     @State private var showLyrics = false
     @State private var lines: [JSON] = []
     @State private var timed = false
@@ -31,6 +39,12 @@ struct NowPlayingPage: View {
     var body: some View {
         let song = model.song
         let main = colors.first ?? G.accent
+        let palette: [RGB] = songColors.count >= 3 ? songColors : {
+            let c = colors.map { RGB($0) }
+            let m = c.first ?? RGB(G.accent)
+            return [m, c.count > 1 ? c[1] : m, c.count > 2 ? c[2] : (c.count > 1 ? c[1] : m)]
+        }()
+        let awake = model.playing && (model.musicSettings["keepScreenOn"] == nil || model.musicSettings.b("keepScreenOn"))
         GeometryReader { g in
             let side = coverSide(g.size)
             VStack(spacing: 0) {
@@ -44,12 +58,13 @@ struct NowPlayingPage: View {
                                     .frame(width: side + 120, height: side)
                                     .transition(.opacity)
                             } else {
-                                CoverWithSides(song: song, side: side, main: main)
+                                CoverWithSides(song: song, side: side, main: main, palette: palette)
                                     .transition(.opacity)
                             }
                         }
                         .animation(.easeOut(duration: 0.3), value: showLyrics)
-                        NowPlayingControls(song: song, colors: colors, lines: lines, timed: timed, showLyrics: $showLyrics)
+                        NowPlayingControls(song: song, colors: colors, palette: palette, wave: wave, prevWave: prevWave, lines: lines,
+                                           timed: timed, showLyrics: $showLyrics)
                             .frame(width: min(480, max(360, g.size.width - side - 260)))
                     }
                     .frame(maxWidth: .infinity)
@@ -67,11 +82,30 @@ struct NowPlayingPage: View {
             .frame(width: g.size.width, height: g.size.height)
         }
         .background { NowPlayingBackdrop(cover: song?.image, main: main) }
+        .environmentObject(viz)
         .task(id: song?.image) {
             let c = await CoverPalette.colors(song?.image)
-            withAnimation(.easeInOut(duration: 0.6)) { colors = c }
+            withAnimation(.easeInOut(duration: 0.6)) {
+                colors = c
+                songColors = CoverPalette.song(song?.image)
+            }
         }
         .task(id: song?.id) { await loadLyrics() }
+        .task(id: song?.id) { await loadWave() }
+        .onAppear { viz.run(playing: model.playing); ScreenAwake.set(awake) }
+        .onChange(of: model.playing) { _, on in viz.run(playing: on) }
+        .onChange(of: awake) { _, on in ScreenAwake.set(on) }
+        .onDisappear { viz.stop(); ScreenAwake.set(false) }
+    }
+
+    private func loadWave() async {
+        prevWave = wave
+        wave = nil
+        guard let song = model.song, let account = model.musicAccount, !song.b("radio") else { return }
+        let r = try? await Core.shared.obj("music.waveform", ["accountId": account, "id": song.id])
+        guard !Task.isCancelled, model.song?.id == song.id else { return }
+        let shaped = (r?["shaped"] as? [NSNumber])?.map { $0.doubleValue }
+        wave = shaped?.isEmpty == false ? shaped : nil
     }
 
     /// As large as fits beside the controls and between the top and the tools.
@@ -146,6 +180,8 @@ struct NowPlayingTop: View {
 
     private func from(_ song: JSON) -> String {
         if song.b("radio") { return "INTERNET RADIO  •  LIVE" }
+        // With the DJ on, the set it's playing (as Sonicwave's tag: "DJ • ON REPEAT").
+        if model.music.b("dj") && !model.music.s("djSet").isEmpty { return "DJ  •  " + model.music.s("djSet").uppercased() }
         if song.id.hasPrefix("local:") || song["path"] != nil { return "ON THIS MAC" }
         let account = model.accounts.first { $0.id == (model.musicAccount ?? "") }
         let kind = account?.o("server").s("kindName") ?? ""
@@ -195,32 +231,77 @@ struct FloatingIcon: View {
     }
 }
 
-/// The cover (radius 22) with Sing and the DJ either side of its foot.
+/// The cover as Sonicwave shows it, with Sing and the DJ either side of its foot: a record that spins while the song
+/// plays, or the square cover, with the visualizer round it (a ring of bars round the record, a border of bars round
+/// the square) when it's on. Click to switch between the record and the square; right-click for the visualizer.
+/// With the DJ on, its button switches it up (right-click it to stop the DJ).
 struct CoverWithSides: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var viz: LiveViz
     let song: JSON
     let side: CGFloat
     let main: Color
+    let palette: [RGB]
+    @State private var switching = false
 
     var body: some View {
         let singing = model.music["vocals"] != nil && model.music.d("vocals") < 0.999
         let dj = model.music.b("dj")
+        let disc = model.musicSettings["discArt"] == nil || model.musicSettings.b("discArt")
+        let pulse = model.musicSettings["vizPulse"] == nil || model.musicSettings.b("vizPulse")
+        let inner = pulse ? side - 28 : side
+        let corner: CGFloat = 18
         HStack(alignment: .bottom, spacing: 12) {
             SideButton(icon: "mic.fill", label: "Sing", on: singing, color: main) {
                 Task { _ = try? await Core.shared.obj("music.sing", ["on": !singing]) }
             }
-            RemoteImage(url: song.image, placeholder: "music.note")
-                .frame(width: side, height: side)
-                .clipShape(RoundedRectangle(cornerRadius: G.cardRadius, style: .continuous))
-                .shadow(color: .black.opacity(0.5), radius: 26, x: 0, y: 14)
-                .id(song.id)
-                .transition(.opacity)
-            SideButton(icon: "waveform", label: dj ? "DJ on" : "Start DJ", on: dj, color: main) {
-                guard let account = model.musicAccount else { return }
-                model.command("music.dj", ["accountId": account, "on": !dj])
+            ZStack {
+                if pulse {
+                    VizRing(viz: viz, side: inner, round: disc, corner: corner, palette: palette)
+                        .frame(width: side + 28, height: side + 28)
+                }
+                ZStack {
+                    SpinningDisc(url: song.image, playing: model.playing, speed: model.music["speed"] == nil ? 1 : model.music.d("speed"))
+                        .opacity(disc ? 1 : 0)
+                    RemoteImage(url: song.image, placeholder: "music.note")
+                        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+                        .opacity(disc ? 0 : 1)
+                }
+                .frame(width: inner, height: inner)
+                .animation(.easeInOut(duration: 0.3), value: disc)
+                .contentShape(Rectangle())
+                .onTapGesture { model.setMusicSetting("discArt", !disc) }
+                .contextMenu {
+                    Button(disc ? "Show the square cover" : "Show the record") { model.setMusicSetting("discArt", !disc) }
+                    Button(pulse ? "Turn the visualizer off" : "Turn the visualizer on") { model.setMusicSetting("vizPulse", !pulse) }
+                }
+                .help("Click for the record or the square cover; right-click for the visualizer")
             }
+            .frame(width: side, height: side)
+            SideButton(icon: "waveform", label: !dj ? "Start DJ" : switching ? "Switching…" : "Switch It Up", on: dj, color: main) {
+                guard let account = model.musicAccount else { return }
+                if !dj {
+                    model.command("music.dj", ["accountId": account, "on": true])
+                } else if !switching {
+                    switching = true
+                    Task {
+                        do {
+                            let r = try await Core.shared.obj("music.dj.switch")
+                            if r["playing"] != nil { model.music = r }
+                        } catch {
+                            model.say(error.localizedDescription)
+                        }
+                        switching = false
+                    }
+                }
+            }
+            .contextMenu {
+                if dj, let account = model.musicAccount {
+                    Button("Stop the DJ") { model.command("music.dj", ["accountId": account, "on": false]) }
+                }
+            }
+            .help(dj ? "A different kind of set right away (right-click to stop the DJ)" : "Start the DJ")
         }
-        .animation(.easeInOut(duration: 0.35), value: song.id)
     }
 }
 
@@ -238,9 +319,9 @@ struct SideButton: View {
                 Image(systemName: icon).font(.system(size: 21, weight: .semibold)).foregroundStyle(on ? color : .white)
                     .frame(width: 50, height: 50)
                     .floatingGlass(Circle(), tint: 0.08)
-                Text(label).font(.labelMedium).foregroundStyle(on ? color : .white.opacity(0.75))
+                Text(label).font(.labelMedium).foregroundStyle(on ? color : .white.opacity(0.75)).lineLimit(1).fixedSize()
             }
-            .frame(width: 60)
+            .frame(minWidth: 60)
         }
         .buttonStyle(PressStyle())
         .hoverGlow()
@@ -252,6 +333,9 @@ struct NowPlayingControls: View {
     @EnvironmentObject var model: AppModel
     let song: JSON
     let colors: [Color]
+    let palette: [RGB]
+    let wave: [Double]?
+    let prevWave: [Double]?
     let lines: [JSON]
     let timed: Bool
     @Binding var showLyrics: Bool
@@ -277,8 +361,8 @@ struct NowPlayingControls: View {
                 }
             }
             ActionRow(song: song, main: main).padding(.top, 16)
-            SeekBar(song: song, main: main).padding(.top, 12)
-            Transport(main: main).padding(.top, 6)
+            SeekBar(song: song, main: main, palette: palette, wave: wave, prevWave: prevWave).padding(.top, 12)
+            Transport(main: main, palette: palette).padding(.top, 6)
         }
     }
 }
@@ -362,12 +446,20 @@ struct ActionRow: View {
     }
 }
 
-/// The glass slider with the times under it; LIVE for internet radio.
+/// The seek bar, as Sonicwave has it: the song's waveform moving with the music when the analyzer has measured it
+/// (else the glass slider), the times under it; LIVE for internet radio. While you drag, the time is the song's
+/// colour; after letting go it shows where you let go until the song is there. During a blend, what kind it is.
 struct SeekBar: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var viz: LiveViz
     let song: JSON
     let main: Color
+    let palette: [RGB]
+    let wave: [Double]?
+    let prevWave: [Double]?
     @State private var dragging: Double?
+    @State private var pending: Double?
+    @State private var pendingAt = Date.distantPast
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
@@ -376,20 +468,45 @@ struct SeekBar: View {
                 Text("LIVE  ·  \(clock(Int(pos)))").font(.labelLarge).foregroundStyle(main).padding(.vertical, 12)
             } else {
                 let duration = max(1, model.music.d("durationMs"))
-                let shown = dragging ?? pos
+                // After a seek: where you let go, until the song is there (2.5 s at most).
+                let waiting = pending.flatMap { p in abs(pos - p) < 1500 || Date().timeIntervalSince(pendingAt) > 2.5 ? nil : p }
+                let shown = dragging ?? waiting ?? pos
+                let blend = viz.blend
+                let blending = blend != nil && blend?.s("toEntryId") == model.music.s("entryId") && prevWave != nil
+                let morph = blending ? (blend?.d("progress") ?? 1) : 1
                 VStack(spacing: 2) {
-                    GlassSlider(value: min(shown, duration), range: 0...duration, accent: main,
-                                onChange: { dragging = $0 },
-                                onCommit: { v in
+                    if let wave {
+                        WaveBar(viz: viz, wave: wave, progress: min(1, shown / duration), played: dragging != nil ? min(1, pos / duration) : nil,
+                                moving: model.playing, from: blending ? prevWave : nil, morph: morph, palette: palette,
+                                onChange: { dragging = $0 * duration },
+                                onDone: {
+                                    let v = dragging ?? pos
+                                    pending = v
+                                    pendingAt = Date()
                                     model.command("music.seek", ["positionMs": Int(v)])
                                     dragging = nil
                                 })
+                    } else {
+                        GlassSlider(value: min(shown, duration), range: 0...duration, accent: main,
+                                    onChange: { dragging = $0 },
+                                    onCommit: { v in
+                                        model.command("music.seek", ["positionMs": Int(v)])
+                                        dragging = nil
+                                    })
+                    }
                     HStack {
                         Text(clock(Int(shown))).font(.labelLarge.monospacedDigit())
+                            .foregroundStyle(dragging != nil ? (palette.first ?? RGB.white).color() : .white.opacity(0.62))
+                            .fontWeight(dragging != nil ? .bold : .regular)
                         Spacer()
+                        if blending, morph < 1, let blend {
+                            Text(blendLabel(blend)).font(.labelMedium).fontWeight(.semibold)
+                                .foregroundStyle((palette.first ?? RGB.white).color(max(0.3, min(1, 1 - morph * morph))))
+                            Spacer()
+                        }
                         Text("-" + clock(Int(max(0, duration - shown)))).font(.labelLarge.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.62))
                     }
-                    .foregroundStyle(.white.opacity(0.62))
                 }
             }
         }
@@ -400,6 +517,7 @@ struct SeekBar: View {
 struct Transport: View {
     @EnvironmentObject var model: AppModel
     let main: Color
+    let palette: [RGB]
 
     var body: some View {
         let m = model.music
@@ -411,7 +529,7 @@ struct Transport: View {
             Spacer()
             TransportButton(icon: "backward.fill", size: 30, tint: .white, label: "Previous") { model.command("music.previous") }
             Spacer()
-            PlayButton()
+            PlayButton(palette: palette)
             Spacer()
             TransportButton(icon: "forward.fill", size: 30, tint: .white.opacity(m.b("hasNext") ? 1 : 0.35), label: "Next") {
                 model.command("music.next")
@@ -445,11 +563,27 @@ struct TransportButton: View {
     }
 }
 
-/// Play and pause: a large lens of glass (white 16 % with the bright edge) and a white icon.
+/// Play and pause: a large lens of glass (white 16 % with the bright edge) and a white icon, with Sonicwave's waves
+/// round it, swirling with the music, and swelling a little with the bass (right-click to turn them off or on).
 struct PlayButton: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var viz: LiveViz
+    let palette: [RGB]
 
     var body: some View {
+        let pulse = model.musicSettings["vizPulse"] == nil || model.musicSettings.b("vizPulse")
+        let ring = pulse && model.playing
+        ZStack {
+            if ring { PlayRing(viz: viz, button: 80, palette: palette).frame(width: 120, height: 120) }
+            glassButton.scaleEffect(1 + 0.05 * (ring ? viz.bass : 0))
+        }
+        .frame(width: 96, height: 96)
+        .contextMenu {
+            Button(pulse ? "Turn the visualizer off" : "Turn the visualizer on") { model.setMusicSetting("vizPulse", !pulse) }
+        }
+    }
+
+    private var glassButton: some View {
         Button { model.command("music.toggle") } label: {
             ZStack {
                 if model.music.b("buffering") {

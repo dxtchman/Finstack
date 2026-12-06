@@ -142,6 +142,7 @@ struct LogoImage: View {
 @MainActor
 enum CoverPalette {
     private static var kept: [URL: [Color]] = [:]
+    private static var keptSong: [URL: [RGB]] = [:]
 
     static func colors(_ url: URL?) async -> [Color] {
         guard let url else { return [] }
@@ -149,10 +150,17 @@ enum CoverPalette {
         guard let image = await ImageStore.shared.load(url), let pixels = pixels(image) else { return [] }
         let r = try? await Core.shared.obj("music.palette", ["pixels": pixels])
         let colors = (r?["colors"] as? [String] ?? []).map { Color(hex: $0) }
-        if kept.count > 60 { kept.removeAll() }
+        if kept.count > 60 {
+            kept.removeAll()
+            keptSong.removeAll()
+        }
         kept[url] = colors
+        keptSong[url] = (r?["song"] as? [String] ?? []).compactMap { RGB(hex: $0) }
         return colors
     }
+
+    /// The song's three colours for the waveform and the rings (music.palette "song"), once colors() has them.
+    static func song(_ url: URL?) -> [RGB] { url.flatMap { keptSong[$0] } ?? [] }
 
     /// The picture shrunk to 32 × 32, as 0xAARRGGBB numbers.
     private static func pixels(_ image: NSImage) -> [UInt32]? {

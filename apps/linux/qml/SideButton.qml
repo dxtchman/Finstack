@@ -8,6 +8,8 @@ Item {
     property bool on: false
     property color color: Theme.accent
     signal clicked()
+    signal held()          // pressed and held (or right-clicked): only when holdable
+    property bool holdable: false
     width: 72
     height: 78
     Column {
@@ -29,5 +31,16 @@ Item {
             font.weight: Font.Medium
         }
     }
-    Press { id: press; onClicked: b.clicked() }
+    Press {
+        id: press
+        acceptedButtons: b.holdable ? Qt.LeftButton | Qt.RightButton : Qt.LeftButton
+        pressAndHoldInterval: 500
+        property bool wasHeld: false
+        onPressed: wasHeld = false
+        onPressAndHold: if (b.holdable) { wasHeld = true; b.held() }
+        onClicked: function(m) {
+            if (m && m.button === Qt.RightButton) b.held()
+            else if (!wasHeld) b.clicked()
+        }
+    }
 }

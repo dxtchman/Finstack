@@ -2,10 +2,12 @@ import QtQuick
 import QtQuick.Controls
 import Qt5Compat.GraphicalEffects
 
-// Now playing, as the phone has it: over the cover's own blurred colours, where it's playing from, the record
-// (it turns while the song plays, with the visualizer's ring around it; click it for the square cover), Sing and
-// the DJ either side, the line being sung, the song in its colours, like and leave out, the waveform (or the glass
-// slider) to seek, the controls, and the tools along the bottom. A wide window puts the record beside the rest.
+// Now playing, as the phone has it (and Sonicwave before it): over the cover's own blurred colours, where it's
+// playing from, the record (it turns while the song plays, with the visualizer's ring of bars around it; click it for
+// the square cover, hold it to turn the visualizer off), Sing and the DJ either side (Switch It Up while the DJ is
+// on), the line being sung, the song in its colours, like and leave out, the waveform moving with the music (or the
+// glass slider) to seek, the controls with waves round the play button, and the tools along the bottom. A wide window
+// puts the record beside the rest. While it shows and music plays, the screen doesn't sleep (a setting).
 Item {
     id: np
     readonly property var m: win.music || ({})
@@ -16,18 +18,37 @@ Item {
     property bool seeking: false
     property real seekTo: 0
     property bool showLyrics: false
-    property bool disc: true
+    readonly property bool disc: !win.musicSettings || win.musicSettings.discArt !== false
+    readonly property bool pulse: !win.musicSettings || win.musicSettings.vizPulse !== false
     property var colors: []
+    // The song's own colours (Sonicwave's song gradient: music.palette "song") for the waveform and the rings.
+    property var songColors: []
+    readonly property var palette: songColors.length >= 3 ? songColors : [main, second, third]
     property var lyrics: []
     property bool timed: false
     property string lyricsSource: ""
     property var bars: null
-    property var bands: []
+    property var prevBars: null          // the song before's, for a blend
     property bool liked: false
+    // The music, read once for everything here that moves with it (music.viz, about 30 times a second).
+    property var levels: []
+    property real bass: 0
+    property var blend: null
+    property bool vizStill: true
+    property int vizFrame: 0
+    readonly property bool blending: !!(blend && blend.toEntryId && blend.toEntryId === m.entryId && prevBars)
+    // After a seek, where you let go shows until the song is there (at most 2.5 s).
+    property real pending: -1
+    onPositionChanged: if (pending >= 0 && Math.abs(position - pending) < 1500) pending = -1
+    Timer { id: pendingTimer; interval: 2500; onTriggered: np.pending = -1 }
+    // The screen doesn't sleep while this shows and music plays (Settings: Keep the screen on).
+    readonly property bool keepAwake: np.visible && !!np.m.playing && (!win.musicSettings || win.musicSettings.keepScreenOn !== false)
+    onKeepAwakeChanged: if (core.keepAwake) core.keepAwake(keepAwake)
+    Component.onDestruction: if (core.keepAwake) core.keepAwake(false)
     readonly property color main: colors.length ? colors[0] : Theme.accent
     readonly property color second: colors.length > 1 ? colors[1] : main
     readonly property color third: colors.length > 2 ? colors[2] : second
-    readonly property real shown: seeking ? seekTo : position
+    readonly property real shown: seeking ? seekTo : pending >= 0 ? pending : position
     readonly property int currentLine: { if (!timed) return -1; var c = -1; for (var i = 0; i < lyrics.length; i++) if (lyrics[i].timeMs >= 0 && lyrics[i].timeMs <= position) c = i; return c }
     readonly property bool wide: width >= 1040
     readonly property string radioMode: (win.musicSettings && win.musicSettings.radioMode) || "off"
@@ -43,13 +64,16 @@ Item {
         interval: 1000; repeat: true; running: np.visible && !!np.m.playing && np.live
         onTriggered: np.position += 1000
     }
-    // The visualizer's bands, about 30 times a second while playing.
+    // The music for the waveform, the ring round the cover and the play button: while playing, then until it settles.
     Timer {
-        interval: 33; repeat: true; running: np.visible && !!np.m.playing && np.disc && !np.showLyrics
-        onTriggered: core.call("music.spectrum", { bands: 48 }, function(ok, r) {
-            if (!ok || !r.bands) return
-            var old = np.bands.length === r.bands.length ? np.bands : r.bands.map(function() { return 0 })
-            np.bands = r.bands.map(function(b, i) { return b > old[i] ? b : old[i] * 0.8 + b * 0.2 })
+        interval: 33; repeat: true; running: np.visible && !!np.song && (!!np.m.playing || !np.vizStill)
+        onTriggered: core.call("music.viz", {}, function(ok, r) {
+            if (!ok) { np.vizStill = true; return }
+            np.levels = r.levels || []
+            np.bass = r.bass || 0
+            np.blend = r.blend || null
+            np.vizStill = !!r.still && !r.blend
+            np.vizFrame++
         })
     }
     onSongChanged: songExtras()
@@ -62,11 +86,11 @@ Item {
         lyrics = []
         timed = false
         lyricsSource = ""
+        prevBars = bars
         bars = null
-        bands = []
         var id = song.id
         if (!live) {
-            core.call("music.waveform", { accountId: account, id: id }, function(ok, r) { if (ok && np.extrasFor === id) np.bars = r.bars || null })
+            core.call("music.waveform", { accountId: account, id: id }, function(ok, r) { if (ok && np.extrasFor === id) np.bars = r.shaped || r.bars || null })
             core.call("music.lyrics", { accountId: account, id: id }, function(ok, r) {
                 if (!ok || np.extrasFor !== id) return
                 np.lyrics = r.lines || []
@@ -78,7 +102,24 @@ Item {
         if (url) { if (sampler.isImageLoaded(url)) sampler.sample(url); else sampler.loadImage(url) }
         else colors = []
     }
-    function seek(ms) { position = ms; core.call("music.seek", { positionMs: Math.round(ms) }, win.musicDone) }
+    function seek(ms) { pending = ms; pendingTimer.restart(); core.call("music.seek", { positionMs: Math.round(ms) }, win.musicDone) }
+    function switchUp() {
+        if (switching) return
+        switching = true
+        core.call("music.dj.switch", {}, function(ok, r) { np.switching = false; win.musicDone(ok, r) })
+    }
+    property bool switching: false
+    function togglePulse() {
+        win.setMusicSetting("vizPulse", !pulse)
+        win.say(pulse ? "Cover and play button visualizer off" : "Cover and play button visualizer on")
+    }
+    // What the waveform says during a blend: "Automix • Bass swap", or "Crossfade" when the beats weren't matched.
+    function blendLabel(b) {
+        if (!b) return ""
+        if (b.beatMatched === false) return "Crossfade"
+        var names = { bassswap: "Bass swap", filter: "Filter sweep", echo: "Echo out" }
+        return "Automix • " + (names[b.style] || "Smooth blend")
+    }
     function along(f) {
         var stops = [main, second, third]
         var x = Math.max(0, Math.min(1, f)) * 2, i = Math.min(1, Math.floor(x)), t = x - i
@@ -153,7 +194,9 @@ Item {
             var px = []
             for (var i = 0; i + 3 < d.length; i += 4) px.push(((d[i + 3] * 16777216) + (d[i] << 16) + (d[i + 1] << 8) + d[i + 2]))
             core.call("music.palette", { pixels: px }, function(ok, r) {
-                if (ok && r.colors && np.song && Theme.image(np.song) === url) np.colors = r.colors.map(function(h) { return Qt.darker(h, 1.0) })
+                if (!ok || !np.song || Theme.image(np.song) !== url) return
+                if (r.colors) np.colors = r.colors.map(function(h) { return Qt.darker(h, 1.0) })
+                np.songColors = r.song ? r.song.map(function(h) { return Qt.darker(h, 1.0) }) : []
             })
         }
     }
@@ -166,6 +209,8 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             text: {
                 if (np.live) return "INTERNET RADIO  •  LIVE"
+                // With the DJ on, the set it's playing (as Sonicwave's tag: "DJ • ON REPEAT").
+                if (np.m.dj && np.m.djSet) return "DJ  •  " + String(np.m.djSet).toUpperCase()
                 for (var i = 0; i < win.accounts.length; i++) if (win.accounts[i].id === np.account && win.accounts[i].server) return String(win.accounts[i].server.kindName || win.accounts[i].server.kind || "Server").toUpperCase() + "  •  STREAMING"
                 return "SERVER  •  STREAMING"
             }
@@ -224,9 +269,14 @@ Item {
             url: Theme.image(np.song)
             playing: !!np.m.playing
             disc: np.disc
-            bands: np.bands
-            colors: [np.main, np.second, np.third]
-            onToggle: np.disc = !np.disc
+            pulse: np.pulse
+            speed: np.m.speed || 1
+            palette: np.palette
+            levels: np.levels
+            bass: np.bass
+            frame: np.vizFrame
+            onToggle: win.setMusicSetting("discArt", !np.disc)
+            onTogglePulse: np.togglePulse()
         }
         LyricsView {
             anchors.fill: parent
@@ -247,14 +297,17 @@ Item {
             color: np.main
             onClicked: core.call("music.sing", { on: !on }, win.musicDone)
         }
+        // With the DJ on: Switch It Up (a different kind of set right away); hold or right-click to stop the DJ.
         SideButton {
             visible: !np.showLyrics
             anchors { right: parent.right; bottom: parent.bottom }
             icon: "sonic"
-            label: on ? "DJ on" : "Start DJ"
+            label: !on ? "Start DJ" : np.switching ? "Switching…" : "Switch It Up"
             on: !!np.m.dj
+            holdable: on
             color: np.main
-            onClicked: core.call("music.dj", { accountId: np.account, on: !on }, win.musicDone)
+            onClicked: on ? np.switchUp() : core.call("music.dj", { accountId: np.account, on: true }, win.musicDone)
+            onHeld: core.call("music.dj", { accountId: np.account, on: false }, win.musicDone)
         }
     }
 
@@ -372,8 +425,15 @@ Item {
                 anchors.topMargin: 6
                 visible: !np.live && !!np.bars && np.bars.length > 0
                 bars: np.bars || []
-                fraction: np.m.durationMs > 0 ? np.shown / np.m.durationMs : 0
-                played: np.along
+                fraction: np.m.durationMs > 0 ? Math.min(1, np.shown / np.m.durationMs) : 0
+                playedFrac: np.seeking && np.m.durationMs > 0 ? Math.min(1, np.position / np.m.durationMs) : -1
+                moving: !!np.m.playing
+                from: np.blending ? np.prevBars : null
+                morph: np.blending ? (np.blend.progress || 0) : 1
+                palette: np.palette
+                levels: np.levels
+                bass: np.bass
+                frame: np.vizFrame
                 onDrag: function(f) { np.seeking = true; np.seekTo = f * (np.m.durationMs || 0) }
                 onDropped: function(f) { np.seeking = false; np.seek(f * (np.m.durationMs || 0)) }
             }
@@ -392,7 +452,15 @@ Item {
             visible: !np.live
             width: parent.width
             height: 22
-            Text { text: Theme.time(np.shown); color: Theme.alpha("white", 0.62); font.pixelSize: Theme.labelLarge; font.weight: Font.Medium }
+            Text { text: Theme.time(np.shown); color: np.seeking ? np.palette[0] : Theme.alpha("white", 0.62); font.pixelSize: Theme.labelLarge; font.weight: np.seeking ? Font.Bold : Font.Medium }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: np.blending && (np.blend.progress || 0) < 1
+                text: np.blendLabel(np.blend)
+                color: Theme.alpha(np.palette[0], Math.max(0.3, Math.min(1, 1 - Math.pow(np.blending ? (np.blend.progress || 0) : 1, 2))))
+                font.pixelSize: Theme.labelMedium
+                font.weight: Font.DemiBold
+            }
             Text { anchors.right: parent.right; text: "-" + Theme.time((np.m.durationMs || 0) - np.shown); color: Theme.alpha("white", 0.62); font.pixelSize: Theme.labelLarge; font.weight: Font.Medium }
         }
         // The controls.
@@ -415,17 +483,45 @@ Item {
                 icon: "previous"
                 onClicked: win.previousSong()
             }
+            // The glass play button with Sonicwave's waves round it, swelling a little with the bass. Hold it (or
+            // right-click) to turn the visualizer off or on.
+            PlayRing {
+                anchors.centerIn: parent
+                width: 120
+                height: 120
+                visible: np.pulse && !!np.m.playing
+                button: 80
+                palette: np.palette
+                levels: np.levels
+                bass: np.bass
+                frame: np.vizFrame
+            }
             Item {
-                id: playButton
                 anchors.centerIn: parent
                 width: 80
                 height: 80
-                RectangularGlow { anchors.fill: parent; glowRadius: 14; spread: 0; color: Qt.rgba(0, 0, 0, 0.45); cornerRadius: 40 + glowRadius }
-                Rectangle { anchors.fill: parent; radius: 40; color: Qt.rgba(1, 1, 1, playPress.containsMouse ? 0.22 : 0.16) }
-                Edge { anchors.fill: parent; radius: 40; strength: 1.3 }
-                Icon { anchors.centerIn: parent; visible: !np.m.buffering; name: np.m.playing ? "pause" : "play"; size: 42; color: "white" }
-                Spinner { anchors.centerIn: parent; visible: !!np.m.buffering; size: 30; color: "white" }
-                Press { id: playPress; onClicked: win.toggleMusic() }
+                scale: 1 + 0.05 * (np.pulse && np.m.playing ? np.bass : 0)
+                Item {
+                    id: playButton
+                    anchors.fill: parent
+                    RectangularGlow { anchors.fill: parent; glowRadius: 14; spread: 0; color: Qt.rgba(0, 0, 0, 0.45); cornerRadius: 40 + glowRadius }
+                    Rectangle { anchors.fill: parent; radius: 40; color: Qt.rgba(1, 1, 1, playPress.containsMouse ? 0.22 : 0.16) }
+                    Edge { anchors.fill: parent; radius: 40; strength: 1.3 }
+                    Icon { anchors.centerIn: parent; visible: !np.m.buffering; name: np.m.playing ? "pause" : "play"; size: 42; color: "white" }
+                    Spinner { anchors.centerIn: parent; visible: !!np.m.buffering; size: 30; color: "white" }
+                    Press {
+                        id: playPress
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        pressAndHoldInterval: 500
+                        property bool wasHeld: false
+                        onPressed: wasHeld = false
+                        onPressAndHold: { wasHeld = true; np.togglePulse() }
+                        onClicked: function(m) {
+                            if (m && m.button === Qt.RightButton) np.togglePulse()
+                            else if (!wasHeld) win.toggleMusic()
+                        }
+                    }
+                }
             }
             IconButton {
                 x: parent.width * 0.73 - width / 2

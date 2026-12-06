@@ -19,6 +19,7 @@ add_executable(finstack-mac MACOSX_BUNDLE
     Sources/MusicTab.swift
     Sources/MusicPages.swift
     Sources/NowPlaying.swift
+    Sources/NowPlayingViz.swift
     Sources/Settings.swift
     Sources/ServerSetup.swift
     Sources/Video.swift
