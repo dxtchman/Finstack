@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -162,6 +163,11 @@ internal fun GenreList(model: AppModel, home: MusicHome, account: String, bottom
         }
         seen.toList()
     }
+    // Artists you like or might like: a row of them, and one on each genre's card, a new set every four hours.
+    LaunchedEffect(account, model.musicVersion, model.genreVersion) { GenreArtists.load(model, account) }
+    val faces = GenreArtists.data?.optJSONObject("genres")
+    val row = if (q.isBlank()) objects(GenreArtists.data?.optJSONArray("artists")) else emptyList()
+    val rowItems = if (row.isNotEmpty()) 1 else 0
     Box(Modifier.fillMaxSize()) {
     LazyVerticalGrid(
         state = home.genreGrid,
@@ -171,25 +177,93 @@ internal fun GenreList(model: AppModel, home: MusicHome, account: String, bottom
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
+        if (row.isNotEmpty()) item(key = "artists", span = { GridItemSpan(maxLineSpan) }) {
+            ArtistsForYou(model, account, row, GenreArtists.data?.optInt("nextHour", -1) ?: -1)
+        }
         itemsIndexed(genres, key = { _, g -> g.optString("id") }) { _, g ->
             val name = g.optString("name")
             val brush = Brush.linearGradient(listOf(hexColor(g.optString("c1")), hexColor(g.optString("c2"))))
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(theme.cardRadius.dp))
-                    .background(brush).clickable { model.open(GenrePage(account, g.optString("id"), name)) }
-                    .padding(14.dp).heightIn(min = 72.dp),
-            ) {
-                Text(name, style = MaterialTheme.typography.titleMedium, color = Color.White,
-                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${g.optInt("songs")} songs · ${g.optInt("albums")} albums", style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.8f))
+            val face = faces?.optJSONArray(g.optString("id"))?.optJSONObject(0)
+            Box(Modifier.fillMaxWidth().height(104.dp).clip(RoundedCornerShape(theme.cardRadius.dp))
+                .background(brush).clickable { model.open(GenrePage(account, g.optString("id"), name)) }) {
+                if (face != null) {
+                    // Tilted in the corner, partly off the card, as music apps draw their genres.
+                    MusicCover(face.optString("image"), 74.dp, person = true, corner = 8.dp,
+                        modifier = Modifier.align(Alignment.BottomEnd).offset(x = 14.dp, y = 12.dp)
+                            .graphicsLayer { rotationZ = 22f }.shadow(8.dp, RoundedCornerShape(8.dp)))
+                }
+                Column(Modifier.fillMaxSize().padding(14.dp)) {
+                    Text(name, style = MaterialTheme.typography.titleMedium, color = Color.White,
+                        fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(if (face != null) 0.72f else 1f))
+                    Spacer(Modifier.weight(1f))
+                    Text("${g.optInt("songs")} songs · ${g.optInt("albums")} albums", style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.85f))
+                }
             }
         }
     }
     if (letters.size > 1) LetterScrubber(letters, Modifier.fillMaxSize().padding(top = 4.dp, bottom = bottomRoom)) { at ->
-        scope.launch { home.genreGrid.scrollToItem(at) }
+        scope.launch { home.genreGrid.scrollToItem(at + rowItems) }
     }
     }
+}
+
+/** The Genres page's artists (music.genreArtists), asked for again when their four hours are up. */
+object GenreArtists {
+    var data by mutableStateOf<JSONObject?>(null)
+    private var loadedFor = ""
+
+    suspend fun load(model: AppModel, account: String) {
+        while (true) {
+            val key = "$account|${model.musicVersion}|${model.genreVersion}|${data?.optInt("slot")}"
+            val next = data?.optLong("next") ?: 0L
+            if (key != loadedFor || data == null || System.currentTimeMillis() / 1000 >= next) {
+                data = try {
+                    model.core.obj("music.genreArtists", JSONObject().put("accountId", account))
+                } catch (e: CoreException) {
+                    data
+                }
+                loadedFor = "$account|${model.musicVersion}|${model.genreVersion}|${data?.optInt("slot")}"
+            }
+            // Until the next set (a little after, so the clock has moved on).
+            val wait = ((data?.optLong("next") ?: 0L) - System.currentTimeMillis() / 1000).coerceIn(60, 4 * 3600) + 5
+            kotlinx.coroutines.delay(wait * 1000)
+        }
+    }
+}
+
+/** "Artists for you": a row of artists you like or might like, with why, and when the next set comes. */
+@Composable
+private fun ArtistsForYou(model: AppModel, account: String, artists: List<JSONObject>, nextHour: Int) {
+    val theme = LocalTheme.current
+    Column(Modifier.padding(bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+            Text("Artists for you", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(),
+                modifier = Modifier.weight(1f))
+            if (nextHour >= 0) Text("New set at ${hourLabel(nextHour)}", style = MaterialTheme.typography.labelSmall,
+                color = theme.textDim.toColor())
+        }
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(artists, key = { it.optString("id").ifBlank { it.optString("name") } }) { a ->
+                Column(Modifier.width(104.dp).clickable(enabled = a.optString("id").isNotBlank()) {
+                    model.open(ArtistPage(account, a.optString("id")))
+                }) {
+                    MusicCover(a.optString("image"), size = null, person = true)
+                    Text(a.optString("name"), style = MaterialTheme.typography.bodyMedium, color = theme.text.toColor(),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                    Text(a.optString("why"), style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+private fun hourLabel(h: Int) = when (h) {
+    0 -> "midnight"
+    12 -> "noon"
+    else -> if (h < 12) "$h AM" else "${h - 12} PM"
 }
 
 /** "#ff232526" from the core as a colour. */

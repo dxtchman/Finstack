@@ -85,10 +85,17 @@ public:
     // The listening log: a song heard (finished, or how far it got before a skip).
     void recordListen(const std::string& accountId, const std::string& songId, int64_t playedMs, int64_t durationMs,
                       bool finished);
-    // What not to play: kind "song" or "artist".
+    // What not to play: kind "song" or "artist". Unblocking also takes "skips": a song left out for being skipped
+    // twice lately is let back in (the skips before now stop counting).
     void block(const std::string& accountId, const std::string& kind, const std::string& id, const std::string& name);
     void unblock(const std::string& accountId, const std::string& kind, const std::string& id);
     Json blocked(const std::string& accountId);
+
+    // The taste across devices (music.taste.sync): this device's listens (the newest 3000 of the last two years),
+    // blocks and unblocks, small enough for the server's display preferences; and another device's, added here
+    // (listens already here are skipped; of a block and an unblock, the later wins). Returns how many listens were new.
+    Json tasteExport(const std::string& accountId, const std::string& deviceName);
+    int tasteImport(const std::string& accountId, const std::string& deviceId, const Json& payload);
 
     // For You's inputs: every song (with its album's year and the analyzer's tempo and energy), the listening log
     // oldest first, the blocked songs and artists, and the songs played lately (newest first).

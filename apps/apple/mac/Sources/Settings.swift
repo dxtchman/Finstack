@@ -417,13 +417,9 @@ struct ProfileTab: View {
 
                 SectionTitle("Theme")
                 ThemeList()
-                SettingsCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Backdrop").font(.bodyLarge).foregroundStyle(G.text)
-                        BackdropPicker()
-                    }
-                    .padding(.vertical, 8)
-                }
+                // Glass tiles straight on the page, so the backdrop in use shows through them.
+                Text("Backdrop").font(.bodyLarge).foregroundStyle(G.text).padding(.top, 6)
+                BackdropPicker()
 
                 SectionTitle("You")
                 SettingsCard {
@@ -592,12 +588,13 @@ struct ThemePreview: View {
     }
 }
 
-/// The six backdrops as small previews; picking one shows it at once.
+/// The six backdrops as glass tiles, each with a small live preview; the chosen one is the brighter lens with a tick.
+/// Picking one shows it at once.
 struct BackdropPicker: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 12)], spacing: 12) {
             ForEach(Backdrops.all.indices, id: \.self) { i in
                 let b = Backdrops.all[i]
                 BackdropTile(id: b.id, name: b.name, chosen: model.backdrop == b.id) {
@@ -616,8 +613,10 @@ struct BackdropTile: View {
     let action: () -> Void
 
     var body: some View {
+        let tile = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let inner = RoundedRectangle(cornerRadius: 12, style: .continuous)
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 7) {
                 ZStack {
                     Color(hex: "#06060B")
                     if id == "nowplaying" {
@@ -631,21 +630,39 @@ struct BackdropTile: View {
                     } else {
                         Wash(choice: id, width: 104)
                     }
-                    if chosen {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(G.accent)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(6)
-                    }
                 }
-                .frame(height: 66)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(chosen ? G.accent : Color.white.opacity(0.14), lineWidth: chosen ? 2 : 1))
-                .hoverLift()
-                Text(name).font(.labelMedium).fontWeight(chosen ? .semibold : nil).foregroundStyle(chosen ? G.text : G.dim)
+                .frame(height: 62)
+                .clipShape(inner)
+                .overlay(GlassEdge(shape: inner, strength: 0.6))
+                HStack(spacing: 4) {
+                    if chosen { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)) }
+                    Text(name).font(.labelMedium).fontWeight(chosen ? .semibold : nil).lineLimit(1)
+                }
+                .foregroundStyle(chosen ? G.text : G.dim)
             }
+            .padding(7)
+            .modifier(BackdropTileGlass(chosen: chosen, shape: tile))
+            .hoverLift(1.03)
         }
         .buttonStyle(PressStyle(scale: 0.96))
+        .animation(.easeOut(duration: 0.2), value: chosen)
         .help(name)
+        .accessibilityLabel(chosen ? "\(name), in use" : name)
+    }
+}
+
+/// A backdrop tile's glass: the lens when it's the chosen one, a glass card otherwise.
+struct BackdropTileGlass<S: InsettableShape>: ViewModifier {
+    let chosen: Bool
+    let shape: S
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if chosen {
+            content.glassLens(shape)
+        } else {
+            content.glassCard(shape)
+        }
     }
 }
 

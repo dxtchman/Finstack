@@ -102,6 +102,11 @@ private:
     Json songLyrics(const std::string& accountId, const std::string& songId);
     Json songWaveform(const std::string& accountId, const std::string& songId);
     void syncAnalysis(Open& o);
+    // The taste across devices (music.taste.sync): sends this device's listening log and blocks to the server and
+    // adds every other device's here. {sent, received, devices}.
+    Json syncTaste(Open& o, const std::string& accountId);
+    // The other devices whose listening came through the server, by device id: their names.
+    std::unordered_map<std::string, std::string> deviceNames(const std::string& accountId);
     std::string pcVoiceLine(const std::string& accountId, const std::string& voice, const std::string& text, int timeoutMs,
                             const std::string& mood = "normal");
     bool warmPcVoice(const std::string& accountId);

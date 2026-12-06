@@ -16,7 +16,7 @@ also checks theme files people make or import (`themes.validate`).
 | `name` | string | Shown in the theme picker |
 | `tagline` | string | One line under the name |
 | `colors` | object | Every key below is required, as `#RRGGBB` or `#AARRGGBB` |
-| `gradients` | object | Optional `accent` and `background`, each `{"colors": [...], "stops": [...]}` |
+| `gradients` | object | Optional `accent`, `background` and `dj` (the For You DJ card), each `{"colors": [...], "stops": [...]}` |
 | `typography` | object | `headingWeight` (100–900), `headingTracking` (letter spacing in sp/pt) |
 | `shape` | object | `cardRadius`, `buttonRadius`, `barRadius` in dp/pt (999 = fully round) |
 | `layout` | object | See below |

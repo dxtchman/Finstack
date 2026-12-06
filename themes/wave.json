@@ -16,7 +16,8 @@
     "error": "#FF6B6B"
   },
   "gradients": {
-    "accent": { "colors": ["#B66CF0", "#00A4DC"], "stops": [0, 1] }
+    "accent": { "colors": ["#B66CF0", "#00A4DC"], "stops": [0, 1] },
+    "dj": { "colors": ["#9A4FD6", "#0088B8"], "stops": [0, 1] }
   },
   "typography": { "headingWeight": 700, "headingTracking": 0 },
   "shape": { "cardRadius": 16, "buttonRadius": 999, "barRadius": 24 },

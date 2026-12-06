@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 // For You, as the Sonica app has it: mixes made from what you play (the core works them out: music.forYou), song
-// radio and Instant mix, and the page that shows what Finstack has learned of your taste.
+// radio and Instant mix; the taste profile is on the Stats page (Stats.kt).
 
 /** The For You page's mixes, loaded once per copy of the library and four-hour slot. */
 class ForYouState {
@@ -78,30 +78,16 @@ internal fun ForYouList(model: AppModel, state: ForYouState, account: String, bo
     val made = mixes.filter { it.optString("kind") !in listOf("mood", "decade") }
     val moods = mixes.filter { it.optString("kind") == "mood" }
     val decades = mixes.filter { it.optString("kind") == "decade" }
-    val scope = rememberCoroutineScope()
     LazyColumn(state = state.list, contentPadding = PaddingValues(bottom = bottomRoom), modifier = Modifier.fillMaxSize()) {
-        item(key = "dj") {
-            val on = model.playback.music.optBoolean("dj")
-            val context = androidx.compose.ui.platform.LocalContext.current
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                .glassCard(RoundedCornerShape(theme.cardRadius.dp), theme.surface.toColor())
-                .clickable { scope.launch { DjSetup.toggle(model, context, account, !on) } }.padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (on) "DJ is on" else "DJ", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(),
-                        fontWeight = FontWeight.SemiBold)
-                    Text(if (on) "Tap to stop the DJ" else "A set for right now, blended on the beat, with someone talking you through it",
-                        style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
-                }
-            }
-        }
-        item(key = "prompt") { PromptCard(model, account) }
+        // The DJ: a set for right now, or a playlist from a sentence, on one card.
+        item(key = "dj") { DjCard(model, account) }
         if (made.isNotEmpty()) item(key = "made") { MixRow(model, account, "Made for you", made) }
         if (moods.isNotEmpty()) item(key = "moods") { MixRow(model, account, "Moods", moods) }
         if (decades.isNotEmpty()) item(key = "decades") { MixRow(model, account, "Decades", decades) }
         item(key = "adventure") { AdventureCard(model, account) }
         item(key = "taste") {
-            TextButton(onClick = { model.open(TastePage(account)) }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                Text("What Finstack has learned of your taste", color = theme.accent.toColor())
+            TextButton(onClick = { model.open(StatsPage(account, focus = "taste")) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text("Your taste profile", color = theme.accent.toColor())
             }
         }
         if (mixes.isEmpty()) item(key = "empty") {
@@ -213,7 +199,7 @@ fun AppModel.openRadio(accountId: String, song: Item, instant: Boolean) {
     open(MixPage(accountId, mix, if (instant) "music.instantMix" else "music.radio"))
 }
 
-/** Leaves a song or its artist out of every mix and song radio (undone on the taste page). */
+/** Leaves a song or its artist out of every mix and song radio (undone in the taste profile, on the Stats page). */
 fun AppModel.blockSong(accountId: String, song: Item, artist: Boolean) {
     scope.launch {
         try {
@@ -227,94 +213,3 @@ fun AppModel.blockSong(accountId: String, song: Item, artist: Boolean) {
     }
 }
 
-/** What Finstack has learned of your taste: listens, the artists and genres you lean toward, what's left out. */
-class TastePage(val accountId: String) : Page() {
-    var taste by mutableStateOf<JSONObject?>(null)
-    var blocked by mutableStateOf<List<JSONObject>>(emptyList())
-    var picks by mutableStateOf<JSONObject?>(null)
-    override suspend fun start(core: FinstackCore) {
-        try {
-            picks = core.obj("music.taste.picks", JSONObject().put("accountId", accountId))
-            taste = core.obj("music.taste", JSONObject().put("accountId", accountId))
-            blocked = objects(core.obj("music.blocked", JSONObject().put("accountId", accountId)).optJSONArray("blocked"))
-        } catch (e: CoreException) {
-            taste = JSONObject()
-        }
-    }
-}
-
-@Composable
-fun TasteScreen(model: AppModel, page: TastePage) {
-    val theme = LocalTheme.current
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(page) { page.start(model.core) }
-    val t = page.taste
-    Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
-        BackBar("Your taste", onBack = { model.back() })
-        if (t == null) {
-            ListSpinner()
-            return@Column
-        }
-        LazyColumn(contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp)) {
-            // The genres and artists you picked (first run), and a way to change them.
-            item(key = "picks") {
-                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).glassCard(RoundedCornerShape(theme.cardRadius.dp), theme.surface.toColor())
-                    .clickable { model.open(TastePickerPage(page.accountId, firstRun = false)) }.padding(14.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Your favorite genres and artists", style = MaterialTheme.typography.titleSmall, color = theme.text.toColor())
-                        Text(page.picks?.optString("describe") ?: "", style = MaterialTheme.typography.bodySmall,
-                            color = theme.textDim.toColor())
-                    }
-                    Text("Change", color = theme.accent.toColor(), style = MaterialTheme.typography.labelLarge)
-                }
-            }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for ((n, label) in listOf(t.optInt("listens") to "Listens", t.optInt("liked") to "Songs liked",
-                        page.blocked.size to "Left out")) {
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(theme.cardRadius.dp)).background(theme.surface.toColor())
-                            .padding(12.dp)) {
-                            Text("$n", style = MaterialTheme.typography.headlineSmall, color = theme.accent.toColor())
-                            Text(label, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
-                        }
-                    }
-                }
-            }
-            for ((title, key) in listOf("Artists you lean toward" to "artists", "Genres" to "genres")) {
-                val rows = objects(t.optJSONArray(key))
-                if (rows.isEmpty()) continue
-                item { SectionHeader(title) }
-                items(rows, key = { "$key/${it.optString("name")}" }) { r ->
-                    Column(Modifier.padding(vertical = 4.dp)) {
-                        Text(r.optString("name").replaceFirstChar { it.uppercase() }, color = theme.text.toColor())
-                        Box(Modifier.fillMaxWidth(r.optDouble("share").toFloat().coerceIn(0.04f, 1f)).height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)).background(theme.accent.toColor()))
-                    }
-                }
-            }
-            if (page.blocked.isNotEmpty()) {
-                item { SectionHeader("Left out") }
-                items(page.blocked, key = { "b/${it.optString("kind")}/${it.optString("id")}" }) { b ->
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text((if (b.optString("kind") == "artist") "Artist: " else "") + b.optString("name"),
-                            color = theme.text.toColor(), modifier = Modifier.weight(1f))
-                        TextButton(onClick = {
-                            scope.launch {
-                                runCatching {
-                                    page.blocked = objects(model.core.obj("music.unblock", JSONObject().put("accountId", page.accountId)
-                                        .put("kind", b.optString("kind")).put("id", b.optString("id"))).optJSONArray("blocked"))
-                                    model.musicVersionBump()
-                                }
-                            }
-                        }) { Text("Allow", color = theme.accent.toColor()) }
-                    }
-                }
-            }
-            if (t.optInt("listens") == 0) item {
-                Text("Finstack learns as you listen: songs you play through count for them, songs you skip against.",
-                    color = theme.textDim.toColor(), textAlign = TextAlign.Start, modifier = Modifier.padding(top = 16.dp))
-            }
-        }
-    }
-}

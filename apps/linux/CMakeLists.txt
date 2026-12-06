@@ -20,7 +20,7 @@ set(_fs_qml Main Theme AddServerPage AlbumPage AlbumRow ArtistPage BackBar Backd
     NowPlaying NowTool PageShell PagedGrid PersonCard PillButton PlayShuffle PlaylistPicker PosterCard Press
     ProfileTab QueuePage QuickMovie SearchField Section SectionTitle ServerSetup SettingChoice SettingSlider
     SettingSwitch SettingsCard SideButton SleepDialog SongListPage SongRow SongsPage SpeedDialog Spinner Spotlight
-    TabSettings TastePage Tip Waveform SmoothArt SpinningDisc VizRing PlayRing)
+    StatsPage TabSettings TastePage Tip Waveform SmoothArt SpinningDisc VizRing PlayRing)
 set(_fs_qml_files)
 foreach(_name IN LISTS _fs_qml)
     set_source_files_properties(qml/${_name}.qml PROPERTIES QT_RESOURCE_ALIAS ${_name}.qml)

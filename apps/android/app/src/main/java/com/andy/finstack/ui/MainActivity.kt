@@ -79,7 +79,8 @@ object AppModelHolder {
 
     fun get(context: Context): AppModel =
         model ?: synchronized(this) {
-            model ?: AppModel(FinstackCore.get(context)).also { model = it }
+            // A cold start: back to where the app was when it closed.
+            model ?: AppModel(FinstackCore.get(context)).also { it.savedPlace = Place.load(context); model = it }
         }
 }
 

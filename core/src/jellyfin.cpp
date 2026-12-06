@@ -698,6 +698,21 @@ public:
         }
     }
 
+    std::optional<std::map<std::string, std::string>> serverPrefs(const Session& session) override {
+        HttpResponse r = send(session, "GET", prefsPath(session));
+        if (!r.ok()) return std::nullopt;
+        std::map<std::string, std::string> out;
+        try {
+            const Json j = Json::parse(r.body);
+            if (auto c = j.find("CustomPrefs"); c != j.end() && c->is_object())
+                for (const auto& [k, v] : c->items())
+                    if (v.is_string()) out[k] = v.get<std::string>();
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+        return out;
+    }
+
     void setServerPref(const Session& session, const std::string& key, const std::string& value) override {
         HttpResponse r = send(session, "GET", prefsPath(session));
         Json j = Json::object();
@@ -712,7 +727,7 @@ public:
         j["CustomPrefs"][key] = value;
         if (str(j, "Client").empty()) j["Client"] = "jellywave";
         if (session.server.kind == ServerKind::Emby && str(j, "Id").empty()) j["Id"] = "jellywave";
-        check(send(session, "POST", prefsPath(session), j.dump()), "saving your picks");
+        check(send(session, "POST", prefsPath(session), j.dump()), "saving your settings on the server");
     }
 
     // ---------------------------------------------------------------- playback

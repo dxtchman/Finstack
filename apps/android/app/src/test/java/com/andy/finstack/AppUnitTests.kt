@@ -53,6 +53,11 @@ class AppUnitTests {
         assertEquals(listOf(0xFFB66CF0L, 0xFF00A4DCL), wave.accentGradient)
         assertTrue(wave.glow)
         assertEquals(16f, wave.cardRadius)
+
+        // Each theme colours the DJ card its own way.
+        assertEquals(listOf(0xFF5B3FA8L, 0xFF1F6A9AL), glass.djGradient)
+        assertEquals(listOf(0xFF9A4FD6L, 0xFF0088B8L), wave.djGradient)
+        assertEquals(listOf(0xFFA31F1FL, 0xFF2B0B0BL), cinema.djGradient)
     }
 
     @Test

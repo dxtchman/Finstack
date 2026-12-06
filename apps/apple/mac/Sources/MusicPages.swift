@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-// The pages music opens over the tabs: an album, an artist, a playlist, a genre, a mix, the queue, your taste and
-// Sonic Adventure. Each has the round glass back button and a bold title; Escape goes back.
+// The pages music opens over the tabs: an album, an artist, a playlist, a genre, a mix, the queue and Sonic
+// Adventure. Each has the round glass back button and a bold title; Escape goes back. (Stats and your taste are in
+// Stats.swift.)
 
 /// A page's header in the middle: the big cover, the title, a line under it, a line of facts, and the buttons.
 struct MusicHeader<Art: View, Buttons: View>: View {
@@ -558,83 +559,9 @@ struct QueueRow: View {
     }
 }
 
-// ---------------------------------------------------------------- taste
+// ---------------------------------------------------------------- numbers (the Stats page and your taste)
 
-/// What Finstack has learned of your taste: listens, the artists and genres you lean toward, what's left out.
-struct TastePage: View {
-    @EnvironmentObject var model: AppModel
-    @State private var taste: JSON?
-    @State private var picks: JSON = [:]
-    @State private var blocked: [JSON] = []
-
-    var body: some View {
-        VStack(spacing: 0) {
-            BackBar(title: "Your taste")
-            PageState(error: nil, ready: taste != nil) {
-                let t = taste ?? [:]
-                PageScroll {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if !picks.s("describe").isEmpty {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Your favorite genres and artists").font(.titleSmall).foregroundStyle(G.text)
-                                Text(picks.s("describe")).font(.bodySmall).foregroundStyle(G.dim)
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .glassCard(RoundedRectangle(cornerRadius: G.cardRadius, style: .continuous))
-                            .padding(.bottom, 12)
-                        }
-                        HStack(spacing: 10) {
-                            Stat(number: t.i("listens"), label: "Listens")
-                            Stat(number: t.i("liked"), label: "Songs liked")
-                            Stat(number: blocked.count, label: "Left out")
-                        }
-                        ShareBars(title: "Artists you lean toward", rows: t.a("artists"))
-                        ShareBars(title: "Genres", rows: t.a("genres"))
-                        if !blocked.isEmpty {
-                            Text("Left out").font(.titleMedium).foregroundStyle(G.text).padding(.top, 20).padding(.bottom, 10)
-                            ForEach(Array(blocked.enumerated()), id: \.offset) { _, b in
-                                HStack {
-                                    Text((b.s("kind") == "artist" ? "Artist: " : "") + b.s("name")).font(.bodyMedium).foregroundStyle(G.text)
-                                    Spacer()
-                                    GlassPill(text: "Allow", height: 32) { allow(b) }
-                                }
-                                .padding(.vertical, 4)
-                            }
-                        }
-                        if t.i("listens") == 0 {
-                            Text("Finstack learns as you listen: songs you play through count for them, songs you skip against.")
-                                .font(.bodyMedium).foregroundStyle(G.dim).padding(.top, 16)
-                        }
-                        BottomRoom(tabs: false)
-                    }
-                    .frame(maxWidth: 900, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.top, 8)
-                }
-            }
-        }
-        .task {
-            guard let account = model.musicAccount else {
-                taste = [:]
-                return
-            }
-            picks = (try? await Core.shared.obj("music.taste.picks", ["accountId": account])) ?? [:]
-            blocked = (try? await Core.shared.obj("music.blocked", ["accountId": account]))?.a("blocked") ?? []
-            taste = (try? await Core.shared.obj("music.taste", ["accountId": account])) ?? [:]
-        }
-    }
-
-    private func allow(_ b: JSON) {
-        guard let account = model.musicAccount else { return }
-        Task {
-            do {
-                blocked = try await Core.shared.obj("music.unblock", ["accountId": account, "kind": b.s("kind"), "id": b.id]).a("blocked")
-                model.musicVersion += 1
-            } catch { model.say(error.localizedDescription) }
-        }
-    }
-}
-
+/// A number in a glass tile, with what it counts under it.
 struct Stat: View {
     let number: Int
     let label: String

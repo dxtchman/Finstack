@@ -207,6 +207,19 @@ const char* const kMigrations[] = {
         CREATE INDEX music_songs_family ON music_songs (account_id, family);
         CREATE INDEX music_albums_family ON music_albums (account_id, family);
     )sql",
+    // 9: the taste across devices: which device heard each listen ('' this one; others' come through the server),
+    // and what was let back in (an unblocked song or artist, a song's skips forgiven) and when, so that follows too.
+    R"sql(
+        ALTER TABLE music_listens ADD COLUMN device TEXT NOT NULL DEFAULT '';
+        CREATE INDEX music_listens_device ON music_listens (account_id, device, at);
+        CREATE TABLE music_unblocked (
+            account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            kind       TEXT NOT NULL,
+            id         TEXT NOT NULL,
+            at         INTEGER NOT NULL,
+            PRIMARY KEY (account_id, kind, id)
+        );
+    )sql",
 };
 
 class Stmt {

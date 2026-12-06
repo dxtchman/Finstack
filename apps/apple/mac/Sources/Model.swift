@@ -63,7 +63,7 @@ enum PageKind: Equatable {
     case queue
     case nowPlaying
     case settings(String)                  // "media" or "music"
-    case taste
+    case stats(String)                     // the part to show first: "" (the top) or "taste"
     case adventure
 }
 
@@ -124,11 +124,19 @@ final class AppModel: ObservableObject {
     @Published var about: JSON = [:]
     @Published var glassTagline = "Liquid glass: clear, bright-edged panels that float over your content"
 
-    // Where you are.
-    @Published var tab: Tab = .media
-    @Published var pages: [PageEntry] = []
-    @Published var mediaSection = "home"
-    @Published var musicSection = "foryou"
+    // Where you are (remembered as it changes, and opened again on the next launch).
+    @Published var tab: Tab = .media {
+        didSet { savePlace() }
+    }
+    @Published var pages: [PageEntry] = [] {
+        didSet { savePlace() }
+    }
+    @Published var mediaSection = "home" {
+        didSet { savePlace() }
+    }
+    @Published var musicSection = "foryou" {
+        didSet { savePlace() }
+    }
     @Published var mediaQuery = ""
     @Published var musicQuery = ""
     @Published var songList = "all"
@@ -141,6 +149,8 @@ final class AppModel: ObservableObject {
     @Published var backdrop: String = UserDefaults.standard.string(forKey: "backdrop") ?? "jellyfin" {
         didSet { UserDefaults.standard.set(backdrop, forKey: "backdrop") }
     }
+    /// The DJ card's colours: the theme's own (gradients.dj in the theme file).
+    @Published var djColors: [Color] = [Color(hex: "#5B3FA8"), Color(hex: "#1F6A9A")]
 
     // Media's home.
     @Published var homeRows: [JSON] = []
@@ -169,6 +179,8 @@ final class AppModel: ObservableObject {
     @Published var favorites: [String: Bool] = [:]
 
     private var problemTask: Task<Void, Never>?
+    /// While the last place is being opened again (nothing is saved meanwhile).
+    private var restoring = true
     private var starting = false
     private var askedSync = false
     private var lookingUpGenres = false
@@ -225,7 +237,11 @@ final class AppModel: ObservableObject {
         if let problem = Core.shared.startProblem { say(problem) }
         await loadAccounts()
         about = (try? await Core.shared.obj("core.info")) ?? [:]
-        if let t = try? await Core.shared.obj("themes.get", ["id": "glass"]), !t.s("tagline").isEmpty { glassTagline = t.s("tagline") }
+        if let t = try? await Core.shared.obj("themes.get", ["id": "glass"]) {
+            if !t.s("tagline").isEmpty { glassTagline = t.s("tagline") }
+            let dj = (t.o("gradients").o("dj")["colors"] as? [String] ?? []).map { Color(hex: $0) }
+            if dj.count >= 2 { djColors = dj }
+        }
         musicSettings = (try? await Core.shared.obj("music.settings.get")) ?? [:]
         videoSettings = (try? await Core.shared.obj("video.settings.get")) ?? [:]
         await loadLibraries(refresh: false)
@@ -233,6 +249,7 @@ final class AppModel: ObservableObject {
         if let q = try? await Core.shared.obj("music.queue") { queue = q }
         await loadSavedHome()
         await loadMusicStatus()
+        restorePlace()
         started = true
         if !accounts.isEmpty { await refresh() }
     }
@@ -359,6 +376,74 @@ final class AppModel: ObservableObject {
     }
 
     // ---------------------------------------------------------------- where you are
+
+    /// Keeps the tab, its sections and the page on top (when it can be opened again from its ids) in the core's
+    /// settings, so the next launch opens where you left off.
+    private func savePlace() {
+        guard !restoring else { return }
+        var place: JSON = ["tab": tab.rawValue, "musicSection": musicSection, "mediaSection": mediaSection]
+        for entry in pages.reversed() {
+            if let page = Self.placeOf(entry.kind) {
+                place["page"] = page
+                break
+            }
+        }
+        _ = Core.shared.callNow("settings.set", ["key": "ui.place", "value": place])
+    }
+
+    /// A page as its saved ids; nil for pages that can't be opened again from them (a mix, the queue, Now playing).
+    private static func placeOf(_ kind: PageKind) -> JSON? {
+        switch kind {
+        case .album(let id): return ["kind": "album", "id": id]
+        case .artist(let id): return ["kind": "artist", "id": id]
+        case .playlist(let id, let name): return ["kind": "playlist", "id": id, "name": name]
+        case .genre(let id, let name): return ["kind": "genre", "id": id, "name": name]
+        case .details(let account, let id, let season): return ["kind": "details", "accountId": account, "id": id, "season": season]
+        case .library(let account, let id, let name): return ["kind": "library", "accountId": account, "id": id, "name": name]
+        case .settings(let which): return ["kind": "settings", "id": which]
+        case .stats: return ["kind": "stats"]
+        default: return nil
+        }
+    }
+
+    /// The page saved by [savePlace], to open again; nil when it can't be (or its server or music library is gone).
+    private func kindOf(_ page: JSON) -> PageKind? {
+        let id = page.s("id")
+        let account = page.s("accountId")
+        let music = musicAccount != nil
+        let kind = page.s("kind")
+        if kind == "settings" {
+            return id == "media" || id == "music" ? PageKind.settings(id) : nil
+        }
+        if kind == "details" || kind == "library" {
+            guard !id.isEmpty, accounts.contains(where: { $0.id == account }) else { return nil }
+            if kind == "details" { return PageKind.details(account, id, page.s("season")) }
+            return PageKind.library(account, id, page.s("name"))
+        }
+        // The rest are music's.
+        guard music else { return nil }
+        if kind == "stats" { return PageKind.stats("") }
+        guard !id.isEmpty else { return nil }
+        switch kind {
+        case "album": return PageKind.album(id)
+        case "artist": return PageKind.artist(id)
+        case "playlist": return PageKind.playlist(id, page.s("name"))
+        case "genre": return PageKind.genre(id, page.s("name"))
+        default: return nil
+        }
+    }
+
+    /// Opens the tab, sections and page you were on when the app last closed.
+    private func restorePlace() {
+        defer { restoring = false }
+        guard !accounts.isEmpty,
+              let place = Core.shared.callNow("settings.get", ["key": "ui.place", "default": JSON()]) as? JSON,
+              !place.isEmpty else { return }
+        if let t = Tab(rawValue: place.s("tab")) { tab = t }
+        if musicSections.contains(where: { $0.id == place.s("musicSection") }) { musicSection = place.s("musicSection") }
+        if !place.s("mediaSection").isEmpty { mediaSection = place.s("mediaSection") }
+        if let kind = kindOf(place.o("page")) { pages = [PageEntry(kind: kind)] }
+    }
 
     func open(_ kind: PageKind) {
         menu = nil

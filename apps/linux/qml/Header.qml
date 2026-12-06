@@ -1,8 +1,9 @@
 import QtQuick
 
 // A tab's header, as the phone's: the title large and bold with a small ⌄ after it (it opens a menu of the tabs),
-// and on the right the tab's Settings and Refresh as round glass buttons (a spinner in Refresh's place while
-// refreshing). A settings page keeps the title exactly where it was and puts Back where the gear was.
+// and on the right round glass buttons: Stats (on Music), Refresh (a spinner in its place while refreshing) and the
+// tab's Settings, the gear far right. A settings page (and Stats) keeps the title exactly where it was and puts Back
+// where the gear is.
 Item {
     id: h
     property string title: ""
@@ -10,10 +11,12 @@ Item {
     property bool settingsMode: false
     property bool showSettings: true
     property bool showRefresh: true
+    property bool showStats: false
     property bool refreshing: false
     signal menu()
     signal settings()
     signal refresh()
+    signal stats()
     signal back()
     height: 12 + 46 + 8
 
@@ -66,18 +69,20 @@ Item {
     Row {
         anchors { right: parent.right; rightMargin: 8; verticalCenter: titleBox.verticalCenter }
         spacing: 8
+        HeaderButton { visible: h.showStats && !h.settingsMode; icon: "stats"; tip: "Stats"; onClicked: h.stats() }
+        Item {
+            visible: h.showRefresh && !h.settingsMode
+            width: 42
+            height: 42
+            HeaderButton { anchors.fill: parent; visible: !h.refreshing; icon: "refresh"; tip: "Refresh"; onClicked: h.refresh() }
+            Spinner { anchors.centerIn: parent; visible: h.refreshing }
+        }
+        // The gear, far right; on a settings page Back takes its place.
         HeaderButton {
             visible: h.settingsMode || h.showSettings
             icon: h.settingsMode ? "back" : "settings"
             tip: h.settingsMode ? "Back" : h.title + " settings"
             onClicked: h.settingsMode ? h.back() : h.settings()
-        }
-        Item {
-            visible: h.showRefresh || h.settingsMode
-            width: 42
-            height: 42
-            HeaderButton { anchors.fill: parent; visible: !h.refreshing && !h.settingsMode; icon: "refresh"; tip: "Refresh"; onClicked: h.refresh() }
-            Spinner { anchors.centerIn: parent; visible: h.refreshing && !h.settingsMode }
         }
     }
 }

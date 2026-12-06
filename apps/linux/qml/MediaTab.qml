@@ -13,7 +13,13 @@ Item {
     property string debounced: ""
     onQueryChanged: queryTimer.restart()
     Timer { id: queryTimer; interval: 350; onTriggered: tab.debounced = tab.query }
-    Component.onCompleted: if (win.dev.section && win.dev.tab === "media") section = win.dev.section === "library" && sections.length > 1 ? sections[1].id : win.dev.section
+    // The start option's section, else the one you were on last time (when that library is still there).
+    Component.onCompleted: {
+        if (win.dev.section && win.dev.tab === "media") section = win.dev.section === "library" && sections.length > 1 ? sections[1].id : win.dev.section
+        else if (sections.some(function(s) { return s.id === win.place.mediaSection })) section = win.place.mediaSection
+        win.mediaSection = section
+    }
+    onSectionChanged: win.mediaSection = section
     Connections { target: win; function onFindRequested() { if (tab.visible) search.focusSearch() } }
 
     SearchField {

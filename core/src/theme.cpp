@@ -81,7 +81,7 @@ std::vector<std::string> validateTheme(const Json& theme) {
         if (!g.is_object()) {
             problems.push_back("gradients must be an object");
         } else {
-            for (const char* key : {"accent", "background"}) {
+            for (const char* key : {"accent", "background", "dj"}) {
                 if (!g.contains(key)) continue;
                 const Json& gr = g[key];
                 if (!gr.is_object() || !gr.contains("colors") || !gr["colors"].is_array() || gr["colors"].size() < 2) {

@@ -60,6 +60,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.clickable
@@ -347,18 +351,27 @@ object Backdrops {
 @Composable
 fun GlassBackdrop(cover: String? = null) {
     Backdrops.load(LocalContext.current)
-    val (top, bottom, glowTop, glowBottom) = when (Backdrops.current) {
-        "midnight" -> listOf(Color(0xFF050505), Color(0xFF020202), Color.Transparent, Color.Transparent)
-        "aurora" -> listOf(Color(0xFF06231F), Color(0xFF040B0E), Color(0xFF2EE6A8), Color(0xFF3A7BFF))
-        "sunset" -> listOf(Color(0xFF2A0C1E), Color(0xFF0C0608), Color(0xFFFF5F8F), Color(0xFFFFA14A))
-        "ocean" -> listOf(Color(0xFF071A33), Color(0xFF03070F), Color(0xFF2F8BFF), Color(0xFF00D2E0))
-        else -> listOf(Color(0xFF1A0F2E), Color(0xFF07101E), Color(0xFFAA5CC3), Color(0xFF00A4DC))
-    }
-    Box(Modifier.fillMaxSize().background(Color(0xFF06060B))) {
-        if (Backdrops.current == "nowplaying" && !cover.isNullOrBlank()) {
+    BackdropArt(Backdrops.current, cover, Modifier.fillMaxSize(), glow = 1f)
+}
+
+/** A backdrop's colours: the top and bottom of its wash, and the glows from the top and the bottom. */
+private fun backdropColors(id: String): List<Color> = when (id) {
+    "midnight" -> listOf(Color(0xFF050505), Color(0xFF020202), Color.Transparent, Color.Transparent)
+    "aurora" -> listOf(Color(0xFF06231F), Color(0xFF040B0E), Color(0xFF2EE6A8), Color(0xFF3A7BFF))
+    "sunset" -> listOf(Color(0xFF2A0C1E), Color(0xFF0C0608), Color(0xFFFF5F8F), Color(0xFFFFA14A))
+    "ocean" -> listOf(Color(0xFF071A33), Color(0xFF03070F), Color(0xFF2F8BFF), Color(0xFF00D2E0))
+    else -> listOf(Color(0xFF1A0F2E), Color(0xFF07101E), Color(0xFFAA5CC3), Color(0xFF00A4DC))
+}
+
+/** One backdrop drawn into [modifier]'s space: the whole screen, or a small preview (with [glow] turned up to show). */
+@Composable
+internal fun BackdropArt(id: String, cover: String?, modifier: Modifier, glow: Float) {
+    val (top, bottom, glowTop, glowBottom) = backdropColors(id)
+    Box(modifier.background(Color(0xFF06060B))) {
+        if (id == "nowplaying" && !cover.isNullOrBlank()) {
             RemoteImage(cover, contentDescription = null, modifier = Modifier.fillMaxSize()
                 .graphicsLayer { scaleX = 1.6f; scaleY = 1.6f }
-                .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(80.dp) else Modifier)) {}
+                .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(if (glow > 1f) 24.dp else 80.dp) else Modifier)) {}
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0.75f)))))
             return@Box
         }
@@ -366,10 +379,49 @@ fun GlassBackdrop(cover: String? = null) {
             val w = size.width
             val h = size.height
             drawRect(Brush.verticalGradient(listOf(top, Color(0xFF0A0812), Color(0xFF06060B), bottom), startY = 0f, endY = h))
-            if (glowTop != Color.Transparent) drawCircle(Brush.radialGradient(listOf(glowTop.copy(alpha = 0.16f), Color.Transparent),
+            if (glowTop != Color.Transparent) drawCircle(Brush.radialGradient(listOf(glowTop.copy(alpha = (0.16f * glow).coerceAtMost(1f)), Color.Transparent),
                 center = Offset(w * 0.15f, -h * 0.02f), radius = w * 1.1f), radius = w * 1.1f, center = Offset(w * 0.15f, -h * 0.02f))
-            if (glowBottom != Color.Transparent) drawCircle(Brush.radialGradient(listOf(glowBottom.copy(alpha = 0.12f), Color.Transparent),
+            if (glowBottom != Color.Transparent) drawCircle(Brush.radialGradient(listOf(glowBottom.copy(alpha = (0.12f * glow).coerceAtMost(1f)), Color.Transparent),
                 center = Offset(w * 0.9f, h * 1.02f), radius = w * 1.1f), radius = w * 1.1f, center = Offset(w * 0.9f, h * 1.02f))
+        }
+    }
+}
+
+/**
+ * The Glass theme's backdrop picker: a tile of glass for each backdrop, a small live preview of it inside, its name
+ * under; the chosen one is the brighter lens, with a tick.
+ */
+@Composable
+internal fun BackdropPicker(cover: String?) {
+    val theme = LocalTheme.current
+    val context = LocalContext.current
+    Backdrops.load(context)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (row in Backdrops.all.chunked(3)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for ((id, name) in row) {
+                    val chosen = id == Backdrops.current
+                    val shape = RoundedCornerShape(18.dp)
+                    val press = remember { MutableInteractionSource() }
+                    Column(Modifier.weight(1f).glassPress(press)
+                        .then(if (chosen) Modifier.glassLens(shape) else Modifier.glassCard(shape, theme.surface.toColor()))
+                        .clickable(interactionSource = press, indication = null) { Backdrops.set(context, id) }
+                        .padding(6.dp)) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(0.8f).clip(RoundedCornerShape(13.dp))) {
+                            BackdropArt(id, cover, Modifier.fillMaxSize(), glow = 3.5f)
+                            if (chosen) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).clip(CircleShape)
+                                .background(Color.White), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Check, contentDescription = "In use", tint = Color.Black, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                        Text(name, style = MaterialTheme.typography.labelMedium, color = theme.text.toColor(),
+                            fontWeight = if (chosen) FontWeight.SemiBold else null, maxLines = 1,
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp), textAlign = TextAlign.Center)
+                    }
+                }
+                // Keep the last row's tiles the same size.
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
 }

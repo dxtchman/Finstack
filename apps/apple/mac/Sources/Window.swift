@@ -107,12 +107,20 @@ struct TabsView: View {
             Header(title: "Media", onSettings: { model.open(.settings("media")) }, showRefresh: true,
                    refreshing: model.refreshing) { Task { await model.refresh() } }
         case .music:
-            // On the Music tab, Refresh copies the music library again (only what changed).
-            Header(title: "Music", onSettings: { model.open(.settings("music")) }, showRefresh: model.musicAccount != nil,
+            // On the Music tab, Refresh copies the music library again (only what changed); Stats is beside it.
+            Header(title: "Music", onStats: openStats, onSettings: { model.open(.settings("music")) },
+                   showRefresh: model.musicAccount != nil,
                    refreshing: model.syncing) { Task { await model.syncMusic() } }
         case .profile:
             Header(title: "Profile", onSettings: nil, showRefresh: false)
         }
+    }
+
+    /// The Stats page, when there's a music library to count.
+    private var openStats: (() -> Void)? {
+        guard model.musicAccount != nil else { return nil }
+        let model = self.model
+        return { model.open(.stats("")) }
     }
 
     @ViewBuilder
@@ -141,7 +149,7 @@ struct PageView: View {
         case .queue: QueuePage()
         case .nowPlaying: NowPlayingPage()
         case .settings(let kind): TabSettingsPage(kind: kind)
-        case .taste: TastePage()
+        case .stats(let focus): StatsPage(focus: focus)
         case .adventure: AdventurePage()
         }
     }

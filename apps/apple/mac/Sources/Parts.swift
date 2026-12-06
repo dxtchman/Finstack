@@ -209,11 +209,12 @@ struct BottomRoom: View {
 
 // ---------------------------------------------------------------- headers
 
-/// A tab's header: its title, large and bold, which opens a glass menu of the tabs; the tab's Settings and Refresh
-/// as round glass buttons on the right.
+/// A tab's header: its title, large and bold, which opens a glass menu of the tabs; then round glass buttons on the
+/// right: Stats (Music), Refresh, and the tab's Settings at the far right.
 struct Header: View {
     @EnvironmentObject var model: AppModel
     let title: String
+    var onStats: (() -> Void)?
     var onSettings: (() -> Void)?
     var showRefresh = true
     var refreshing = false
@@ -223,8 +224,8 @@ struct Header: View {
         HStack(spacing: 0) {
             TitleMenuButton(title: title)
             Spacer(minLength: 8)
-            if let onSettings {
-                HeaderButton(icon: "gearshape.fill", label: "\(title) settings", action: onSettings)
+            if let onStats {
+                HeaderButton(icon: "chart.bar.fill", label: "Stats", action: onStats)
             }
             if showRefresh {
                 if refreshing {
@@ -233,6 +234,9 @@ struct Header: View {
                 } else {
                     HeaderButton(icon: "arrow.clockwise", label: "Refresh", action: onRefresh)
                 }
+            }
+            if let onSettings {
+                HeaderButton(icon: "gearshape.fill", label: "\(title) settings", action: onSettings)
             }
         }
         .padding(.leading, 12).padding(.trailing, 8).padding(.top, 12).padding(.bottom, 8)
@@ -266,7 +270,8 @@ struct TitleMenuButton: View {
     }
 }
 
-/// A tab's settings page header: the title exactly where the tab's own is, Back exactly where the gear was.
+/// The header of a page opened from a tab's header (its Settings, Stats): the title exactly where the tab's own is,
+/// Back at the far right, exactly where the gear is.
 struct SettingsHeader: View {
     let title: String
     let onBack: () -> Void
@@ -277,8 +282,6 @@ struct SettingsHeader: View {
                 .padding(.horizontal, 8).padding(.vertical, 2)
             Spacer(minLength: 8)
             HeaderButton(icon: "arrow.left", label: "Back", action: onBack)
-            // Where Refresh is on the tab, so Back lines up with the settings button.
-            Color.clear.frame(width: 42, height: 42).padding(.horizontal, 4)
         }
         .padding(.leading, 12).padding(.trailing, 8).padding(.top, 12).padding(.bottom, 8)
     }

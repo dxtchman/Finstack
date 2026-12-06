@@ -5,6 +5,7 @@ import QtQuick
 Item {
     id: shell
     property string kind: ""
+    property var props: ({})              // what it was opened with (to open it again after a restart)
     property Item content: null
     property alias holder: holder
     property bool shown: false
