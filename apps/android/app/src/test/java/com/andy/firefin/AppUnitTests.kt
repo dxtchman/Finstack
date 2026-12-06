@@ -3,8 +3,10 @@ package com.andy.firefin
 import com.andy.firefin.core.CoreException
 import com.andy.firefin.core.FirefinCore
 import com.andy.firefin.core.HttpBridge
+import com.andy.firefin.core.UpdateInstaller
 import com.andy.firefin.ui.Item
 import com.andy.firefin.ui.ThemeSpec
+import com.andy.firefin.ui.Updates
 import com.andy.firefin.ui.formatRuntime
 import com.andy.firefin.ui.homeRows
 import org.json.JSONArray
@@ -138,5 +140,63 @@ class AppUnitTests {
         assertTrue(rows[0].wide)
         assertFalse(rows[1].wide)
         assertEquals("Alien", rows[0].items[0].name)
+    }
+
+    /** The Updates card's line for each thing the core can say (app.update.status). */
+    @Test
+    fun updateWording() {
+        fun status(json: String) = JSONObject(json)
+        assertEquals("", Updates.megabytes(0))
+        assertEquals(" (1 MB)", Updates.megabytes(300_000))
+        assertEquals(" (62 MB)", Updates.megabytes(65_000_000))
+
+        assertEquals("", Updates.line(status("""{"state":"idle","current":"0.1.5","latest":""}"""), false, null))
+        assertEquals("Checking…", Updates.line(status("""{"state":"checking","latest":"0.1.5"}"""), false, null))
+        assertEquals("Downloading Firefin 0.1.9 (62 MB): 42 %", Updates.line(status(
+            """{"state":"downloading","latest":"0.1.9","available":true,"selfUpdate":true,"size":65000000,"percent":42}"""), false, null))
+        val ready = status("""{"state":"ready","latest":"0.1.9","available":true,"selfUpdate":true,"file":"/x.apk"}""")
+        assertEquals("Firefin 0.1.9 is ready to install.", Updates.line(ready, false, null))
+        assertEquals("Installing Firefin 0.1.9…", Updates.line(ready, true, null))
+        assertEquals("Allow Firefin to install updates, then tap Install again",
+            Updates.line(ready, false, "Allow Firefin to install updates, then tap Install again"))
+        assertEquals("The download kept stopping", Updates.line(status(
+            """{"state":"failed","latest":"0.1.9","available":true,"selfUpdate":true,"error":"The download kept stopping"}"""), false, null))
+        assertEquals("Firefin 0.1.9 is out (62 MB). It downloads by itself on Wi-Fi.", Updates.line(status(
+            """{"state":"idle","latest":"0.1.9","available":true,"selfUpdate":true,"size":65000000}"""), false, null))
+        // A build that can't take a release says so, and why.
+        assertEquals("Firefin 0.1.9 is out. ${UpdateInstaller.CANT_UPDATE_ITSELF}.", Updates.line(status(
+            """{"state":"idle","latest":"0.1.9","available":true,"selfUpdate":false}""")
+            .put("why", UpdateInstaller.CANT_UPDATE_ITSELF), false, null))
+        assertEquals("A development build: it doesn't update itself. The newest release is 0.1.9.", Updates.line(status(
+            """{"state":"idle","current":"0.1.0","latest":"0.1.9","available":false,"development":true}"""), false, null))
+        assertEquals("Up to date", Updates.line(status("""{"state":"idle","latest":"0.1.5","available":false}"""), false, null))
+        assertTrue(Updates.line(status("""{"state":"idle","latest":"0.1.5","available":false,"checkedAt":1796594400}"""), false, null)
+            .startsWith("Up to date  ·  checked "))
+    }
+
+    /** What Android's installer says when it refuses, in words; and which builds can replace each other. */
+    @Test
+    fun updateInstallAnswers() {
+        // android.content.pm.PackageInstaller's STATUS_FAILURE_* numbers.
+        val failure = 1; val blocked = 2; val aborted = 3; val invalid = 4; val conflict = 5; val storage = 6; val incompatible = 7
+        assertEquals("The update wasn't installed (it was cancelled)", UpdateInstaller.failure(aborted, null))
+        assertEquals("There isn't enough free space to install the update", UpdateInstaller.failure(storage, "INSTALL_FAILED_INSUFFICIENT_STORAGE"))
+        // A different signing key, however the phone words it: this build can't update itself.
+        assertEquals(UpdateInstaller.CANT_UPDATE_ITSELF, UpdateInstaller.failure(conflict,
+            "INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.andy.firefin signatures do not match newer version"))
+        assertEquals(UpdateInstaller.CANT_UPDATE_ITSELF, UpdateInstaller.failure(failure, "Package signatures do not match"))
+        assertEquals("The update doesn't fit over this build: INSTALL_FAILED_VERSION_DOWNGRADE",
+            UpdateInstaller.failure(conflict, "INSTALL_FAILED_VERSION_DOWNGRADE"))
+        assertEquals("The update doesn't work on this phone", UpdateInstaller.failure(incompatible, ""))
+        assertEquals("The downloaded update is damaged: Failed to parse", UpdateInstaller.failure(invalid, "Failed to parse"))
+        assertEquals("The phone blocked the update", UpdateInstaller.failure(blocked, null))
+        assertEquals("Couldn't install the update", UpdateInstaller.failure(failure, null))
+
+        assertTrue(UpdateInstaller.sameSigner(setOf("aa"), setOf("aa")))
+        assertTrue(UpdateInstaller.sameSigner(setOf("old", "new"), setOf("new")))  // a key that was rotated
+        assertFalse(UpdateInstaller.sameSigner(setOf("debug"), setOf("release")))
+        // What a phone can't tell is left to Android's installer to decide.
+        assertTrue(UpdateInstaller.sameSigner(emptySet(), setOf("release")))
+        assertTrue(UpdateInstaller.sameSigner(setOf("release"), emptySet()))
     }
 }

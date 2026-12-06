@@ -768,11 +768,14 @@ private fun ProfileTab(model: AppModel) {
         Text("Settings for films and shows, and for music, are on the Media and Music tabs (the gear at the top right).",
             style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
 
+        SectionTitle("Updates")
+        UpdatesCard(model)
+
         SectionTitle("About")
         val about = model.about
         Text(
             buildString {
-                append("Firefin ${FirefinCore.version}")
+                append("Firefin ${about?.optString("appVersion")?.takeIf { it.isNotEmpty() } ?: FirefinCore.version}")
                 if (about != null) {
                     append("\n${about.optString("audioEngine")}  ·  SQLite ${about.optString("sqlite")}")
                     append("\nThis device: ${about.optString("deviceName")}")

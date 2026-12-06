@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
         started = true
         runCatching { com.andy.firefin.core.NetworkWatch.start(applicationContext, model.core) }
         runCatching { com.andy.firefin.core.DjVoice.start(applicationContext, model.core) }
+        runCatching { model.updates.start(applicationContext) }
         setContent { FirefinApp(model) }
     }
 
@@ -112,6 +113,7 @@ fun FirefinApp(model: AppModel) {
             model.accounts.isEmpty() || model.addingServer -> SignInScreen(model)
             else -> Box(Modifier.fillMaxSize()) {
                 HomeScreen(model)
+                UpdateBanner(model)
                 ProblemNote(model)
                 ConnectSheetHost(model)
             }

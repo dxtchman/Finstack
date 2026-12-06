@@ -69,6 +69,9 @@ class AppModel(val core: FirefinCore) {
     /** The other devices (Connect): what they play, and moving playback between them and this phone. */
     val connect = Connect(core, scope, playback).also { c -> c.openVideo = { open(PlayerPage(it, false)) } }
 
+    /** Updates from inside the app: what's out, downloading and ready, and installing it. */
+    val updates = Updates(core, scope) { playback.problem = it }
+
     /** The Profile's playback (video) and sound (music) settings, as the core keeps them. */
     var videoSettings by mutableStateOf(JSONObject())
         private set
