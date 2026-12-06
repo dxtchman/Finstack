@@ -1,5 +1,6 @@
 // The music commands: the library copy (sync, lists, details, search), the queue and the player, and the audio
 // settings. See docs/core-commands.md.
+#include <algorithm>
 #include <cctype>
 #include <climits>
 #include <chrono>
@@ -49,6 +50,12 @@ std::string fnvHex(const std::string& s) {
     char buf[20];
     std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(h));
     return buf;
+}
+
+// Lowercase A–Z (searching by name).
+std::string lowerAscii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
 }
 
 // The first-run picker's picks, for the taste model and the mixes.
@@ -906,7 +913,40 @@ void Core::registerMusicCommands() {
     };
 
     // ---- playlists: copied with the library, changed on the server and copied again
-    commands_["music.playlists"] = [this](const Json& p) { return musicLibrary_->playlists(requireString(p, "accountId"), p); };
+    commands_["music.playlists"] = [this](const Json& p) {
+        const std::string accountId = requireString(p, "accountId");
+        Json out = musicLibrary_->playlists(accountId, p);
+        // With the first page: the playlists the DJ made (music.prompt), newest first, for the top of the list.
+        if (optInt(p, "start", 0) == 0) {
+            const std::string search = lowerAscii(optString(p, "search"));
+            Json dj = Json::array();
+            for (const auto& h : getSetting("music.prompts." + accountId, Json::array())) {
+                if (!h.is_object()) continue;
+                const std::string title = h.value("title", std::string()), text = h.value("text", std::string());
+                if (!search.empty() && lowerAscii(title).find(search) == std::string::npos &&
+                    lowerAscii(text).find(search) == std::string::npos)
+                    continue;
+                std::vector<std::string> ids;
+                for (const auto& x : h.value("ids", Json::array()))
+                    if (x.is_string()) ids.push_back(x.get<std::string>());
+                const auto shown = musicLibrary_->songsById(accountId, ids);
+                Json covers = Json::array();
+                int64_t runtime = 0;
+                for (const auto& s : shown) {
+                    runtime += s.value("runtimeMs", int64_t{0});
+                    const std::string im = s.value("images", Json::object()).value("primary", std::string());
+                    if (!im.empty() && covers.size() < 4 && std::find(covers.begin(), covers.end(), Json(im)) == covers.end())
+                        covers.push_back(im);
+                }
+                dj.push_back(Json{{"id", h.value("id", std::string())}, {"name", title}, {"kind", "dj"}, {"text", text},
+                                  {"summary", h.value("summary", std::string())}, {"childCount", static_cast<int64_t>(shown.size())},
+                                  {"runtimeMs", runtime}, {"covers", covers}, {"at", h.value("at", 0LL)}});
+            }
+            out["djTotal"] = static_cast<int64_t>(dj.size());
+            out["dj"] = std::move(dj);
+        }
+        return out;
+    };
     commands_["music.playlist"] = [this](const Json& p) {
         return musicLibrary_->playlist(requireString(p, "accountId"), requireString(p, "id"));
     };
