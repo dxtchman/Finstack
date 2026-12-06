@@ -534,6 +534,13 @@ int serve(const Config& cfg) {
             res.set_header("X-Voice-Engine", "kokoro");
             text = withoutTags(text);
         }
+        // A voice it doesn't have isn't swapped for another one quietly: the app says so and keeps the choice.
+        const auto& kokoro = kokoroVoices();
+        if (std::none_of(kokoro.begin(), kokoro.end(), [&](const Voice& v) { return v.id == voiceId; })) {
+            res.status = 404;
+            res.set_content(Json{{"detail", "no such voice: " + voiceId}}.dump(), "application/json");
+            return;
+        }
         if (!voice.available()) {
             res.status = 503;
             res.set_content(voice.problem(), "text/plain");

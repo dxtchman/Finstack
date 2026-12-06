@@ -101,14 +101,14 @@ fun FirefinApp(model: AppModel) {
     Welcome.load(androidx.compose.ui.platform.LocalContext.current)
     FirefinTheme(model.theme) {
         val error = startError
-        val glass = model.theme.glass
-        // Glass: the light on the glass follows the phone's tilt; the backdrop sits under every screen.
-        val light = rememberGlassLight(glass)
+        val backdropTheme = model.theme.hasBackdrop
+        // The light follows the phone's tilt in Glass; the backdrop sits under every screen.
+        val light = rememberGlassLight(model.theme.glass)
         androidx.compose.runtime.CompositionLocalProvider(LocalGlassLight provides light) {
-        if (glass) GlassBackdrop(model.playback.song?.primaryImage)
+        if (backdropTheme) ThemeBackdrop(model.playback.song?.primaryImage)
         when {
             error != null -> Problem(error)
-            !model.started -> Loading()
+            !model.started -> Loading(model)
             !Welcome.done -> WelcomeScreen(model)
             model.accounts.isEmpty() || model.addingServer -> SignInScreen(model)
             else -> Box(Modifier.fillMaxSize()) {
@@ -144,9 +144,24 @@ private fun BoxScope.ProblemNote(model: AppModel) {
 }
 
 @Composable
-private fun Loading() {
-    Box(Modifier.fillMaxSize().background(LocalTheme.current.backgroundBrush()), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+private fun Loading(model: AppModel) {
+    val theme = LocalTheme.current
+    Box(Modifier.fillMaxSize().background(theme.backgroundBrush()).padding(24.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            color = theme.surface.toColor().copy(alpha = 0.94f),
+            shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(16f).dp),
+            tonalElevation = 4.dp,
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text("Firefin", style = MaterialTheme.typography.headlineSmall, color = theme.text.toColor())
+                CircularProgressIndicator(color = theme.accent.toColor())
+                Text(model.loadingStage, color = theme.textDim.toColor(), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
     }
 }
 

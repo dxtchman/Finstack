@@ -349,6 +349,11 @@ private fun DjVoiceCard(model: AppModel) {
         Text("The phone's voice, or a natural one made on your PC. Tap a PC voice to hear it.",
             style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor(), modifier = Modifier.padding(horizontal = 16.dp))
         VoiceRow("The phone's voice", chosen.isEmpty(), busy = false) { model.setMusicSetting("djVoice", "") }
+        // A voice the PC used to have: still the choice, and said so, rather than another voice standing in.
+        val listed = voices.orEmpty()
+        if (chosen.isNotEmpty() && listed.isNotEmpty() && listed.none { it.optString("id") == chosen }) {
+            VoiceRow("${chosen.replaceFirstChar { it.uppercase() }} (not on your PC any more: pick another)", true, busy = false) {}
+        }
         for (v in voices.orEmpty()) {
             val id = v.optString("id")
             VoiceRow(v.optString("name"), chosen == id, busy = busy == id) {
@@ -397,6 +402,11 @@ private fun DjVoiceCard(model: AppModel) {
                     DjPreviews.fetchAhead(model, account, scope, voices.orEmpty(), m, chosen)
                 }
             }
+        }
+        if (chosen.isNotEmpty()) Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+            SettingSwitch("Another voice when the PC's isn't ready",
+                "Off: the DJ skips a line your PC couldn't make in time, so its voice never changes",
+                model.musicSettings.optBoolean("djFallback", false)) { model.setMusicSetting("djFallback", it) }
         }
     }
 }

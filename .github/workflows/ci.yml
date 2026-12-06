@@ -11,8 +11,8 @@
 #                   the phone will load them
 #   android   the Android app: the core and its players through the NDK, Kotlin + Compose; the APK, signed with the
 #             release key when the repository's secrets are there (the debug key otherwise), is kept as a download
-#   android-preview   on main, when everything above passed: the APK as the "android-preview" pre-release, so the
-#                     phone can install it from one fixed link
+#   android-preview   on main, when everything above passed: the Android APK plus Linux AppImage and Mac zip as the
+#                     "android-preview" pre-release, so installed clients can update from one fixed link
 #
 # The Sonica engine's own full checks (FFmpeg on every platform, the Kotlin golden files, web) are in sonica.yml.
 # Only android-preview writes anything (the pre-release), with the workflow's own token. Only android reads secrets
@@ -631,7 +631,7 @@ jobs:
   android-preview:
     name: Android preview release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [linux, windows, macos, ios, android-media, android]
+    needs: [linux, windows, macos, ios, android-media, android, desktop-linux, mac-app]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -642,15 +642,28 @@ jobs:
           name: firefin-android
           path: dist
 
+      - uses: actions/download-artifact@v7
+        with:
+          name: firefin-desktop-linux-x64
+          path: dist
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: firefin-mac
+          path: dist
+
       - name: Replace the android-preview pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          apk="$(ls dist/*.apk)"
+          assets=(dist/*.apk dist/*.AppImage dist/Firefin-mac.zip)
+          for asset in "${assets[@]}"; do
+            [ -f "$asset" ] || { echo "::error::missing release asset: $asset"; exit 1; }
+          done
           gh release delete android-preview --yes --cleanup-tag || true
-          notes="The latest Android build of main ($(echo "$GITHUB_SHA" | cut -c1-7)), after every CI check passed.
+          notes="The latest Firefin build of main ($(echo "$GITHUB_SHA" | cut -c1-7)), after every CI check passed.
 
-          Open this page on the phone, tap the APK, and allow the install when Android asks. New builds install over old ones and keep your sign-in."
-          gh release create android-preview "$apk" --prerelease --target "$GITHUB_SHA" \
-            --title "Android preview $(basename "$apk" .apk | sed 's/Firefin-//')" --notes "$notes"
+          Android installs over older Firefin builds and keeps your sign-in. Linux and Mac users can download the matching desktop asset."
+          gh release create android-preview "${assets[@]}" --prerelease --target "$GITHUB_SHA" \
+            --title "Firefin preview ${GITHUB_RUN_NUMBER}" --notes "$notes"

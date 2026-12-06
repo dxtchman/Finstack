@@ -86,7 +86,9 @@ struct FakeJellyfin : firefin::HttpTransport {
     bool analyzer = false;             // the server offers the music analyzer's results at /jellywave/
     firefin::Json analysisSongs;      // the analyzer's songs (id → [bpm, energy, beat ms, first beat ms, wave]) when set
     int spoken = 0;                    // lines the PC voice was asked to make
-    std::string lastSpoken;            // the last line's text
+    std::string lastSpoken;            // the last line's text, and the voice and mood it was asked in
+    std::string lastVoice, lastMood;
+    bool voiceDown = false;            // the PC voice fails (503), as when it can't load
     bool sidecar = false;              // the PC is Sidecar: its picker lines come in /voices
     bool voiceFallback = false;        // Sidecar's graphics card is busy: its fallback voice answers
     int warmed = 0;                    // /warm asked
@@ -213,7 +215,11 @@ struct FakeJellyfin : firefin::HttpTransport {
         if (path == "/jellywave/voice/speak" && m == "POST") {
             if (!analyzer) return reply(404, "");
             spoken++;
-            lastSpoken = firefin::Json::parse(r.body).value("text", std::string());
+            const firefin::Json asked = firefin::Json::parse(r.body);
+            lastSpoken = asked.value("text", std::string());
+            lastVoice = asked.value("voice", std::string());
+            lastMood = asked.value("mood", std::string());
+            if (voiceDown) return reply(503, "");
             std::string wav = "RIFF";
             wav += std::string("\x24\x00\x00\x00", 4) + "WAVEfmt " + std::string("\x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00", 20);
             wav += "data" + std::string("\x04\x00\x00\x00\x00\x00\x00\x00", 8);

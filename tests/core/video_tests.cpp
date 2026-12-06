@@ -288,8 +288,8 @@ TEST_CASE("the server's track numbers are matched to the file's tracks") {
     f.open("clip-1", {{"audioIndex", 2}, {"subtitleIndex", 3}});
     // Chosen before anything was decoded.
     REQUIRE(f.until([](const Json& s) { return s["playing"] == true; }));
-    CHECK(f.state()["info"]["aid"] == "2");
-    CHECK(f.state()["info"]["sid"] == "1");
+    // mpv tells of the chosen tracks a moment after the file has loaded, so they're waited for.
+    CHECK(f.until([](const Json& s) { return s["info"]["aid"] == "2" && s["info"]["sid"] == "1"; }));
 
     f.ok("video.setAudio", {{"index", 1}});
     CHECK(f.until([](const Json& s) { return s["info"]["aid"] == "1" && s["audioIndex"] == 1; }));

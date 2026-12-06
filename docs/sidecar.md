@@ -140,8 +140,10 @@ previews, the fallback.
 
   `kNaturalSound` in `server.cpp` is part of every line's cache key and voice version: raise it when these change.
 - **The fallback.** When the worker can't load (the card full or busy, the files missing) or stops, the line is said by
-  Kokoro in the voice of the same name ("default" is Heart), tags taken out, and the answer says so; the next try at
-  the card waits two minutes. A line waits at most a minute for the model to load.
+  Kokoro in the voice of the same name ("default" is Heart), tags taken out, and the answer says so
+  (`X-Voice-Fallback`); the next try at the card waits two minutes. A line waits at most a minute for the model to
+  load. The core doesn't use such a line unless the `djFallback` setting is on (the DJ keeps one voice), and a voice id
+  Sidecar doesn't have at all is a 404, never another voice.
 - **The card.** About 3.9 GB of its 12 GB at the top, next to the line writer's ~5 GB. The previews aren't made while
   a game runs (Proton, gamescope, Steam), and wait while a DJ line wants the card.
 - **ONNX Runtime instead of PyTorch** would make it one program again, but the ONNX Runtime on this PC is a CPU build

@@ -324,34 +324,51 @@ fun Modifier.glassPress(interaction: MutableInteractionSource): Modifier {
     return this.graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
-/** The Glass theme's backdrop choices; Jellyfin's purple and blue is the default. Remembered on the phone. */
+/** Backdrop choices; each backdrop is remembered independently for each theme. */
 object Backdrops {
     val all = listOf("jellyfin" to "Jellyfin", "midnight" to "Midnight", "aurora" to "Aurora", "sunset" to "Sunset",
         "ocean" to "Ocean", "nowplaying" to "Now playing")
     var current by mutableStateOf("jellyfin")
-    private var loaded = false
+    private var loadedTheme = ""
 
-    fun load(context: android.content.Context) {
-        if (loaded) return
-        loaded = true
-        current = context.getSharedPreferences("firefin.ui", 0).getString("backdrop", "jellyfin") ?: "jellyfin"
+    fun defaultFor(themeId: String): String = when (themeId) {
+        "cinema" -> "midnight"
+        "wave" -> "aurora"
+        else -> "jellyfin"
     }
 
-    fun set(context: android.content.Context, id: String) {
+    fun load(context: android.content.Context, themeId: String) {
+        if (loadedTheme == themeId) return
+        loadedTheme = themeId
+        val prefs = context.getSharedPreferences("firefin.ui", 0)
+        val fallback = if (themeId == "glass") prefs.getString("backdrop", null) else null
+        current = prefs.getString("backdrop.$themeId", fallback ?: defaultFor(themeId)) ?: defaultFor(themeId)
+    }
+
+    fun set(context: android.content.Context, themeId: String, id: String) {
+        loadedTheme = themeId
         current = id
-        context.getSharedPreferences("firefin.ui", 0).edit().putString("backdrop", id).apply()
+        context.getSharedPreferences("firefin.ui", 0).edit().putString("backdrop.$themeId", id).apply()
     }
 }
 
 /**
- * The Glass theme's backdrop under every screen. Jellyfin (the default): near black with a quiet wash of its purple
+ * The selected theme's backdrop under every screen. Jellyfin (the default): near black with a quiet wash of its purple
  * from the top and blue from the bottom. Midnight: black. Aurora, Sunset and Ocean: the same idea in other colours.
  * Now playing: the playing song's cover, blurred and dimmed ([cover]).
  */
 @Composable
 fun GlassBackdrop(cover: String? = null) {
-    Backdrops.load(LocalContext.current)
+    val theme = LocalTheme.current
+    Backdrops.load(LocalContext.current, theme.id)
     BackdropArt(Backdrops.current, cover, Modifier.fillMaxSize(), glow = 1f)
+}
+
+@Composable
+fun ThemeBackdrop(cover: String? = null) {
+    val theme = LocalTheme.current
+    Backdrops.load(LocalContext.current, theme.id)
+    BackdropArt(Backdrops.current, cover, Modifier.fillMaxSize(), glow = if (theme.glass) 1f else 0.9f)
 }
 
 /** A backdrop's colours: the top and bottom of its wash, and the glows from the top and the bottom. */
@@ -395,7 +412,7 @@ internal fun BackdropArt(id: String, cover: String?, modifier: Modifier, glow: F
 internal fun BackdropPicker(cover: String?) {
     val theme = LocalTheme.current
     val context = LocalContext.current
-    Backdrops.load(context)
+    Backdrops.load(context, theme.id)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (row in Backdrops.all.chunked(3)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -405,7 +422,7 @@ internal fun BackdropPicker(cover: String?) {
                     val press = remember { MutableInteractionSource() }
                     Column(Modifier.weight(1f).glassPress(press)
                         .then(if (chosen) Modifier.glassLens(shape) else Modifier.glassCard(shape, theme.surface.toColor()))
-                        .clickable(interactionSource = press, indication = null) { Backdrops.set(context, id) }
+                        .clickable(interactionSource = press, indication = null) { Backdrops.set(context, theme.id, id) }
                         .padding(6.dp)) {
                         Box(Modifier.fillMaxWidth().aspectRatio(0.8f).clip(RoundedCornerShape(13.dp))) {
                             BackdropArt(id, cover, Modifier.fillMaxSize(), glow = 3.5f)

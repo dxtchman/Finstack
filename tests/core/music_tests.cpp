@@ -190,9 +190,10 @@ struct MusicFixture {
     std::mutex eventsMutex;
     std::vector<std::pair<std::string, Json>> events;
 
-    MusicFixture() {
+    // dataDir: a folder for what the core keeps on disk (the PC voice's lines need one).
+    explicit MusicFixture(const std::string& dataDir = ":memory:") {
         CoreConfig c;
-        c.dataDir = ":memory:";
+        c.dataDir = dataDir;
         c.platform = "test";
         c.deviceName = "Test phone";
         c.audioOutput = "null";
@@ -787,12 +788,16 @@ TEST_CASE("the DJ voice picker with Sidecar: last time's list at once, Sidecar's
         // A mood Sidecar has no line for falls back to the core's.
         Json sad = core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "sad"}})["result"];
         CHECK(sad["text"].get<std::string>().find("I hope they help") != std::string::npos);
-        // Said by Sidecar's fallback voice: played, but asked for again next time (the real voice may be back).
+        // Said by Sidecar's backup voice: another voice than the DJ would use, so the sample says why instead...
         server.voiceFallback = true;
         const int asked = server.spoken;
+        Json refused = core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "hype"}});
+        REQUIRE(refused["ok"] == false);
+        CHECK(refused["error"]["message"].get<std::string>().find("isn't ready") != std::string::npos);
+        // ...unless the DJ may use it too (djFallback): then it plays, and is asked for again next time.
+        REQUIRE(core.call("music.settings.set", {{"djFallback", true}})["ok"] == true);
         Json fb = core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "hype"}})["result"];
         CHECK(std::filesystem::exists(fb["wav"].get<std::string>()));
-        core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "hype"}});
         CHECK(server.spoken == asked + 2);
         server.voiceFallback = false;
         core.call("music.dj.sample", {{"accountId", accountId}, {"voice", "ava"}, {"name", "Ava"}, {"mood", "hype"}});
@@ -1012,6 +1017,79 @@ TEST_CASE("the DJ: Switch it up plays a different kind of set right away, and th
     CHECK_FALSE(f.ok("music.state").contains("djSet"));
     CHECK(f.fail("music.dj.switch")["code"] == "invalid_argument");
     f.ok("music.stop");
+}
+
+TEST_CASE("the DJ talks in the PC voice chosen: every line asked for in it, said with its sound, never the phone's voice") {
+    const std::string dir = (std::filesystem::temp_directory_path() / "firefin-djvoice-chosen").string();
+    std::filesystem::remove_all(dir);
+    {
+        MusicFixture f(dir);
+        f.server.songTicks = 2400000000;  // four minutes: the DJ leaves out songs under 1:40
+        f.server.analyzer = true;
+        f.core->setStreams(std::make_unique<WavStreams>(30.0));
+        f.ok("music.sync", f.with({}));
+        const auto asked = [&] {
+            std::lock_guard<std::mutex> g(f.server.mutex);
+            return std::make_pair(f.server.lastVoice, f.server.lastMood);
+        };
+        // What the DJ said, from the n-th music.dj.say on.
+        const auto said = [&](size_t from) {
+            std::vector<Json> out;
+            std::lock_guard<std::mutex> g(f.eventsMutex);
+            size_t n = 0;
+            for (const auto& e : f.events)
+                if (e.first == "music.dj.say" && n++ >= from) out.push_back(e.second);
+            return out;
+        };
+        // The voice picked in the picker (and its mood) is the one every line is asked for.
+        f.ok("music.settings.set", {{"djVoice", "ava"}, {"djMood", "sassy"}});
+        f.ok("music.dj", f.with({{"on", true}}));
+        // The hello as the first song starts: in the PC voice, with its sound, not as words for the phone's voice.
+        REQUIRE(waitFor([&] { return f.eventCount("music.dj.say") >= 1; }, 8000));
+        std::vector<Json> lines = said(0);
+        REQUIRE(lines.size() == 1);
+        CHECK(lines[0]["text"].get<std::string>().find("Here's a set for your") != std::string::npos);
+        REQUIRE(lines[0].contains("wav"));
+        CHECK(std::filesystem::exists(lines[0]["wav"].get<std::string>()));
+        CHECK(lines[0]["mood"] == "sassy");
+        CHECK(asked() == std::make_pair(std::string("ava"), std::string("sassy")));
+
+        // Another voice picked mid-session: the next line is in it (the switch made ahead in the old one is made again).
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));  // the spare switch made ahead in "ava"
+        f.ok("music.settings.set", {{"djVoice", "bea"}});
+        f.ok("music.dj.switch");
+        REQUIRE(waitFor([&] { return f.eventCount("music.dj.say") >= 2; }, 8000));
+        lines = said(1);
+        REQUIRE(lines.size() == 1);
+        REQUIRE(lines[0].contains("wav"));
+        CHECK(std::filesystem::exists(lines[0]["wav"].get<std::string>()));
+        CHECK(asked().first == "bea");
+
+        // The PC voice failing (and the voice changed, so nothing made ahead fits): the line is left out, not said
+        // in the phone's voice.
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        {
+            std::lock_guard<std::mutex> g(f.server.mutex);
+            f.server.voiceDown = true;
+        }
+        f.ok("music.settings.set", {{"djVoice", "cat"}});
+        f.ok("music.dj.switch");
+        std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        CHECK(f.eventCount("music.dj.say") == 2);
+
+        // With djFallback on, the phone says such a line at once instead.
+        f.ok("music.settings.set", {{"djFallback", true}});
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        f.ok("music.dj.switch");
+        REQUIRE(waitFor([&] { return f.eventCount("music.dj.say") >= 3; }, 4000));
+        lines = said(2);
+        REQUIRE(lines.size() == 1);
+        CHECK_FALSE(lines[0].contains("wav"));
+        CHECK_FALSE(lines[0]["text"].get<std::string>().empty());
+        f.ok("music.dj", f.with({{"on", false}}));
+        f.ok("music.stop");
+    }
+    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("now playing's visualizer: the music as Sonicwave reads it, and the song's colours") {

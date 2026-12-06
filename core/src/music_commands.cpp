@@ -223,7 +223,7 @@ MusicPlayer& Core::musicPlayer() {
         host.djVoice = [this](const std::string& accountId, const std::string& text) {
             const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
             if (s.djVoice.empty()) return std::string();
-            return pcVoiceLine(accountId, s.djVoice, text, 75000, s.djMood);
+            return pcVoiceLine(accountId, s.djVoice, text, 75000, s.djMood, s.djFallback);
         };
         host.djWarm = [this](const std::string& accountId) {
             const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
@@ -385,6 +385,7 @@ struct Core::DjState {
         int step = 0;
         std::vector<Json> songs;
         std::string line, wav;
+        std::string voice, mood;  // what wav was made in: a switch after the voice changed makes it again
     };
     std::optional<Plan> spare;
     uint64_t spareVersion = 0;
@@ -474,13 +475,12 @@ void Core::registerMusicCommands() {
     // Gets the next switch ready in the background (once per change of the session).
     const auto prepareSpare = [this, makeSet](const std::string& playingId) {
         auto st = dj_;
-        const MusicSettings ms = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
         std::lock_guard<std::mutex> g(st->m);
         st->playingId = playingId;
         if (st->stopping || st->working || st->accountId.empty() || (st->spare && st->spareVersion == st->version)) return;
         if (st->worker.joinable()) st->worker.join();  // done already (working is false)
         st->working = true;
-        st->worker = std::thread([this, st, makeSet, voice = ms.djVoice, mood = ms.djMood] {
+        st->worker = std::thread([this, st, makeSet] {
             // Made again when the session moved on meanwhile (a switch, the DJ restarted).
             while (true) {
                 // Not straight away: the songs starting now come first (as Sonicwave waits before its spare set). 15 s;
@@ -504,7 +504,14 @@ void Core::registerMusicCommands() {
                 std::optional<DjState::Plan> plan;
                 try {
                     plan = makeSet(accountId, session, true, playing);
-                    if (plan && !voice.empty() && !st->stopping) plan->wav = pcVoiceLine(accountId, voice, plan->line, 75000, mood);
+                    // In the voice and mood chosen now (the switch checks they're still the ones chosen then).
+                    const MusicSettings now = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+                    if (plan) {
+                        plan->voice = now.djVoice;
+                        plan->mood = now.djMood;
+                    }
+                    if (plan && !now.djVoice.empty() && !st->stopping)
+                        plan->wav = pcVoiceLine(accountId, now.djVoice, plan->line, 75000, now.djMood, now.djFallback);
                 } catch (const std::exception& e) {
                     log::warn("music", std::string("The DJ couldn't get the next switch ready: ") + e.what());
                 }
@@ -1211,14 +1218,24 @@ void Core::registerMusicCommands() {
     // ---- the DJ's voices from the PC (the companion on the server, /jellywave/voice/)
     // {"cached": true}: the list from last time at once, without asking the PC (the picker shows it straight away,
     // then asks again). Each answer from the PC is kept, with the lines each voice says in the picker.
-    commands_["music.dj.voices"] = [this](const Json& p) {
+    // chosenMissing: the voice chosen (djVoice) isn't one the PC has now (a voice it used to have): the pickers say
+    // so and keep showing it as the choice until another is picked.
+    const auto voicesReply = [this](const Json& voices) {
+        const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+        bool listed = false;
+        for (const auto& v : voices)
+            if (v.is_object() && v.value("id", std::string()) == s.djVoice) listed = true;
+        return Json{{"voices", voices}, {"chosen", s.djVoice}, {"chosenMissing", !s.djVoice.empty() && !voices.empty() && !listed},
+                    {"mood", s.djMood}, {"moods", djMoods()}, {"fallback", s.djFallback}};
+    };
+    commands_["music.dj.voices"] = [this, voicesReply](const Json& p) {
         const std::string accountId = requireString(p, "accountId");
         const std::string listKey = "music.djVoice.list." + accountId;
         if (optBool(p, "cached", false)) {
-            const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
             const Json kept = getSetting(listKey, Json::object());
-            return Json{{"voices", kept.is_object() ? kept.value("voices", Json::array()) : Json::array()},
-                        {"chosen", s.djVoice}, {"mood", s.djMood}, {"moods", djMoods()}, {"cached", true}};
+            Json reply = voicesReply(kept.is_object() ? kept.value("voices", Json::array()) : Json::array());
+            reply["cached"] = true;
+            return reply;
         }
         Open o = open(accountId);
         HttpResponse r = o.connector->companion(o.session, "/jellywave/voice/voices", {}, "GET", "", 20000);
@@ -1251,8 +1268,7 @@ void Core::registerMusicCommands() {
         setSetting("music.djVoice.versions", versions);
         setSetting("music.djVoice.samples." + accountId, samples);
         setSetting(listKey, Json{{"voices", out}});
-        const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
-        return Json{{"voices", out}, {"chosen", s.djVoice}, {"mood", s.djMood}, {"moods", djMoods()}};
+        return voicesReply(out);
     };
     // ---- the sound map from the PC (vectors.bin): Sonic radio, Sonic Adventure, playlists from a sentence
     commands_["music.sound.sync"] = [this](const Json& p) {
@@ -1458,7 +1474,14 @@ void Core::registerMusicCommands() {
         if (const auto at = text.find("{N}"); at != std::string::npos) text.replace(at, 3, name);
         // The phone's own voice: just the words, for the phone to say.
         if (voice.empty()) return Json{{"text", text}, {"mood", mood}};
-        const std::string wav = pcVoiceLine(accountId, voice, text, 150000, mood);
+        // Exactly as the DJ will say its lines: the same voice and mood, and Sidecar's backup voice only when the
+        // DJ would use it too (djFallback).
+        const MusicSettings s = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
+        std::string why;
+        const std::string wav = pcVoiceLine(accountId, voice, text, 150000, mood, s.djFallback, &why);
+        if (wav.empty() && why == "missing") throw Error(ErrorCode::NotFound, "That voice isn't on your PC any more: pick another");
+        if (wav.empty() && why == "standIn")
+            throw Error(ErrorCode::Network, "Your PC's natural voice isn't ready (its graphics card is busy): try again in a minute");
         if (wav.empty()) throw Error(ErrorCode::Network, "Couldn't make the sample on your PC");
         return Json{{"wav", wav}, {"text", text}, {"mood", mood}};
     };
@@ -1577,7 +1600,8 @@ void Core::registerMusicCommands() {
         const std::string mark = "• ";
         const size_t at = set->title.find(mark);
         const std::string what = at == std::string::npos ? set->title : set->title.substr(at + mark.size());
-        emit("music.dj.say", Json{{"text", hello + " Here's a set for your " + what + "."}});
+        // In the PC voice when one is chosen (said once it's made), so the DJ has the one voice from the start.
+        musicPlayer().djOpen(hello + " Here's a set for your " + what + ".");
         return musicPlayer().state();
     };
     // "Switch it up": a different kind of set right away (the spare one when it's ready), the DJ saying so.
@@ -1621,7 +1645,7 @@ void Core::registerMusicCommands() {
         }
         const MusicSettings ms = MusicSettings::fromJson(getSetting(kSettingsKey, Json::object()));
         Json say{{"text", plan->line}, {"mood", ms.djMood}};
-        if (!plan->wav.empty()) say["wav"] = plan->wav;
+        if (!plan->wav.empty() && plan->voice == ms.djVoice && plan->mood == ms.djMood) say["wav"] = plan->wav;
         const std::string first = plan->songs.front().value("id", std::string());
         musicPlayer().djSwitch(std::move(plan->songs), plan->set.title, say);
         prepareSpare(first);
@@ -1935,9 +1959,11 @@ bool Core::warmPcVoice(const std::string& accountId) {
 
 // One line in a PC voice, made by Sidecar on the PC behind the server (Chatterbox on its graphics card) and kept on
 // the phone (the DJ's openers and the picker's samples come back often; up to 40 MB). "" when it can't be made. The
-// same line asked for twice at once (a sample being fetched ahead and tapped) is fetched once.
+// same line asked for twice at once (a sample being fetched ahead and tapped) is fetched once. A line Sidecar's
+// backup voice said (X-Voice-Fallback: its graphics card was busy) is another voice: "" unless standIn (then played
+// but not kept). why: "missing" (no such voice on the PC), "standIn" (the backup voice said it), "failed".
 std::string Core::pcVoiceLine(const std::string& accountId, const std::string& voice, const std::string& text, int timeoutMs,
-                              const std::string& mood) {
+                              const std::string& mood, bool standIn, std::string* why) {
     if (config_.dataDir.empty() || config_.dataDir == ":memory:" || text.empty()) return {};
     namespace fs = std::filesystem;
     const fs::path dir = fs::path(config_.dataDir) / "djvoice";
@@ -1962,11 +1988,16 @@ std::string Core::pcVoiceLine(const std::string& accountId, const std::string& v
                                             Json{{"text", text}, {"voice", voice}, {"mood", mood.empty() ? "normal" : mood}}.dump(), timeoutMs);
     if (!r.ok() || r.body.size() < 44 || r.body.compare(0, 4, "RIFF") != 0) {
         log::warn("music", "The PC voice didn't make a line (HTTP " + std::to_string(r.status) + ")");
+        if (why) *why = r.status == 404 ? "missing" : "failed";
         return {};
     }
     fs::create_directories(dir, ec);
-    // Said by Sidecar's fallback voice (its graphics card was busy): played, but not kept as the real thing.
     const bool fallback = !r.header("X-Voice-Fallback").empty();
+    if (fallback && !standIn) {
+        log::info("music", "Sidecar's backup voice said the line (its graphics card was busy): not used, so the voice stays the same");
+        if (why) *why = "standIn";
+        return {};
+    }
     const fs::path out = fallback ? dir / ("fallback-" + key + ".wav") : file;
     {
         std::ofstream f(out, std::ios::binary);

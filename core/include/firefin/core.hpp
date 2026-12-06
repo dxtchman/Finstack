@@ -129,7 +129,7 @@ private:
     // The other devices whose listening came through the server, by device id: their names.
     std::unordered_map<std::string, std::string> deviceNames(const std::string& accountId);
     std::string pcVoiceLine(const std::string& accountId, const std::string& voice, const std::string& text, int timeoutMs,
-                            const std::string& mood = "normal");
+                            const std::string& mood = "normal", bool standIn = false, std::string* why = nullptr);
     bool warmPcVoice(const std::string& accountId);
     std::optional<Library> cachedLibrary(const std::string& accountId, const std::string& libraryId);
 

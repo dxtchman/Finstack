@@ -193,7 +193,6 @@ Flickable {
             }
             Item { width: 1; height: 12 }
         }
-        UpdatesCard { width: col.width }
         Text {
             width: col.width
             text: "Settings for films and shows, and for music, are on the Media and Music tabs (the gear by Refresh)."
@@ -210,6 +209,8 @@ Flickable {
             lineHeight: 1.3
             wrapMode: Text.WordWrap
         }
+        // Updates, at the foot of Profile: Check for updates, what's out, and restarting into it.
+        UpdatesCard { width: col.width }
     }
     GlassDialog {
         id: confirm
