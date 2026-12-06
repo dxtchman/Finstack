@@ -7,3 +7,5 @@
 -keep class com.andy.finstack.core.StreamResult { *; }
 -keep class com.andy.finstack.core.StreamRead { *; }
 -keep class com.andy.finstack.core.EventBridge { *; }
+-keep class com.andy.finstack.core.SocketBridge { *; }
+-keep class com.andy.finstack.core.SocketConn { *; }

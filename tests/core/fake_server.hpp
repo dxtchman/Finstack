@@ -87,6 +87,9 @@ struct FakeJellyfin : finstack::HttpTransport {
     int lrclibAsks = 0;                // requests that reached LRCLIB
     int musicbrainzAsks = 0;           // artist lookups on MusicBrainz
     finstack::Json displayPrefs = {{"Id", "jellywave"}, {"CustomPrefs", finstack::Json::object()}};
+    finstack::Json sessions = finstack::Json::array();  // GET /Sessions: the apps signed in to the server
+    int capabilities = 0;              // times an app said what it can do
+    std::vector<std::string> sessionCommands;  // commands sent to other devices (path and query)
     std::vector<finstack::HttpRequest> seen;
     std::mutex mutex;
 
@@ -227,6 +230,16 @@ struct FakeJellyfin : finstack::HttpTransport {
         }
         if (path == "/Sessions/Logout") return reply(204, "");
         if (startsWith(path, "/Sessions/Playing")) return reply(204, "");
+        // Connect: the user's other devices, and commands sent to them.
+        if (path == "/Sessions" && m == "GET") return reply(200, sessions.dump());
+        if (path == "/Sessions/Capabilities/Full" && m == "POST") {
+            capabilities++;
+            return reply(204, "");
+        }
+        if (startsWith(path, "/Sessions/") && m == "POST") {
+            sessionCommands.push_back(full);
+            return reply(204, "");
+        }
 
         if (path == "/UserViews" && !legacy) return reply(200, fixture("jellyfin/user_views.json"));
         if (path == users + "/Views") return reply(200, fixture("jellyfin/user_views.json"));

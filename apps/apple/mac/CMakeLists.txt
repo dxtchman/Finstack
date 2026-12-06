@@ -24,6 +24,7 @@ add_executable(finstack-mac MACOSX_BUNDLE
     Sources/Settings.swift
     Sources/ServerSetup.swift
     Sources/Video.swift
+    Sources/Connect.swift
 )
 target_compile_options(finstack-mac PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>"

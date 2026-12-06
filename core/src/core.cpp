@@ -11,6 +11,7 @@
 #include "finstack/log.hpp"
 #include "finstack/theme.hpp"
 #include "finstack/version.hpp"
+#include "connect.hpp"
 #include "params.hpp"
 #include "sonica/sonica.h"
 
@@ -154,6 +155,8 @@ Core::Core(CoreConfig config) : config_(std::move(config)) {
 
     http_ = makeBuiltinTransport();
     streams_ = makeBuiltinStreamTransport();
+    sockets_ = makeBuiltinSocketTransport();
+    connect_ = std::make_unique<Connect>(*this);
     secrets_ = std::make_unique<DatabaseSecretStore>(*db_);
     musicLibrary_ = std::make_unique<MusicLibrary>(*db_);
     musicLibrary_->setRetryDelay(std::chrono::milliseconds(std::max(0, config_.retryDelayMs)));
@@ -176,6 +179,16 @@ void Core::setSecrets(std::unique_ptr<SecretStore> secrets) {
 void Core::setStreams(std::unique_ptr<StreamTransport> streams) {
     std::lock_guard<std::mutex> lock(setupMutex_);
     streams_ = streams ? std::shared_ptr<StreamTransport>(std::move(streams)) : makeBuiltinStreamTransport();
+}
+
+void Core::setSockets(std::unique_ptr<SocketTransport> sockets) {
+    std::lock_guard<std::mutex> lock(setupMutex_);
+    sockets_ = sockets ? std::shared_ptr<SocketTransport>(std::move(sockets)) : makeBuiltinSocketTransport();
+}
+
+std::shared_ptr<SocketTransport> Core::socketTransport() {
+    std::lock_guard<std::mutex> lock(setupMutex_);
+    return sockets_;
 }
 
 std::unique_ptr<ByteStream> Core::openStream(const std::string& url, const Headers& headers) {
@@ -347,6 +360,7 @@ Account Core::finishSignIn(Connector& connector, const SignInResult& r) {
     } catch (const Error& e) {
         log::warn(kTag, std::string("Signed in, but the libraries didn't load: ") + e.what());
     }
+    connect_->accountsChanged();
     return account(a.id);
 }
 
@@ -474,6 +488,7 @@ void Core::registerCommands() {
         }
         secrets().remove("token." + a.id);
         db_->run("DELETE FROM accounts WHERE id = ?", {a.id});
+        connect_->accountsChanged();
         return Json{{"removed", a.id}};
     };
 
@@ -613,6 +628,7 @@ void Core::registerCommands() {
     registerMediaCommands();
     registerMusicCommands();
     registerVideoCommands();
+    registerConnectCommands();
 
     // ---- settings
     commands_["settings.get"] = [this](const Json& p) {

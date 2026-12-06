@@ -2,19 +2,26 @@ import QtQuick
 
 // The song playing, floating above the tab bar (or at the bottom of a page): a round cover, the song and who it's
 // by, play or pause and next, and how far in as a thin line along the bottom. Click it for Now playing.
+// While another device plays and this computer doesn't: that device's song, "Playing on <device>", and its controls
+// (when it takes them); click it for the devices.
 Item {
     id: mini
+    readonly property var remote: win.elsewhere || null
     readonly property var m: win.music || ({})
-    readonly property var song: m.song || null
+    readonly property var song: remote ? remote.item : (m.song || null)
+    readonly property bool playing: remote ? !!remote.playing : !!m.playing
+    readonly property real duration: remote ? (remote.durationMs || 0) : (m.durationMs || 0)
     property real position: m.positionMs || 0
-    onMChanged: position = m.positionMs || 0
+    onMChanged: if (!remote) position = m.positionMs || 0
+    onRemoteChanged: position = remote ? win.devicePosition(remote) : (m.positionMs || 0)
     Timer {
-        interval: 500; repeat: true; running: mini.visible && !!mini.m.playing
-        onTriggered: mini.position = Math.min(mini.position + 500 * (mini.m.speed || 1), mini.m.durationMs || 0)
+        interval: 500; repeat: true; running: mini.visible && mini.playing
+        onTriggered: mini.position = mini.remote ? win.devicePosition(mini.remote)
+                                                 : Math.min(mini.position + 500 * (mini.m.speed || 1), mini.m.durationMs || 0)
     }
 
     FloatingGlass { id: glass; anchors.fill: parent; source: win.glassSource; tint: Theme.surfaceHigh; shadowAlpha: 0.45; shadowSize: 16 }
-    Press { id: press; target: mini; hoverScale: 1.0; onClicked: win.open("nowplaying", {}) }
+    Press { id: press; target: mini; hoverScale: 1.0; onClicked: mini.remote ? win.openDevices() : win.open("nowplaying", {}) }
     Rectangle {
         anchors.fill: parent
         radius: height / 2
@@ -41,26 +48,43 @@ Item {
             font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
-        Text {
+        Row {
             width: parent.width
-            text: Theme.artistOf(mini.song)
-            color: Theme.dim
-            font.pixelSize: Theme.bodySmall
-            elide: Text.ElideRight
+            spacing: 4
+            Icon { visible: !!mini.remote; name: "volume"; size: 14; color: Theme.connect; anchors.verticalCenter: parent.verticalCenter }
+            Text {
+                width: parent.width - (mini.remote ? 18 : 0)
+                text: mini.remote ? "Playing on " + (mini.remote.name || "another device") : Theme.artistOf(mini.song)
+                color: mini.remote ? Theme.connect : Theme.dim
+                font.pixelSize: Theme.bodySmall
+                elide: Text.ElideRight
+            }
         }
     }
     Row {
         id: controls
         anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
         IconButton {
-            icon: mini.m.playing ? "pause" : "play"
-            tip: mini.m.playing ? "Pause" : "Play"
+            visible: !mini.remote || !!mini.remote.canControl
+            icon: mini.playing ? "pause" : "play"
+            tip: mini.playing ? "Pause" : "Play"
             size: 44
             iconSize: 26
-            onClicked: win.toggleMusic()
-            Spinner { anchors.centerIn: parent; size: 30; visible: !!mini.m.buffering; color: Theme.alpha(Theme.text, 0.6) }
+            onClicked: mini.remote ? win.controlDevice(mini.remote, mini.playing ? "pause" : "resume") : win.toggleMusic()
+            Spinner { anchors.centerIn: parent; size: 30; visible: !mini.remote && !!mini.m.buffering; color: Theme.alpha(Theme.text, 0.6) }
         }
-        IconButton { icon: "next"; tip: "Next"; size: 44; iconSize: 26; enabled: !!mini.m.hasNext; onClicked: win.nextSong() }
+        IconButton {
+            visible: !mini.remote || !!mini.remote.canControl
+            icon: "next"; tip: "Next"; size: 44; iconSize: 26
+            enabled: mini.remote ? true : !!mini.m.hasNext
+            onClicked: mini.remote ? win.controlDevice(mini.remote, "next") : win.nextSong()
+        }
+        // An app that takes no commands (Sonicwave): what it plays can still be brought here.
+        IconButton {
+            visible: !!mini.remote && !mini.remote.canControl
+            icon: "computer"; tip: "Play here"; size: 44; iconSize: 24
+            onClicked: devicesSheet.playHere(mini.remote)
+        }
     }
     // How far into the song: inset from the round ends.
     Rectangle {
@@ -71,8 +95,8 @@ Item {
         Rectangle {
             height: parent.height
             radius: 1
-            color: Theme.accent
-            width: mini.m.durationMs > 0 ? parent.width * Math.min(1, mini.position / mini.m.durationMs) : 0
+            color: mini.remote ? Theme.connect : Theme.accent
+            width: mini.duration > 0 ? parent.width * Math.min(1, mini.position / mini.duration) : 0
         }
     }
 }

@@ -149,7 +149,7 @@ queue survives a restart (setting `music.queue`); the player picks it up paused 
 
 | Command | Params | Result |
 |---|---|---|
-| `music.play` | `accountId`, which songs, optional `start` (index) or `startId` (song id), `shuffle` | The state. Replaces the queue. Shuffle with no song picked starts anywhere |
+| `music.play` | `accountId`, which songs, optional `start` (index) or `startId` (song id), `shuffle`, `startMs` (where in the first song to begin, default 0) | The state. Replaces the queue. Shuffle with no song picked starts anywhere |
 | `music.state` | none | The state (below) |
 | `music.pause`, `music.resume`, `music.toggle` | none | The state |
 | `music.next` | none | The state |
@@ -299,6 +299,40 @@ Reports to the server: started (where it started), every 10 seconds, paused, res
 whole length when it played to the end, so it counts as watched). A converted stream is asked for again to seek
 or to change audio, and the old conversion is stopped.
 
+## Connect: other devices
+
+What plays on the user's other devices (a PC, a TV, a browser tab, another phone), signed in to the same Jellyfin
+or Emby server: controlling them, taking what one plays over here (the same song and queue, from the same spot, and
+stopping it there), or sending what plays here there. And the other way round: this app tells the server it takes
+commands and keeps the server's WebSocket open, so other devices can see and control it. Plex and Navidrome have no
+devices yet (left out of the list).
+
+| Command | Params | Result |
+|---|---|---|
+| `connect.listen` | `on` (default true) | `connect.status`'s. Starts taking commands from other devices: on keeps the server's socket open; off keeps it only while something plays here and for ten minutes after (phones say off when they go to the background). Commands that come down it: play, pause, play/pause, next, previous, seek, rewind, fast forward, stop (stops here, keeping the queue), play these (now, next, last, shuffled, instant mix; films and episodes as the event `connect.playVideo`), volume, shuffle and repeat |
+| `connect.watch` | `on` (default true), `fast` (the devices sheet is open) | `watching`. While on, the list is kept fresh: the server's live list of sessions over its socket when it's open (unless the server drops the socket when asked for it), else asked for every 12 seconds (4 when fast), with `connect.devices` events when anything changes. Off when no screen shows the devices |
+| `connect.devices` | `refresh` (ask the servers now; otherwise a list up to 5 seconds old) | `devices` (below): this device first, then the others, playing first, then paused, then the ones doing nothing; `errors` (`accountId`, `serverName`, `message`) for servers that couldn't be asked |
+| `connect.control` | `accountId`, `sessionId` (a device's `id`), `command`: `pause`, `resume`, `toggle`, `next`, `previous`, `stop`, `seek` (with `positionMs`) | `sent`. The list shows the change at once (and is asked again shortly). `invalid_argument` for another command |
+| `connect.playHere` | `accountId`, `sessionId` | Music: the state, playing the device's song from where it is, with its queue and repeat. A film or an episode: `video` (`accountId`, `itemId`, `positionMs`, `item`) for the app to open its player at. Both with `stoppedThere` (false when the device takes no commands, like Sonicwave) and `device` (its name). `not_found` when nothing plays there |
+| `connect.playThere` | `accountId`, `sessionId` | `sent` (how many songs), `device`. What plays here (the video, else the song with up to ten songs before it and 140 after, from that server) starts there from the same spot, and pauses here. `unsupported` when the device takes no commands; `invalid_argument` when what plays here is from another server or the phone |
+| `connect.status` | none | `listening`, `always`, `watching`, `sockets` (`accountId`, `open`, `connecting`, `unsupported`, `failures`, `why`, `sessionsFeed`) |
+
+A device: `id` (the server's session, "" for this one), `accountId`, `serverName`, `self`, `deviceId`, `name`,
+`client` ("Finstack", "Jellyfin Web", "Sonicwave"), `version`, `kind` (`phone`, `tablet`, `tv`, `browser`,
+`computer`: for its icon), `canControl` (it takes commands), `canPlay` and `canPlayVideo` (it can be sent music or
+video), `item` (what it plays, as a song in the music lists, or `null`), `video`, `playing`, `paused`, `positionMs`
+(now: its last report plus the time since while it plays; screens move it on themselves), `durationMs`,
+`queueCount`, `queueIndex`, `volume` (0–100, -1 unknown), `shuffle`, `repeat`, `lastActive`.
+
+While a song plays here, the reports to the server carry the queue around it (up to 100 songs from the same server,
+in play order, each with its queue entry), the volume, shuffle and repeat, so another device can carry it on.
+
+The sockets: Jellyfin's `/socket` (Emby's `/embywebsocket`), signed in with the token, the server told what this
+app can do (`/Sessions/Capabilities/Full`) on every connection. Keep-alives go at half the time the server asks
+for; a socket that drops or goes quiet for three minutes is opened again after 2 seconds, then 4, 8… up to a
+minute. Desktops open them over the built-in HTTP client; phones and other hosts pass theirs in with
+`fs_core_set_sockets` (Android: `SocketBridge`, over OkHttp).
+
 ## Diagnostics
 
 | Command | Params | Result |
@@ -319,6 +353,8 @@ Each event has a type and JSON data.
 | `music.error` | `entryId`, `message` | A song couldn't be played (it's skipped) |
 | `video.state` | as `video.state` | Something about the video changed: loaded, playing or paused, buffering, tracks, the segment playing, the next episode, the end. Not sent for the position alone |
 | `video.error` | `itemId`, `message` | The video couldn't be played |
+| `connect.devices` | as `connect.devices` | The other devices changed: what they play, paused or playing, where they are, what they can do |
+| `connect.playVideo` | `accountId`, `itemId`, `startMs` | Another device asked this one to play a film or an episode: the app opens its player there |
 
 ## Themes
 

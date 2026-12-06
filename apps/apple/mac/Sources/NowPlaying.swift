@@ -168,6 +168,7 @@ struct NowPlayingTop: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            DevicesButton().padding(.trailing, 10)
             FloatingIcon(icon: "ellipsis", size: 42, iconSize: 17, label: "More") {}
                 .allowsHitTesting(false)
                 .overlay {

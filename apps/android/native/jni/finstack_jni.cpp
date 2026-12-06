@@ -5,9 +5,10 @@
 // can hold them).
 //
 // The core calls back into Kotlin for HTTP (HttpBridge) and for the token store (SecretBridge), on the thread
-// that called FinstackNative.call(). The players read media through StreamBridge and the core reports events
-// through EventBridge, from threads of their own: those are attached to the JVM on first use and detached when
-// they end (a thread that ends while attached aborts the app).
+// that called FinstackNative.call(). The players read media through StreamBridge, remote control opens its
+// WebSockets through SocketBridge, and the core reports events through EventBridge, from threads of their own:
+// those are attached to the JVM on first use and detached when they end (a thread that ends while attached aborts
+// the app).
 #include <jni.h>
 #include <pthread.h>
 
@@ -53,11 +54,16 @@ jmethodID g_streamReadClose = nullptr;
 
 jmethodID g_eventOnEvent = nullptr;
 
+jmethodID g_socketOpen = nullptr;
+jmethodID g_socketSend = nullptr;
+jmethodID g_socketClose = nullptr;
+
 struct Context {
     fs_core* core = nullptr;
     jobject http = nullptr;     // global ref to an HttpBridge
     jobject secrets = nullptr;  // global ref to a SecretBridge
     jobject streams = nullptr;  // global ref to a StreamBridge
+    jobject sockets = nullptr;  // global ref to a SocketBridge
     jobject events = nullptr;   // global ref to an EventBridge
     jobject videoSurface = nullptr;  // global ref to the Surface video draws on
 };
@@ -261,6 +267,42 @@ void streamClose(void*, void* handle) {
     env->DeleteGlobalRef(static_cast<jobject>(handle));
 }
 
+// ---------------------------------------------------------------- WebSockets (SocketBridge)
+
+// A handle given to the core: a global ref to one SocketConn. What happens on it comes back through
+// FinstackNative.socketEvent with the core's fs_socket pointer.
+void* socketOpen(void* user, const char* url, const char* headers, fs_socket* socket) {
+    auto* ctx = static_cast<Context*>(user);
+    JNIEnv* env = currentEnv();
+    if (!env || !ctx->sockets) return nullptr;
+    env->PushLocalFrame(8);
+    jobject conn = env->CallObjectMethod(ctx->sockets, g_socketOpen, stringToBytes(env, url ? url : ""),
+                                         stringToBytes(env, headers ? headers : ""),
+                                         static_cast<jlong>(reinterpret_cast<intptr_t>(socket)));
+    void* handle = nullptr;
+    if (!clearException(env, "SocketBridge.open") && conn) handle = env->NewGlobalRef(conn);
+    env->PopLocalFrame(nullptr);
+    return handle;
+}
+
+int socketSend(void*, void* handle, const char* text) {
+    JNIEnv* env = currentEnv();
+    if (!env || !handle) return 0;
+    env->PushLocalFrame(4);
+    const jboolean sent = env->CallBooleanMethod(static_cast<jobject>(handle), g_socketSend, stringToBytes(env, text ? text : ""));
+    const bool failed = clearException(env, "SocketConn.send");
+    env->PopLocalFrame(nullptr);
+    return !failed && sent ? 1 : 0;
+}
+
+void socketClose(void*, void* handle) {
+    JNIEnv* env = currentEnv();
+    if (!env || !handle) return;
+    env->CallVoidMethod(static_cast<jobject>(handle), g_socketClose);
+    clearException(env, "SocketConn.close");
+    env->DeleteGlobalRef(static_cast<jobject>(handle));
+}
+
 // ---------------------------------------------------------------- events (EventBridge)
 
 void eventSink(void* user, const char* type, const char* json) {
@@ -292,7 +334,9 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     jclass streamResult = env->FindClass("com/andy/finstack/core/StreamResult");
     jclass streamRead = env->FindClass("com/andy/finstack/core/StreamRead");
     jclass events = env->FindClass("com/andy/finstack/core/EventBridge");
-    if (!http || !result || !secrets || !streams || !streamResult || !streamRead || !events) {
+    jclass sockets = env->FindClass("com/andy/finstack/core/SocketBridge");
+    jclass socketConn = env->FindClass("com/andy/finstack/core/SocketConn");
+    if (!http || !result || !secrets || !streams || !streamResult || !streamRead || !events || !sockets || !socketConn) {
         clearException(env, "JNI_OnLoad");
         return JNI_ERR;
     }
@@ -316,10 +360,14 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     g_streamReadCancel = env->GetMethodID(streamRead, "cancel", "()V");
     g_streamReadClose = env->GetMethodID(streamRead, "close", "()V");
     g_eventOnEvent = env->GetMethodID(events, "onEvent", "([B[B)V");
+    g_socketOpen = env->GetMethodID(sockets, "open", "([B[BJ)Lcom/andy/finstack/core/SocketConn;");
+    g_socketSend = env->GetMethodID(socketConn, "send", "([B)Z");
+    g_socketClose = env->GetMethodID(socketConn, "close", "()V");
     if (!g_httpExecute || !g_resultStatus || !g_resultHeaders || !g_resultBody || !g_resultError || !g_secretGet ||
         !g_secretPut || !g_secretRemove || !g_streamOpen || !g_streamResultStatus || !g_streamResultHeaders ||
         !g_streamResultError || !g_streamResultRead || !g_streamReadBuffer || !g_streamReadRead ||
-        !g_streamReadCancel || !g_streamReadClose || !g_eventOnEvent) {
+        !g_streamReadCancel || !g_streamReadClose || !g_eventOnEvent || !g_socketOpen || !g_socketSend ||
+        !g_socketClose) {
         clearException(env, "JNI_OnLoad");
         return JNI_ERR;
     }
@@ -365,8 +413,34 @@ extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_des
     if (ctx->http) env->DeleteGlobalRef(ctx->http);
     if (ctx->secrets) env->DeleteGlobalRef(ctx->secrets);
     if (ctx->streams) env->DeleteGlobalRef(ctx->streams);
+    if (ctx->sockets) env->DeleteGlobalRef(ctx->sockets);
     if (ctx->events) env->DeleteGlobalRef(ctx->events);
     delete ctx;
+}
+
+// The WebSockets remote control opens (null goes back to none: phones have no built-in ones).
+extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_setSockets(JNIEnv* env, jclass,
+                                                                                      jlong handle, jobject bridge) {
+    Context* ctx = fromHandle(handle);
+    if (!ctx) return;
+    jobject old = ctx->sockets;
+    ctx->sockets = bridge ? env->NewGlobalRef(bridge) : nullptr;
+    if (ctx->sockets) {
+        fs_socket_host host{ctx, socketOpen, socketSend, socketClose};
+        fs_core_set_sockets(ctx->core, &host);
+    } else {
+        fs_core_set_sockets(ctx->core, nullptr);
+    }
+    if (old) env->DeleteGlobalRef(old);
+}
+
+// What happened on a socket the core opened: kind 0 opened, 1 a text message, 2 closed (text says why).
+extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_socketEvent(JNIEnv* env, jclass,
+                                                                                       jlong socket, jint kind,
+                                                                                       jbyteArray text) {
+    if (!socket) return;
+    const std::string t = bytesToString(env, text);
+    fs_socket_event(reinterpret_cast<fs_socket*>(static_cast<intptr_t>(socket)), kind, t.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_andy_finstack_core_FinstackNative_setHttp(JNIEnv* env, jclass,

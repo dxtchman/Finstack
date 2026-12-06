@@ -120,4 +120,76 @@ TEST_CASE("the desktop client streams files with ranges") {
     thread.join();
 }
 
+TEST_CASE("the desktop's WebSockets: open, both ways, closed") {
+    httplib::Server http;
+    std::mutex m;
+    std::vector<std::string> heard;
+    std::string auth, key;
+    http.WebSocket("/socket", [&](const httplib::Request& req, httplib::ws::WebSocket& ws) {
+        {
+            std::lock_guard<std::mutex> lock(m);
+            auth = req.get_header_value("Authorization");
+            key = req.get_param_value("api_key");
+        }
+        ws.send(R"({"MessageType":"ForceKeepAlive","Data":60})");
+        std::string msg;
+        while (ws.read(msg) == httplib::ws::ReadResult::Text) {
+            std::lock_guard<std::mutex> lock(m);
+            heard.push_back(msg);
+        }
+    });
+    const int port = http.bind_to_any_port("127.0.0.1");
+    REQUIRE(port > 0);
+    std::thread thread([&] { http.listen_after_bind(); });
+    http.wait_until_ready();
+
+    auto sockets = makeBuiltinSocketTransport();
+    REQUIRE(sockets);
+    std::mutex em;
+    std::vector<std::pair<SocketEvent, std::string>> events;
+    const auto count = [&](SocketEvent e) {
+        std::lock_guard<std::mutex> lock(em);
+        return std::count_if(events.begin(), events.end(), [&](const auto& x) { return x.first == e; });
+    };
+    const auto wait = [](auto fn) {
+        for (int i = 0; i < 250 && !fn(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return fn();
+    };
+    {
+        auto socket = sockets->open("ws://127.0.0.1:" + std::to_string(port) + "/socket?api_key=k1&deviceId=d1",
+                                    {{"Authorization", "MediaBrowser Token=\"k1\""}},
+                                    [&](SocketEvent e, const std::string& text) {
+                                        std::lock_guard<std::mutex> lock(em);
+                                        events.emplace_back(e, text);
+                                    });
+        REQUIRE(socket);
+        REQUIRE(wait([&] { return count(SocketEvent::Open) == 1 && count(SocketEvent::Text) == 1; }));
+        {
+            std::lock_guard<std::mutex> lock(em);
+            CHECK(events[1].second == R"({"MessageType":"ForceKeepAlive","Data":60})");
+        }
+        CHECK(socket->send(R"({"MessageType":"KeepAlive"})"));
+        REQUIRE(wait([&] {
+            std::lock_guard<std::mutex> lock(m);
+            return heard.size() == 1;
+        }));
+        std::lock_guard<std::mutex> lock(m);
+        CHECK(heard[0] == R"({"MessageType":"KeepAlive"})");
+        CHECK(key == "k1");
+        CHECK(auth == "MediaBrowser Token=\"k1\"");
+    }
+    // Closed from this side: nothing more is told.
+    CHECK(count(SocketEvent::Closed) == 0);
+
+    // Nobody there: it says so.
+    auto none = sockets->open("ws://127.0.0.1:1/socket", {}, [&](SocketEvent e, const std::string& text) {
+        std::lock_guard<std::mutex> lock(em);
+        events.emplace_back(e, text);
+    });
+    REQUIRE(wait([&] { return count(SocketEvent::Closed) == 1; }));
+    none.reset();
+    http.stop();
+    thread.join();
+}
+
 #endif

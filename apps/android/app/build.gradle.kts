@@ -117,6 +117,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // The media session: notification, lock screen, headphone buttons (the core does the playing).
     implementation("androidx.media3:media3-session:1.5.1")
+    // WebSockets for remote control (Connect): other devices' commands for this phone come down one.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     testImplementation("junit:junit:4.13.2")
     // The real org.json for unit tests (Android's copy is only stubs off the phone).

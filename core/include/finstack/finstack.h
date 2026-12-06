@@ -170,6 +170,39 @@ typedef struct fs_stream_host {
  * built-in ones. Set it right after fs_core_create(). */
 FS_API void fs_core_set_streams(fs_core* core, const fs_stream_host* host);
 
+/* ---------------------------------------------------------------- WebSockets from the host */
+
+/*
+ * Remote control (Connect) keeps a WebSocket open to each Jellyfin server: other devices' commands for this one
+ * come down it. Desktops open them over the built-in HTTP client; phones pass theirs in here.
+ */
+typedef struct fs_socket fs_socket;
+
+enum { FS_SOCKET_OPEN = 0, FS_SOCKET_TEXT = 1, FS_SOCKET_CLOSED = 2 };
+
+/*
+ * The host tells the core what happened on a socket it opened: it opened, a text message came (text), or it
+ * closed or never opened (text: why). From any thread, one call at a time per socket; never again after
+ * FS_SOCKET_CLOSED, nor once close() has returned. The core copies text.
+ */
+FS_API void fs_socket_event(fs_socket* socket, int kind, const char* text);
+
+typedef struct fs_socket_host {
+    void* user;
+    /* Starts opening a WebSocket to url (ws:// or wss://) and returns at once with a handle for send and close; what
+     * happens is told with fs_socket_event(socket, ...). headers: "Name: value" lines joined by "\n". NULL when it
+     * can't even start (then nothing is told). */
+    void* (*open)(void* user, const char* url, const char* headers, fs_socket* socket);
+    /* Sends one text message; 0 when the socket isn't open. */
+    int (*send)(void* user, void* handle, const char* text);
+    /* Closes it and forgets the handle. After this returns, no more fs_socket_event for it. */
+    void (*close)(void* user, void* handle);
+} fs_socket_host;
+
+/* Replaces the built-in sockets (desktops). The core copies the struct; NULL goes back to the built-in ones. Set it
+ * right after fs_core_create(). */
+FS_API void fs_core_set_sockets(fs_core* core, const fs_socket_host* host);
+
 /* ---------------------------------------------------------------- events from the core */
 
 /*

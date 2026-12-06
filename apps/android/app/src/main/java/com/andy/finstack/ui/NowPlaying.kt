@@ -389,6 +389,7 @@ fun NowPlayingScreen(model: AppModel) {
                 if (music.optString("format").isNotBlank()) Text(music.optString("format").uppercase(), style = MaterialTheme.typography.labelSmall,
                     color = dim.copy(alpha = 0.45f), letterSpacing = 1.5.sp, maxLines = 1)
             }
+            ConnectButton(model, Modifier.padding(end = 8.dp))
             Box {
                 GlassIcon(Icons.Filled.MoreVert, "More", size = 42.dp, iconSize = 22.dp) { menu = true }
             }

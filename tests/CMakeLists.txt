@@ -11,7 +11,8 @@ add_executable(finstack_core_tests
     core/http_tests.cpp
     core/media_tests.cpp
     core/stream_tests.cpp
-    core/taste_tests.cpp)
+    core/taste_tests.cpp
+    core/connect_tests.cpp)
 target_include_directories(finstack_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 target_link_libraries(finstack_core_tests PRIVATE finstack::core finstack_warnings)
 target_compile_definitions(finstack_core_tests PRIVATE

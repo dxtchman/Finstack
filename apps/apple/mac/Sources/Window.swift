@@ -69,6 +69,8 @@ struct MainView: View {
             DialogHost()
                 .zIndex(4)
                 .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.dialog?.id)
+            DevicesSheetHost()
+                .zIndex(5)
         }
         .coordinateSpace(.named("window"))
         .animation(.easeOut(duration: 0.15), value: model.menu?.id)
@@ -159,15 +161,20 @@ struct PageView: View {
 /// same width and height.
 struct BottomFloat: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject private var connect = ConnectModel.shared
     let top: PageKind?
 
     var body: some View {
-        let mini = model.song != nil && top != .nowPlaying && top != .queue
+        // Another device playing while this Mac isn't: the mini player shows that device's song.
+        let elsewhere = connect.elsewhere(playingHere: model.playing)
+        let mini = (model.song != nil || elsewhere != nil) && top != .nowPlaying && top != .queue
         let tabs = top == nil
         VStack(spacing: 8) {
             if mini {
-                MiniPlayer()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                Group {
+                    if let elsewhere { RemoteMiniPlayer(device: elsewhere) } else { MiniPlayer() }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if tabs {
                 GlassTabBar()
