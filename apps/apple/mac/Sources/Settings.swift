@@ -727,6 +727,11 @@ struct DjVoiceCard: View {
                 Text("This Mac's voice, or a natural one made on your PC. Click a PC voice to hear it.")
                     .font(.bodySmall).foregroundStyle(G.dim)
                 VoiceRow(name: "This Mac's voice", selected: chosen.isEmpty, busy: false) { pick("", name: "your DJ") }
+                // A voice the PC used to have stays shown as the choice, and says so, rather than another standing in.
+                if !chosen.isEmpty, let list = voices, !list.isEmpty, !list.contains(where: { $0.id == chosen }) {
+                    VoiceRow(name: chosen.prefix(1).uppercased() + chosen.dropFirst() + " (not on your PC any more: pick another)",
+                             selected: true, busy: false) {}
+                }
                 ForEach(Array((voices ?? []).enumerated()), id: \.offset) { _, v in
                     VoiceRow(name: v.s("name"), selected: chosen == v.id, busy: busy == v.id) { pick(v.id, name: v.s("name")) }
                 }

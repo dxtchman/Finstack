@@ -187,11 +187,16 @@ fun DjSetupScreen(model: AppModel, page: DjSetupPage) {
     val voiceName = page.voices.orEmpty().firstOrNull { it.optString("id") == page.voice }?.optString("name") ?: "your DJ"
     fun start() {
         scope.launch {
-            model.setMusicSetting("djVoice", page.voice)
-            model.setMusicSetting("djMood", page.mood)
+            // Saved before the DJ starts (not alongside it), so its first lines are made in this voice; and the DJ is
+            // started before this page goes (leaving it would cancel what's still to do here).
+            try {
+                model.musicSettings = model.core.obj("music.settings.set",
+                    JSONObject().put("djVoice", page.voice).put("djMood", page.mood))
+            } catch (_: CoreException) {
+            }
             DjSetup.markDone(context)
-            model.back()
             DjSetup.toggle(model, context, page.accountId, on = true)
+            model.back()
         }
     }
     androidx.activity.compose.BackHandler {
@@ -207,8 +212,11 @@ fun DjSetupScreen(model: AppModel, page: DjSetupPage) {
 
             Text("Voice", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(), fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
+            // A pick is saved straight away (as in Music Settings), so the DJ always talks in the voice that shows
+            // as chosen, whichever way this page is left.
             DjVoiceOption("The phone's voice", "Works anywhere, no PC needed", page.voice.isEmpty(), page.playing == "/${page.mood}") {
                 page.voice = ""
+                model.setMusicSetting("djVoice", "")
                 scope.launch { preview(model, context, page, "", "your DJ", page.mood) }
             }
             val voices = page.voices
@@ -217,10 +225,17 @@ fun DjSetupScreen(model: AppModel, page: DjSetupPage) {
                     CircularProgressIndicator(Modifier.size(22.dp), color = theme.accent.toColor(), strokeWidth = 2.dp)
                 }
             }
+            // The voice chosen before isn't on the PC any more (one it used to have): still shown as the choice, and
+            // said so, rather than another voice standing in for it.
+            if (page.voice.isNotEmpty() && !voices.isNullOrEmpty() && voices.none { it.optString("id") == page.voice }) {
+                DjVoiceOption(page.voice.replaceFirstChar { it.uppercase() }, "Not on your PC any more: pick another voice",
+                    selected = true, busy = false) {}
+            }
             for (v in voices.orEmpty()) {
                 val id = v.optString("id")
                 DjVoiceOption(v.optString("name"), "A natural voice from your PC", page.voice == id, page.playing == "$id/${page.mood}") {
                     page.voice = id
+                    model.setMusicSetting("djVoice", id)
                     scope.launch {
                         preview(model, context, page, id, v.optString("name"), page.mood)
                         DjPreviews.fetchAhead(model, page.accountId, scope, voices.orEmpty(), page.mood, id)
@@ -236,6 +251,7 @@ fun DjSetupScreen(model: AppModel, page: DjSetupPage) {
                 modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
             DjMoodChips(page.mood) { m ->
                 page.mood = m
+                model.setMusicSetting("djMood", m)
                 scope.launch {
                     preview(model, context, page, page.voice, voiceName, m)
                     DjPreviews.fetchAhead(model, page.accountId, scope, page.voices.orEmpty(), m, page.voice)

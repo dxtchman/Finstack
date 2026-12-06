@@ -32,6 +32,12 @@ Item {
         function onMusicSettingsChanged() { if (pg.which === "music") pg.loadAutomix() }
     }
     function djMood() { return pg.s.djMood || "normal" }
+    function missingVoice() {
+        var id = pg.s.djVoice || "", list = pg.voices || []
+        if (!id || !list.length) return []
+        for (var i = 0; i < list.length; i++) if (list[i].id === id) return []
+        return [{ id: id, name: id.charAt(0).toUpperCase() + id.slice(1) + " (not on your PC any more: pick another)" }]
+    }
     function voiceName(id) {
         var list = pg.voices || []
         for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].name
@@ -174,7 +180,8 @@ Item {
                 title: "DJ voice"
                 detail: "The built-in voice, or a natural one made on your PC. Click a PC voice or a mood to hear it."
                 Repeater {
-                    model: [{ id: "", name: "The built-in voice" }].concat(pg.voices || [])
+                    // A voice the PC used to have stays shown as the choice, and says so, rather than another standing in.
+                    model: [{ id: "", name: "The built-in voice" }].concat(pg.missingVoice()).concat(pg.voices || [])
                     Item {
                         width: parent ? parent.width : 400
                         height: 44
