@@ -1,4 +1,0 @@
-module CFinstack [system] {
-    header "@CMAKE_SOURCE_DIR@/core/include/finstack/finstack.h"
-    export *
-}

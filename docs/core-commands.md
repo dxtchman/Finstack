@@ -1,7 +1,7 @@
 # Core commands
 
-Every platform talks to the core with `fs_core_call(core, "<command>", "<params as JSON>")` (see
-`core/include/finstack/finstack.h`). The reply is always one of:
+Every platform talks to the core with `ff_core_call(core, "<command>", "<params as JSON>")` (see
+`core/include/firefin/firefin.h`). The reply is always one of:
 
 ```json
 {"ok": true,  "result": ...}
@@ -40,7 +40,7 @@ Every platform talks to the core with `fs_core_call(core, "<command>", "<params 
 | `accounts.list` | none | Accounts: `id`, `server`, `userId`, `userName`, `createdAt` |
 | `accounts.remove` | `accountId` | `removed`. Signs out on the server, forgets the token and the cached libraries |
 
-Server kinds: `jellyfin`, `emby`, `plex`, `silo`, `navidrome`, `audiobookshelf`, `unknown`. Finstack signs in to
+Server kinds: `jellyfin`, `emby`, `plex`, `silo`, `navidrome`, `audiobookshelf`, `unknown`. Firefin signs in to
 Jellyfin, Emby, Silo, Plex and Navidrome (or any Subsonic server); discovery also recognises Audiobookshelf, so the
 app can say what it found. Emby is spoken to with its own header names (`X-Emby-Authorization`, `X-Emby-Token`) and its
 own routes (the ones Jellyfin calls legacy), and has no Quick Connect. Navidrome and other Subsonic servers are
@@ -259,7 +259,7 @@ song that can't be played is skipped, with a `music.error` event.
 Films and episodes play through libmpv. The core asks the server how to play (direct play whenever the file
 allows; otherwise the server converts it), reads the file through the app's own HTTP, picks the tracks, tells the
 server how it's going, skips intros and finds the next episode. The app gives it somewhere to draw
-(`fs_core_video_window`; Android: `FinstackNative.setVideoSurface`) and draws its controls from the state.
+(`ff_core_video_window`; Android: `FirefinNative.setVideoSurface`) and draws its controls from the state.
 
 | Command | Params | Result |
 |---|---|---|
@@ -319,7 +319,7 @@ devices yet (left out of the list).
 | `connect.status` | none | `listening`, `always`, `watching`, `sockets` (`accountId`, `open`, `connecting`, `unsupported`, `failures`, `why`, `sessionsFeed`) |
 
 A device: `id` (the server's session, "" for this one), `accountId`, `serverName`, `self`, `deviceId`, `name`,
-`client` ("Finstack", "Jellyfin Web", "Sonicwave"), `version`, `kind` (`phone`, `tablet`, `tv`, `browser`,
+`client` ("Firefin", "Jellyfin Web", "Sonicwave"), `version`, `kind` (`phone`, `tablet`, `tv`, `browser`,
 `computer`: for its icon), `canControl` (it takes commands), `canPlay` and `canPlayVideo` (it can be sent music or
 video), `item` (what it plays, as a song in the music lists, or `null`), `video`, `playing`, `paused`, `positionMs`
 (now: its last report plus the time since while it plays; screens move it on themselves), `durationMs`,
@@ -332,17 +332,17 @@ The sockets: Jellyfin's `/socket` (Emby's `/embywebsocket`), signed in with the 
 app can do (`/Sessions/Capabilities/Full`) on every connection. Keep-alives go at half the time the server asks
 for; a socket that drops or goes quiet for three minutes is opened again after 2 seconds, then 4, 8… up to a
 minute. Desktops open them over the built-in HTTP client; phones and other hosts pass theirs in with
-`fs_core_set_sockets` (Android: `SocketBridge`, over OkHttp).
+`ff_core_set_sockets` (Android: `SocketBridge`, over OkHttp).
 
 ## Diagnostics
 
 | Command | Params | Result |
 |---|---|---|
-| `diagnostics.streamCheck` | `url`, `headers` (optional object), `offset` (default 0), `bytes` (default 1 MiB) | `size` (the whole file, -1 when unknown), `read`, `crc32` of what was read, `ms`. Reads the way the players do: on a core thread, through the app's media reads (`fs_core_set_streams`). Also sent as the event `diagnostics.streamCheck`. A server that can't be reached, or answers 404, is `network` |
+| `diagnostics.streamCheck` | `url`, `headers` (optional object), `offset` (default 0), `bytes` (default 1 MiB) | `size` (the whole file, -1 when unknown), `read`, `crc32` of what was read, `ms`. Reads the way the players do: on a core thread, through the app's media reads (`ff_core_set_streams`). Also sent as the event `diagnostics.streamCheck`. A server that can't be reached, or answers 404, is `network` |
 
 ## Events
 
-The core reports some things without being asked, through `fs_core_set_event_sink` (Android: `FinstackCore.events`).
+The core reports some things without being asked, through `ff_core_set_event_sink` (Android: `FirefinCore.events`).
 Each event has a type and JSON data.
 
 | Type | Data | When |

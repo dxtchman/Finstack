@@ -6,7 +6,7 @@
 #include <map>
 #include <mutex>
 
-namespace finstack::genres {
+namespace firefin::genres {
 
 const std::vector<Family>& all() {
     static const std::vector<Family> list = {
@@ -235,4 +235,4 @@ std::string colour(uint32_t argb) {
     return buf;
 }
 
-} // namespace finstack::genres
+} // namespace firefin::genres

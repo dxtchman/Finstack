@@ -1,0 +1,7 @@
+#pragma once
+
+// Generated from core/include/firefin/version.hpp.in by CMake.
+#define FIREFIN_VERSION "@PROJECT_VERSION@"
+#define FIREFIN_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define FIREFIN_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define FIREFIN_VERSION_PATCH @PROJECT_VERSION_PATCH@

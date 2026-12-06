@@ -1,11 +1,11 @@
-#include "finstack/database.hpp"
+#include "firefin/database.hpp"
 
 #include <sqlite3.h>
 
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 // Numbered schema changes. Never edit one that has shipped: add the next.
@@ -338,7 +338,7 @@ void Database::migrate() {
     const int target = static_cast<int>(sizeof kMigrations / sizeof kMigrations[0]);
     int version = schemaVersion();
     if (version > target)
-        throw Error(ErrorCode::Database, "The database was made by a newer Finstack (schema " +
+        throw Error(ErrorCode::Database, "The database was made by a newer Firefin (schema " +
                                              std::to_string(version) + ")");
     while (version < target) {
         transaction([&] {
@@ -350,4 +350,4 @@ void Database::migrate() {
     }
 }
 
-} // namespace finstack
+} // namespace firefin

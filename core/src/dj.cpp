@@ -10,7 +10,7 @@
 
 #include "sonica/automix.hpp"
 
-namespace finstack::dj {
+namespace firefin::dj {
 
 const std::vector<std::string>& plan() {
     static const std::vector<std::string> kPlan = {"onrepeat", "picks", "daily", "mood",  "genre", "rediscover", "fresh",
@@ -268,4 +268,4 @@ std::string switchLine(const Set& set, const std::string& firstTitle, const std:
     return join({join(kept), last});
 }
 
-} // namespace finstack::dj
+} // namespace firefin::dj

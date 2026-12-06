@@ -2,10 +2,10 @@
 
 #include <algorithm>
 
-#include "finstack/error.hpp"
-#include "finstack/url.hpp"
+#include "firefin/error.hpp"
+#include "firefin/url.hpp"
 
-namespace finstack::radio {
+namespace firefin::radio {
 
 Json stationSong(const Json& e) {
     const auto str = [&](const char* k) { return e.contains(k) && e[k].is_string() ? e[k].get<std::string>() : std::string(); };
@@ -33,7 +33,7 @@ Json search(HttpTransport& http, const std::string& name, int limit) {
                                           "&hidebroken=true&order=clickcount&reverse=true";
     HttpRequest req;
     req.url = "https://all.api.radio-browser.info" + path;
-    req.headers = {{"User-Agent", "Finstack/0.1"}, {"Accept", "application/json"}};
+    req.headers = {{"User-Agent", "Firefin/0.1"}, {"Accept", "application/json"}};
     req.timeoutMs = 15000;
     HttpResponse r = http.send(req);
     if (!r.answered()) throw Error(ErrorCode::Network, "No answer from the radio directory (" + r.error + ")");
@@ -54,4 +54,4 @@ Json search(HttpTransport& http, const std::string& name, int limit) {
     return out;
 }
 
-} // namespace finstack::radio
+} // namespace firefin::radio

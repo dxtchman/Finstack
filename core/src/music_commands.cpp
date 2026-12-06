@@ -18,10 +18,10 @@
 #include <set>
 #include <thread>
 
-#include "finstack/core.hpp"
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
-#include "finstack/url.hpp"
+#include "firefin/core.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
+#include "firefin/url.hpp"
 #include "autoeq.hpp"
 #include "dj_clips.hpp"
 #include "lyrics.hpp"
@@ -42,7 +42,7 @@
 #include "dj.hpp"
 #include "viz.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 std::string fnvHex(const std::string& s) {
     uint64_t h = 1469598103934665603ull;
@@ -795,7 +795,7 @@ void Core::registerMusicCommands() {
             for (size_t at = 0; (at = q.find('"', at)) != std::string::npos; at += 2) q.replace(at, 1, "\\\"");
             HttpRequest req;
             req.url = "https://musicbrainz.org/ws/2/artist/?fmt=json&limit=5&query=" + urlEncode("artist:\"" + q + "\"");
-            req.headers = {{"User-Agent", "Finstack/0.1 ( https://github.com/dxtchman/finstack )"}, {"Accept", "application/json"}};
+            req.headers = {{"User-Agent", "Firefin/0.1 ( https://github.com/dxtchman/Firefin )"}, {"Accept", "application/json"}};
             req.timeoutMs = 15000;
             const auto started = std::chrono::steady_clock::now();
             HttpResponse r = http().send(req);
@@ -1177,7 +1177,7 @@ void Core::registerMusicCommands() {
         if (text.empty() || age > 14 * 24 * 3600) {
             HttpRequest req;
             req.url = std::string(autoeq::kRaw) + "INDEX.md";
-            req.headers = {{"User-Agent", "Finstack"}};
+            req.headers = {{"User-Agent", "Firefin"}};
             req.timeoutMs = 30000;
             HttpResponse r = http().send(req);
             if (r.ok() && !r.body.empty()) {
@@ -1198,7 +1198,7 @@ void Core::registerMusicCommands() {
         if (e.path.find("..") != std::string::npos) throw Error(ErrorCode::InvalidArgument, "That isn't an AutoEQ headphone");
         HttpRequest req;
         req.url = std::string(autoeq::kRaw) + autoeq::parametricPath(e);
-        req.headers = {{"User-Agent", "Finstack"}};
+        req.headers = {{"User-Agent", "Firefin"}};
         HttpResponse r = http().send(req);
         if (!r.ok()) throw Error(r.answered() ? ErrorCode::NotFound : ErrorCode::Network, "Couldn't get that headphone's correction");
         auto profile = autoeq::parseParametric(e.name, e.source, r.body);
@@ -1748,9 +1748,9 @@ void Core::registerMusicCommands() {
     };
 }
 
-} // namespace finstack
+} // namespace firefin
 
-namespace finstack {
+namespace firefin {
 
 namespace {
 
@@ -1999,4 +1999,4 @@ std::shared_ptr<const sonic::SoundMap> Core::soundMap(const std::string& account
     return map;
 }
 
-} // namespace finstack
+} // namespace firefin

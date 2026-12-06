@@ -1,7 +1,7 @@
 // The desktop HTTP client against a real local HTTP server that acts like Jellyfin.
 #include <doctest.h>
 
-#ifdef FINSTACK_HAS_HTTPLIB
+#ifdef FIREFIN_HAS_HTTPLIB
 
 #include <httplib.h>
 
@@ -9,15 +9,15 @@
 #include <thread>
 
 #include "fake_server.hpp"
-#include "finstack/core.hpp"
+#include "firefin/core.hpp"
 
-using namespace finstack;
+using namespace firefin;
 
 TEST_CASE("end to end over real HTTP") {
     httplib::Server http;
     std::string lastAuth;
     http.Get("/System/Info/Public", [](const httplib::Request&, httplib::Response& res) {
-        res.set_content(fstest::fixture("jellyfin/system_info_public.json"), "application/json");
+        res.set_content(fftest::fixture("jellyfin/system_info_public.json"), "application/json");
     });
     http.Post("/Users/AuthenticateByName", [&](const httplib::Request& req, httplib::Response& res) {
         lastAuth = req.get_header_value("Authorization");
@@ -26,7 +26,7 @@ TEST_CASE("end to end over real HTTP") {
             res.status = 401;
             return;
         }
-        res.set_content(fstest::fixture("jellyfin/authenticate_by_name.json"), "application/json");
+        res.set_content(fftest::fixture("jellyfin/authenticate_by_name.json"), "application/json");
     });
     http.Get("/UserViews", [](const httplib::Request& req, httplib::Response& res) {
         if (req.get_param_value("userId") != "0f1e2d3c4b5a69788796a5b4c3d2e1f0" ||
@@ -35,7 +35,7 @@ TEST_CASE("end to end over real HTTP") {
             res.status = 401;
             return;
         }
-        res.set_content(fstest::fixture("jellyfin/user_views.json"), "application/json");
+        res.set_content(fftest::fixture("jellyfin/user_views.json"), "application/json");
     });
 
     const int port = http.bind_to_any_port("127.0.0.1");
@@ -59,7 +59,7 @@ TEST_CASE("end to end over real HTTP") {
                              {{"server", found["result"]}, {"username", "andy"}, {"password", "hunter2"}});
         INFO(acc.dump());
         REQUIRE(acc["ok"] == true);
-        CHECK(lastAuth.find("Client=\"Finstack\"") != std::string::npos);
+        CHECK(lastAuth.find("Client=\"Firefin\"") != std::string::npos);
 
         Json libs = core.call("libraries.list", {{"refresh", true}});
         REQUIRE(libs["ok"] == true);

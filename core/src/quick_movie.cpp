@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <map>
 
-namespace finstack::quick_movie {
+namespace firefin::quick_movie {
 namespace {
 
 std::string lower(std::string s) {
@@ -248,4 +248,4 @@ std::string reply(const Ask& a, const MediaItem& m) {
     return line + ".";
 }
 
-} // namespace finstack::quick_movie
+} // namespace firefin::quick_movie

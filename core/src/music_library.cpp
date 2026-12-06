@@ -10,16 +10,16 @@
 #include <set>
 #include <thread>
 
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
-#include "finstack/media.hpp"
-#include "finstack/music.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
+#include "firefin/media.hpp"
+#include "firefin/music.hpp"
 #include "mixes.hpp"
 #include "genre_families.hpp"
 #include "taste_picker.hpp"
 #include "params.hpp"
 
-namespace finstack {
+namespace firefin {
 
 namespace {
 
@@ -1289,4 +1289,4 @@ Json MusicLibrary::songsById(const std::string& accountId, const std::vector<std
     return out;
 }
 
-} // namespace finstack
+} // namespace firefin

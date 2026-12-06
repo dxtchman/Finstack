@@ -1,4 +1,4 @@
-/* Android's log function, for running libfinstack on a desktop JVM. */
+/* Android's log function, for running libfirefin on a desktop JVM. */
 #include <stdarg.h>
 #include <stdio.h>
 int __android_log_print(int prio, const char* tag, const char* fmt, ...) {

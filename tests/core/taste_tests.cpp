@@ -14,9 +14,9 @@
 #include "../../core/src/listen_stats.hpp"
 #include "../../core/src/mixes.hpp"
 #include "fake_server.hpp"
-#include "finstack/core.hpp"
+#include "firefin/core.hpp"
 
-using namespace finstack;
+using namespace firefin;
 
 namespace {
 
@@ -303,7 +303,7 @@ namespace {
 
 // Two devices signed in to the same server.
 struct TwoDevices {
-    fstest::FakeJellyfin server;
+    fftest::FakeJellyfin server;
     std::unique_ptr<Core> phone, desktop;
     std::string phoneAccount, desktopAccount;
 
@@ -316,7 +316,7 @@ struct TwoDevices {
         c.audioOutput = "null";
         c.retryDelayMs = 1;
         auto core = std::make_unique<Core>(c);
-        core->setHttp(std::make_unique<fstest::Forward>(server));
+        core->setHttp(std::make_unique<fftest::Forward>(server));
         Json found = ok(*core, "server.discover", {{"address", "192.168.1.20"}});
         account = ok(*core, "auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["id"];
         return core;

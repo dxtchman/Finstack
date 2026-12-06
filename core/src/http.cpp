@@ -1,9 +1,9 @@
-#include "finstack/http.hpp"
+#include "firefin/http.hpp"
 
 #include <algorithm>
 #include <cctype>
 
-namespace finstack {
+namespace firefin {
 
 namespace {
 bool equalsIgnoreCase(const std::string& a, const std::string& b) {
@@ -50,4 +50,4 @@ Headers splitHeaderLines(const std::string& lines) {
     return out;
 }
 
-} // namespace finstack
+} // namespace firefin

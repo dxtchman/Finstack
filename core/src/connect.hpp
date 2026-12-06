@@ -17,12 +17,12 @@
 #include <thread>
 #include <vector>
 
-#include "finstack/json.hpp"
-#include "finstack/model.hpp"
-#include "finstack/playback.hpp"
-#include "finstack/socket.hpp"
+#include "firefin/json.hpp"
+#include "firefin/model.hpp"
+#include "firefin/playback.hpp"
+#include "firefin/socket.hpp"
 
-namespace finstack {
+namespace firefin {
 
 class Core;
 
@@ -123,4 +123,4 @@ private:
     Json status_ = Json::object();  // the sockets, as last seen by the thread
 };
 
-} // namespace finstack
+} // namespace firefin

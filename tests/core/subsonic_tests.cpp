@@ -6,16 +6,16 @@
 
 #include "doctest.h"
 #include "fake_server.hpp"
-#include "finstack/connector.hpp"
-#include "finstack/core.hpp"
+#include "firefin/connector.hpp"
+#include "firefin/core.hpp"
 #include "../../core/src/md5.hpp"
 
-using finstack::Json;
+using firefin::Json;
 
 namespace {
 
 /** A Navidrome with 3 artists, 5 albums of 50 songs (250 songs: more than one page), and one playlist. */
-struct FakeNavidrome : finstack::HttpTransport {
+struct FakeNavidrome : firefin::HttpTransport {
     std::string base = "http://192.168.1.30:4533";
     std::string user = "andy";
     std::string password = "s3cret";
@@ -24,7 +24,7 @@ struct FakeNavidrome : finstack::HttpTransport {
     std::vector<std::string> methods;
     std::mutex mutex;
 
-    static std::string q(const std::string& url, const std::string& key) { return fstest::queryValue(url, key); }
+    static std::string q(const std::string& url, const std::string& key) { return fftest::queryValue(url, key); }
 
     static Json ok(Json body) {
         body["status"] = "ok";
@@ -56,15 +56,15 @@ struct FakeNavidrome : finstack::HttpTransport {
                 {"genre", a % 2 ? "Rock" : "Jazz"}, {"created", "2025-01-0" + std::to_string(a) + "T00:00:00Z"}};
     }
 
-    finstack::HttpResponse send(const finstack::HttpRequest& r) override {
+    firefin::HttpResponse send(const firefin::HttpRequest& r) override {
         std::lock_guard<std::mutex> lock(mutex);
-        finstack::HttpResponse out;
+        firefin::HttpResponse out;
         out.status = 200;
         const auto reply = [&](const Json& j) {
             out.body = j.dump();
             return out;
         };
-        if (!fstest::startsWith(r.url, base + "/rest/")) {
+        if (!fftest::startsWith(r.url, base + "/rest/")) {
             out.status = 404;
             return out;
         }
@@ -73,7 +73,7 @@ struct FakeNavidrome : finstack::HttpTransport {
         methods.push_back(method);
         if (method == "ping" && q(r.url, "u").empty()) return reply(failed(10, "Required parameter is missing"));
         // Every other answer needs the right salted token.
-        if (q(r.url, "u") != user || q(r.url, "t") != finstack::md5Hex(password + q(r.url, "s")))
+        if (q(r.url, "u") != user || q(r.url, "t") != firefin::md5Hex(password + q(r.url, "s")))
             return reply(failed(40, "Wrong username or password"));
         if (q(r.url, "f") != "json") return reply(failed(0, "json only here"));
         if (method == "ping") return reply(ok(Json::object()));
@@ -100,7 +100,7 @@ struct FakeNavidrome : finstack::HttpTransport {
         }
         if (method == "getSong") {
             const std::string id = q(r.url, "id");
-            if (!fstest::startsWith(id, "s-")) return reply(failed(70, "Song not found"));
+            if (!fftest::startsWith(id, "s-")) return reply(failed(70, "Song not found"));
             const int a = std::stoi(id.substr(2, id.find('-', 2) - 2)), t = std::stoi(id.substr(id.find('-', 2) + 1));
             return reply(ok({{"song", song(a, t)}}));
         }
@@ -142,18 +142,18 @@ struct FakeNavidrome : finstack::HttpTransport {
 
 struct NavidromeFixture {
     FakeNavidrome server;
-    std::unique_ptr<finstack::Core> core;
+    std::unique_ptr<firefin::Core> core;
     std::string accountId;
 
     NavidromeFixture() {
-        finstack::CoreConfig c;
+        firefin::CoreConfig c;
         c.dataDir = ":memory:";
         c.platform = "test";
         c.deviceName = "Test phone";
         c.audioOutput = "null";
         c.retryDelayMs = 1;
-        core = std::make_unique<finstack::Core>(c);
-        core->setHttp(std::make_unique<fstest::Forward>(server));
+        core = std::make_unique<firefin::Core>(c);
+        core->setHttp(std::make_unique<fftest::Forward>(server));
     }
     Json ok(const std::string& method, const Json& params = Json::object()) {
         Json r = core->call(method, params);
@@ -180,10 +180,10 @@ struct NavidromeFixture {
 } // namespace
 
 TEST_CASE("md5 gives the RFC 1321 answers") {
-    CHECK(finstack::md5Hex("") == "d41d8cd98f00b204e9800998ecf8427e");
-    CHECK(finstack::md5Hex("abc") == "900150983cd24fb0d6963f7d28e17f72");
-    CHECK(finstack::md5Hex("The quick brown fox jumps over the lazy dog") == "9e107d9d372bb6826bd81d3542a419d6");
-    CHECK(finstack::md5Hex(std::string(100, 'a')) == "36a92cc94a9e0fa21f625f8bfb007adf");
+    CHECK(firefin::md5Hex("") == "d41d8cd98f00b204e9800998ecf8427e");
+    CHECK(firefin::md5Hex("abc") == "900150983cd24fb0d6963f7d28e17f72");
+    CHECK(firefin::md5Hex("The quick brown fox jumps over the lazy dog") == "9e107d9d372bb6826bd81d3542a419d6");
+    CHECK(firefin::md5Hex(std::string(100, 'a')) == "36a92cc94a9e0fa21f625f8bfb007adf");
 }
 
 TEST_CASE("Navidrome: found, signed in with a salted token, and its music copied") {
@@ -243,13 +243,13 @@ TEST_CASE("Navidrome: favourites, playlists and streaming") {
     CHECK(f.ok("music.playlist.remove", f.with({{"id", "p1"}, {"entryIds", {"0"}}}))["songs"][0]["id"] == "s-2-2");
 
     // The stream address carries the sign-in itself, for a player that can't add headers.
-    auto connector = finstack::makeSubsonicConnector(f.server, finstack::ClientIdentity{});
-    finstack::ServerInfo server = connector->probe(f.server.base);
-    finstack::Session session{server, "andy", "s3cret"};
-    finstack::PlaybackRequest req;
+    auto connector = firefin::makeSubsonicConnector(f.server, firefin::ClientIdentity{});
+    firefin::ServerInfo server = connector->probe(f.server.base);
+    firefin::Session session{server, "andy", "s3cret"};
+    firefin::PlaybackRequest req;
     req.itemId = "s-1-3";
     req.video = false;
-    finstack::PlaybackInfo info = connector->playbackInfo(session, req);
+    firefin::PlaybackInfo info = connector->playbackInfo(session, req);
     CHECK(info.url.find("/rest/stream.view?") != std::string::npos);
     CHECK(info.url.find("id=s-1-3") != std::string::npos);
     CHECK(info.url.find("u=andy") != std::string::npos);
@@ -257,8 +257,8 @@ TEST_CASE("Navidrome: favourites, playlists and streaming") {
     CHECK(info.runtimeMs == 200000);
 
     // A play counts past half the song; a skip doesn't.
-    finstack::PlaybackReport stop;
-    stop.event = finstack::PlaybackReport::Event::Stop;
+    firefin::PlaybackReport stop;
+    stop.event = firefin::PlaybackReport::Event::Stop;
     stop.itemId = "s-1-3";
     stop.positionMs = 20000;
     f.server.methods.clear();

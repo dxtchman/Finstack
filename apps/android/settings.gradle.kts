@@ -18,5 +18,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Finstack"
+rootProject.name = "Firefin"
 include(":app")

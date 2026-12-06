@@ -1,14 +1,40 @@
 #!/usr/bin/env bash
-# Installs Finstack Sidecar for this user: the program, its service, and (with --models) the voice model.
+# Installs Firefin Sidecar for this user: the program, its service, and (with --models) the voice model.
 #   sidecar/install/install.sh [--models]
-# Build first: cmake -S . -B build-sidecar -DFINSTACK_BUILD_SIDECAR=ON -DFINSTACK_ONNXRUNTIME_ROOT=<onnxruntime dir>
-#              cmake --build build-sidecar --target finstack-sidecar
+# Build first: cmake -S . -B build-sidecar -DFIREFIN_BUILD_SIDECAR=ON -DFIREFIN_ONNXRUNTIME_ROOT=<onnxruntime dir>
+#              cmake --build build-sidecar --target firefin-sidecar
+# (ONNX Runtime from where it is at build time: the installed program also finds it in the data folder.)
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
-data="${XDG_DATA_HOME:-$HOME/.local/share}/finstack-sidecar"
-config="${XDG_CONFIG_HOME:-$HOME/.config}/finstack-sidecar/config.json"
-install -Dm755 "$here/build-sidecar/sidecar/finstack-sidecar" "$HOME/.local/bin/finstack-sidecar"
-install -Dm644 "$here/sidecar/install/finstack-sidecar.service" "$HOME/.config/systemd/user/finstack-sidecar.service"
+data="${XDG_DATA_HOME:-$HOME/.local/share}/firefin-sidecar"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/firefin-sidecar/config.json"
+units="$HOME/.config/systemd/user"
+bin="$here/build-sidecar/sidecar/firefin-sidecar"
+if [[ ! -x "$bin" ]]; then
+    echo "$bin isn't there: build it first (see the top of this file)." >&2
+    exit 1
+fi
+
+# Before the rename to Firefin the Sidecar was finstack-sidecar. Its service is stopped and switched off, and its
+# folders (the models, the voices, the sound map, the settings) move to the new names, once; the new service then
+# runs if the old one did.
+switch_on=0
+if [[ -f "$units/finstack-sidecar.service" ]]; then
+    if systemctl --user is-enabled --quiet finstack-sidecar || systemctl --user is-active --quiet finstack-sidecar; then
+        switch_on=1
+    fi
+    systemctl --user disable --now finstack-sidecar 2>/dev/null || true
+fi
+old_data="${XDG_DATA_HOME:-$HOME/.local/share}/finstack-sidecar"
+old_config="${XDG_CONFIG_HOME:-$HOME/.config}/finstack-sidecar"
+if [[ -d "$old_data" && ! -e "$data" ]]; then mv "$old_data" "$data"; fi
+if [[ -d "$old_config" && ! -e "$(dirname "$config")" ]]; then mv "$old_config" "$(dirname "$config")"; fi
+# Settings that named the old folders name the new ones.
+if [[ -f "$config" ]]; then sed -i 's#/finstack-sidecar\([/"]\)#/firefin-sidecar\1#g' "$config"; fi
+
+install -Dm755 "$bin" "$HOME/.local/bin/firefin-sidecar"
+install -Dm644 "$here/sidecar/install/firefin-sidecar.service" "$units/firefin-sidecar.service"
+rm -f "$units/finstack-sidecar.service" "$HOME/.local/bin/finstack-sidecar"
 install -Dm644 "$here/sidecar/chatterbox/worker.py" "$data/chatterbox/worker.py"
 mkdir -p "$data/models" "$data/cache" "$data/sound" "$data/voices"
 
@@ -23,7 +49,7 @@ if [[ -d "$old/voices" ]]; then
     cp -pn "$old"/conds/*.pt "$data/chatterbox/conds/" 2>/dev/null || true
     cp -pn "$old"/miopen/* "$data/chatterbox/miopen/" 2>/dev/null || true
 fi
-model="$(ls -d "$old"/hf/hub/models--ResembleAI--chatterbox-turbo/snapshots/*/ 2>/dev/null | head -1)"
+model="$(ls -d "$old"/hf/hub/models--ResembleAI--chatterbox-turbo/snapshots/*/ 2>/dev/null | head -1 || true)"
 if [[ -x "$old/venv/bin/python" && -n "$model" ]]; then
     # The card's override, as the old companion's service had it (RDNA2 cards other than the 6800/6900 need one).
     gfx="$(grep -ho 'HSA_OVERRIDE_GFX_VERSION=[0-9.]*' "$HOME/.config/systemd/user/jellywave-voice.service" 2>/dev/null | head -1 | cut -d= -f2 || true)"
@@ -60,7 +86,12 @@ if [[ "${1:-}" == "--models" ]]; then
     rm -rf "$data/onnxruntime"
     mv "$tmp"/onnxruntime-linux-x64-glibc2_17-MinSizeRel-1.31.0 "$data/onnxruntime"
     rm -rf "$tmp"
-    echo "Now build with -DFINSTACK_ONNXRUNTIME_ROOT=$data/onnxruntime and run this again without --models."
+    echo "Now build with -DFIREFIN_ONNXRUNTIME_ROOT=$data/onnxruntime and run this again without --models."
 fi
 systemctl --user daemon-reload
-echo "Installed. Start it with: systemctl --user enable --now finstack-sidecar"
+if [[ "$switch_on" == 1 ]]; then
+    systemctl --user enable --now firefin-sidecar
+    echo "Installed, and started in place of finstack-sidecar."
+else
+    echo "Installed. Start it with: systemctl --user enable --now firefin-sidecar"
+fi

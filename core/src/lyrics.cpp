@@ -7,11 +7,11 @@
 #include <cmath>
 #include <regex>
 
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
-#include "finstack/url.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
+#include "firefin/url.hpp"
 
-namespace finstack::lyrics {
+namespace firefin::lyrics {
 namespace {
 
 const std::regex& lineTag() {
@@ -284,7 +284,7 @@ std::string fromLrclib(HttpTransport& http, const std::string& title, const std:
     const auto get = [&](const std::string& path) -> std::optional<Json> {
         HttpRequest req;
         req.url = "https://lrclib.net/api" + path;
-        req.headers = {{"Accept", "application/json"}, {"User-Agent", "Finstack (https://github.com/dxtchman/finstack)"}};
+        req.headers = {{"Accept", "application/json"}, {"User-Agent", "Firefin (https://github.com/dxtchman/Firefin)"}};
         req.timeoutMs = 10000;
         HttpResponse r = http.send(req);
         if (r.status == 404) return std::nullopt;
@@ -342,4 +342,4 @@ std::string fromLrclib(HttpTransport& http, const std::string& title, const std:
     return plain;
 }
 
-} // namespace finstack::lyrics
+} // namespace firefin::lyrics

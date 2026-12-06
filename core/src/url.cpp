@@ -1,10 +1,10 @@
-#include "finstack/url.hpp"
+#include "firefin/url.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 std::string lower(std::string s) {
@@ -171,4 +171,4 @@ std::vector<std::string> candidateServerUrls(const std::string& typed) {
     return out;
 }
 
-} // namespace finstack
+} // namespace firefin

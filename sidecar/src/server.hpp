@@ -9,7 +9,7 @@ namespace sidecar {
 struct Config {
     std::string host = "127.0.0.1";
     int port = 8097;
-    std::string dataDir;        // caches, the sound map (default ~/.local/share/finstack-sidecar)
+    std::string dataDir;        // caches, the sound map (default ~/.local/share/firefin-sidecar)
     std::string voiceModelDir;  // Kokoro's files (default <dataDir>/models/kokoro)
     std::string soundDir;       // where vectors.bin is (default <dataDir>/sound)
     std::string writerServer;   // a llama.cpp llama-server binary for the DJ's lines ("" = the phone's own lines)

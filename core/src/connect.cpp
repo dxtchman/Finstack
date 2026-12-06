@@ -9,12 +9,12 @@
 #include <initializer_list>
 #include <set>
 
-#include "finstack/core.hpp"
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
-#include "finstack/music.hpp"
+#include "firefin/core.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
+#include "firefin/music.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 const char* kTag = "connect";
@@ -622,4 +622,4 @@ void Connect::setSessionsFeed(Line& line, bool on) {
     if (on) line.sessionsAskedAt = std::chrono::steady_clock::now();
 }
 
-} // namespace finstack
+} // namespace firefin

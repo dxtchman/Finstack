@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Firefin
+GenericName=Media Player
+Comment=Films, shows and music from Jellyfin, Plex and Emby
+Exec=firefin
+Icon=firefin
+Terminal=false
+Categories=AudioVideo;Audio;Video;Player;
+StartupWMClass=Firefin

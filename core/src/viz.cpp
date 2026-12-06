@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace finstack::viz {
+namespace firefin::viz {
 
 namespace {
 
@@ -49,4 +49,4 @@ std::vector<double> shape(const std::vector<double>& wave) {
     return out;
 }
 
-} // namespace finstack::viz
+} // namespace firefin::viz

@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <utility>
 
-namespace finstack::prompt_mix {
+namespace firefin::prompt_mix {
 namespace {
 
 using sonic::containsWords;
@@ -982,4 +982,4 @@ std::string title(const std::string& text) {
     return isBlank(t) ? "My mix" : t;
 }
 
-} // namespace finstack::prompt_mix
+} // namespace firefin::prompt_mix

@@ -7,10 +7,10 @@
 
 #include "doctest.h"
 #include "fake_server.hpp"
-#include "finstack/connector.hpp"
-#include "finstack/core.hpp"
+#include "firefin/connector.hpp"
+#include "firefin/core.hpp"
 
-using finstack::Json;
+using firefin::Json;
 
 namespace {
 
@@ -19,7 +19,7 @@ constexpr const char* kServerToken = "server-token";
 constexpr const char* kMachine = "abc123machine";
 
 /** plex.tv and one server: a film library (2 films), a show library, and music (2 artists, 3 albums, 60 tracks). */
-struct FakePlex : finstack::HttpTransport {
+struct FakePlex : firefin::HttpTransport {
     std::string base = "http://192.168.1.40:32400";
     bool linked = false;
     std::map<std::string, int> ratings;
@@ -30,12 +30,12 @@ struct FakePlex : finstack::HttpTransport {
     std::mutex mutex;
 
     static std::string q(const std::string& url, const std::string& key) {
-        std::string v = fstest::queryValue(url, key);
+        std::string v = fftest::queryValue(url, key);
         for (const auto& [from, to] : {std::pair<std::string, std::string>{"%2F", "/"}, {"%3A", ":"}, {"%2C", ","}})
             for (size_t at; (at = v.find(from)) != std::string::npos;) v.replace(at, from.size(), to);
         return v;
     }
-    static std::string header(const finstack::HttpRequest& r, const std::string& name) {
+    static std::string header(const firefin::HttpRequest& r, const std::string& name) {
         for (const auto& [k, v] : r.headers)
             if (k == name) return v;
         return {};
@@ -71,9 +71,9 @@ struct FakePlex : finstack::HttpTransport {
         return mc({{"size", items.size()}, {"totalSize", all.size()}, {"offset", start}, {"Metadata", items}});
     }
 
-    finstack::HttpResponse send(const finstack::HttpRequest& r) override {
+    firefin::HttpResponse send(const firefin::HttpRequest& r) override {
         std::lock_guard<std::mutex> lock(mutex);
-        finstack::HttpResponse out;
+        firefin::HttpResponse out;
         out.status = 200;
         const auto reply = [&](const Json& j) {
             out.body = j.dump();
@@ -84,7 +84,7 @@ struct FakePlex : finstack::HttpTransport {
             return out;
         };
         // ---- plex.tv
-        if (fstest::startsWith(r.url, "https://plex.tv/")) {
+        if (fftest::startsWith(r.url, "https://plex.tv/")) {
             if (header(r, "X-Plex-Client-Identifier").empty()) return status(400);
             const std::string path = r.url.substr(16, r.url.find('?', 16) == std::string::npos ? std::string::npos : r.url.find('?', 16) - 16);
             if (path == "api/v2/pins" && r.method == "POST") return reply({{"id", 4242}, {"code", "WXYZ"}});
@@ -97,7 +97,7 @@ struct FakePlex : finstack::HttpTransport {
             return status(404);
         }
         // ---- the server
-        if (!fstest::startsWith(r.url, base)) return status(404);
+        if (!fftest::startsWith(r.url, base)) return status(404);
         const std::string rest = r.url.substr(base.size());
         const std::string path = rest.substr(0, rest.find('?'));
         paths.push_back(r.method + " " + path);
@@ -136,9 +136,9 @@ struct FakePlex : finstack::HttpTransport {
                     }
             return reply(page(all, rest));
         }
-        if (fstest::startsWith(path, "/library/metadata/")) {
+        if (fftest::startsWith(path, "/library/metadata/")) {
             const std::string id = path.substr(18);
-            if (fstest::startsWith(id, "t-")) {
+            if (fftest::startsWith(id, "t-")) {
                 const int a = std::stoi(id.substr(2, id.find('-', 2) - 2)), t = std::stoi(id.substr(id.find('-', 2) + 1));
                 return reply(mc({{"Metadata", Json::array({track(a, t)})}}));
             }
@@ -162,7 +162,7 @@ struct FakePlex : finstack::HttpTransport {
             playlists[id] = {uri.substr(uri.rfind('/') + 1)};
             return reply(mc({{"Metadata", Json::array({{{"ratingKey", id}, {"title", q(r.url, "title")}}})}}));
         }
-        if (fstest::startsWith(path, "/playlists/")) {
+        if (fftest::startsWith(path, "/playlists/")) {
             const std::string tail = path.substr(11);
             const std::string id = tail.substr(0, tail.find('/'));
             auto& items = playlists[id];
@@ -192,17 +192,17 @@ struct FakePlex : finstack::HttpTransport {
 
 struct PlexFixture {
     FakePlex server;
-    std::unique_ptr<finstack::Core> core;
+    std::unique_ptr<firefin::Core> core;
     std::string accountId;
     PlexFixture() {
-        finstack::CoreConfig c;
+        firefin::CoreConfig c;
         c.dataDir = ":memory:";
         c.platform = "test";
         c.deviceName = "Test phone";
         c.audioOutput = "null";
         c.retryDelayMs = 1;
-        core = std::make_unique<finstack::Core>(c);
-        core->setHttp(std::make_unique<fstest::Forward>(server));
+        core = std::make_unique<firefin::Core>(c);
+        core->setHttp(std::make_unique<fftest::Forward>(server));
     }
     Json ok(const std::string& method, const Json& params = Json::object()) {
         Json r = core->call(method, params);
@@ -306,13 +306,13 @@ TEST_CASE("Plex: ratings as favourites, playlists and streaming") {
     CHECK(made["songs"].size() == 1);
     CHECK(f.ok("music.playlist.add", f.with({{"id", made["playlist"]["id"]}, {"ids", {"t-3-4"}}}))["songs"].size() == 2);
 
-    auto connector = finstack::makePlexConnector(f.server, finstack::ClientIdentity{});
-    finstack::ServerInfo server = connector->probe(f.server.base);
-    finstack::Session session{server, "77", kServerToken};
-    finstack::PlaybackRequest req;
+    auto connector = firefin::makePlexConnector(f.server, firefin::ClientIdentity{});
+    firefin::ServerInfo server = connector->probe(f.server.base);
+    firefin::Session session{server, "77", kServerToken};
+    firefin::PlaybackRequest req;
     req.itemId = "t-1-2";
     req.video = false;
-    finstack::PlaybackInfo info = connector->playbackInfo(session, req);
+    firefin::PlaybackInfo info = connector->playbackInfo(session, req);
     CHECK(info.url == f.server.base + "/library/parts/t-1-2/file.flac?X-Plex-Token=server-token");
     CHECK(info.container == "flac");
     CHECK(info.runtimeMs == 180000);

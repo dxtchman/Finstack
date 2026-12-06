@@ -8,12 +8,12 @@
 #include <optional>
 #include <set>
 
-#include "finstack/core.hpp"
-#include "finstack/error.hpp"
-#include "finstack/log.hpp"
+#include "firefin/core.hpp"
+#include "firefin/error.hpp"
+#include "firefin/log.hpp"
 #include "params.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 using namespace params;
@@ -561,4 +561,4 @@ void Core::registerMediaCommands() {
     };
 }
 
-} // namespace finstack
+} // namespace firefin

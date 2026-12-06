@@ -1,6 +1,6 @@
 # Apple apps
 
-Native SwiftUI apps over the C++ core, which they call through its C interface (`core/include/finstack/finstack.h`):
+Native SwiftUI apps over the C++ core, which they call through its C interface (`core/include/firefin/firefin.h`):
 server requests go through URLSession and sign-in tokens live in the Keychain.
 
 - **Mac** (`mac/`): built now. See [mac/README.md](mac/README.md).

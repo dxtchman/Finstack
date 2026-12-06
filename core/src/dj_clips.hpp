@@ -7,7 +7,7 @@
 #include <memory>
 #include <string>
 
-namespace finstack {
+namespace firefin {
 
 class DjClips {
 public:
@@ -28,4 +28,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace finstack
+} // namespace firefin

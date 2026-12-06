@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
 
-// Songs saved on this computer, from folders you pick: Finstack reads only those folders, nothing else here.
+// Songs saved on this computer, from folders you pick: Firefin reads only those folders, nothing else here.
 ListView {
     id: lv
     property string query: ""
@@ -65,7 +65,7 @@ ListView {
                 }
                 Text {
                     width: parent.width
-                    text: "Play the songs saved on this computer alongside your server's. Finstack reads only the folders you pick, nothing else here."
+                    text: "Play the songs saved on this computer alongside your server's. Firefin reads only the folders you pick, nothing else here."
                     color: Theme.dim
                     font.pixelSize: Theme.bodySmall
                     wrapMode: Text.WordWrap

@@ -1,0 +1,4 @@
+module CFirefin [system] {
+    header "@CMAKE_SOURCE_DIR@/core/include/firefin/firefin.h"
+    export *
+}

@@ -9,14 +9,14 @@
 #include <climits>
 #include <cstdio>
 
-#include "finstack/connector.hpp"
-#include "finstack/error.hpp"
-#include "finstack/json.hpp"
-#include "finstack/log.hpp"
-#include "finstack/url.hpp"
+#include "firefin/connector.hpp"
+#include "firefin/error.hpp"
+#include "firefin/json.hpp"
+#include "firefin/log.hpp"
+#include "firefin/url.hpp"
 #include "md5.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 constexpr const char* kApiVersion = "1.16.1";
@@ -381,7 +381,7 @@ public:
 private:
     // u, t, s, v, c and f: what every request carries.
     std::string authParams(const Session& session) const {
-        const std::string salt = md5Hex("finstack:" + session.userId + "@" + session.server.url).substr(0, 12);
+        const std::string salt = md5Hex("firefin:" + session.userId + "@" + session.server.url).substr(0, 12);
         return "u=" + urlEncode(session.userId) + "&t=" + md5Hex(session.token + salt) + "&s=" + salt + "&v=" +
                kApiVersion + "&c=" + urlEncode(id_.clientName) + "&f=json";
     }
@@ -539,4 +539,4 @@ std::unique_ptr<Connector> makeSubsonicConnector(HttpTransport& http, ClientIden
     return std::make_unique<SubsonicConnector>(http, std::move(identity));
 }
 
-} // namespace finstack
+} // namespace firefin

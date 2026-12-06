@@ -13,7 +13,7 @@
 
 #include "genre_families.hpp"
 
-namespace finstack::stats {
+namespace firefin::stats {
 namespace {
 
 const char* kWeekShort[] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
@@ -213,10 +213,10 @@ Json compute(const mixes::Inputs& in, const std::string& period, long long nowSe
         return Json{{"id", k}, {"name", t.name}, {"artist", t.sub}, {"image", ""}, {"plays", t.plays}, {"minutes", minutesOf(t.ms)}};
     });
     out["topGenres"] = ranked(genres, 8, [&](const std::string& k, const Tally& t) {
-        const auto* f = finstack::genres::family(k);
+        const auto* f = firefin::genres::family(k);
         Json j{{"id", k}, {"name", f ? f->name : k}, {"plays", t.plays}, {"minutes", minutesOf(t.ms)},
                {"share", totalMs > 0 ? t.ms / totalMs : 0.0}};
-        if (f) j["c1"] = finstack::genres::colour(f->c1), j["c2"] = finstack::genres::colour(f->c2);
+        if (f) j["c1"] = firefin::genres::colour(f->c1), j["c2"] = firefin::genres::colour(f->c2);
         return j;
     });
 
@@ -342,4 +342,4 @@ Json compute(const mixes::Inputs& in, const std::string& period, long long nowSe
     return out;
 }
 
-} // namespace finstack::stats
+} // namespace firefin::stats

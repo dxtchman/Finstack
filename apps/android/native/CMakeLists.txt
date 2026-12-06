@@ -1,19 +1,19 @@
-# libfinstack.so: the Finstack core for the Android app, reached from Kotlin through JNI
-# (app/src/main/java/com/andy/finstack/core/FinstackNative.kt loads it with System.loadLibrary("finstack")).
+# libfirefin.so: the Firefin core for the Android app, reached from Kotlin through JNI
+# (app/src/main/java/com/andy/firefin/core/FirefinNative.kt loads it with System.loadLibrary("firefin")).
 #
 # The top-level CMakeLists adds this folder when building for Android. Only the JNI entry points are exported:
 # the core, SQLite, the Sonica engine and the C++ runtime stay inside the library.
 
-add_library(finstack SHARED jni/finstack_jni.cpp)
-target_link_libraries(finstack PRIVATE finstack::core log)
-set_target_properties(finstack PROPERTIES
-    OUTPUT_NAME finstack
+add_library(firefin SHARED jni/firefin_jni.cpp)
+target_link_libraries(firefin PRIVATE firefin::core log)
+set_target_properties(firefin PROPERTIES
+    OUTPUT_NAME firefin
     C_VISIBILITY_PRESET hidden
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
     LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/jni/exports.map")
-target_compile_options(finstack PRIVATE -Wall -Wextra -Wshadow -Wno-unused-parameter -ffunction-sections -fdata-sections)
-target_link_options(finstack PRIVATE
+target_compile_options(firefin PRIVATE -Wall -Wextra -Wshadow -Wno-unused-parameter -ffunction-sections -fdata-sections)
+target_link_options(firefin PRIVATE
     # Exports: the JNI functions only, and nothing from the static libraries linked in.
     "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/jni/exports.map"
     "LINKER:--exclude-libs,ALL"

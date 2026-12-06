@@ -1,4 +1,4 @@
-# Finstack Sidecar
+# Firefin Sidecar
 
 The program that runs on a PC next to your server and does the heavy work the phone can't: the DJ's voices and
 lines, the sound map behind Sonic radio, Sonic Adventure and playlists from a sentence, and later karaoke stems,
@@ -17,7 +17,7 @@ lyric timing and credits. The first Sidecar is a Linux PC (Andy's). It replaces 
 - **Sounds good.** Natural voices, evenly loud, no clicks between sentences.
 - **Others can run it.** Models download on first run with checksums; no accounts, nothing leaves the machine.
 - **The same API.** It answers at the same addresses as the old companion (`<server>/jellywave/voice/...` through the
-  same tunnel), so Finstack works the moment it's switched over.
+  same tunnel), so Firefin works the moment it's switched over.
 
 ## What it does
 
@@ -59,17 +59,17 @@ lyric timing and credits. The first Sidecar is a Linux PC (Andy's). It replaces 
 | `POST /sound/index` | new | maps new songs now (it also runs every night at `index-at`) |
 | `POST /karaoke/stems` `{item, soon}`, `GET /karaoke/file/<id>.ogg` | yes | same replies and the same 4-channel Ogg Opus files (the old stems folder is used as it is), byte ranges for seeking |
 | `GET /karaoke/status` | yes | what it's working on |
-| `/taste/*`, `/lyrics/*`, `/credits/*`, `/karaoke/lyrics` | no | Sonica-only: the Finstack phone doesn't use them |
+| `/taste/*`, `/lyrics/*`, `/credits/*`, `/karaoke/lyrics` | no | Sonica-only: the Firefin phone doesn't use them |
 
 The old companion's `/docs` and `/openapi.json` pages aren't kept, and every address checks the Jellyfin sign-in
 itself as well as the proxy doing so.
 
 ## Running it
 
-- `finstack-sidecar` with its data in `~/.local/share/finstack-sidecar` (models, caches, the sound map) and its
-  settings in `~/.config/finstack-sidecar/config.json`.
+- `firefin-sidecar` with its data in `~/.local/share/firefin-sidecar` (models, caches, the sound map) and its
+  settings in `~/.config/firefin-sidecar/config.json`.
 - Listens on 127.0.0.1:8097, the old companion's port: switching over is stopping `jellywave-voice` and starting
-  `finstack-sidecar`. Switching back is the reverse, until Sidecar does everything.
+  `firefin-sidecar`. Switching back is the reverse, until Sidecar does everything.
 - A small status page at `http://127.0.0.1:8097/` shows what's loaded and what it's doing.
 
 ## Order of work
@@ -79,21 +79,27 @@ itself as well as the proxy doing so.
    old voices on the same lines.
 3. DJ lines: llama.cpp, `/dj/write` with the old rules.
 4. The sound map: the CLAP2 text half on ONNX, `/sound/*`; then the nightly pass for new songs.
-5. Taste sync. Switch Andy's PC over; Finstack uses it for the DJ, Sonic radio, Sonic Adventure and playlists from a
+5. Taste sync. Switch Andy's PC over; Firefin uses it for the DJ, Sonic radio, Sonic Adventure and playlists from a
    sentence.
 6. Karaoke stems and lyric timing; then the old companion and Sonicwave are retired.
 
 ## Installing
 
 `sidecar/install/install.sh` puts the program in `~/.local/bin`, the service in `~/.config/systemd/user`, and with
-`--models` fetches Kokoro (kokoro-int8-multi-lang-v1_0 from k2-fsa/sherpa-onnx, 132 MB, only the English files kept) and ONNX Runtime 1.31 (from csukuangfj/onnxruntime-libs, 8 MB; microsoft/onnxruntime's GitHub page is gone) into `~/.local/share/finstack-sidecar/models/kokoro`. The service keeps the
+`--models` fetches Kokoro (kokoro-int8-multi-lang-v1_0 from k2-fsa/sherpa-onnx, 132 MB, only the English files kept) and ONNX Runtime 1.31 (from csukuangfj/onnxruntime-libs, 8 MB; microsoft/onnxruntime's GitHub page is gone) into `~/.local/share/firefin-sidecar/models/kokoro`. The service keeps the
 Sidecar under 2.5 GB of memory; the voice model unloads after ten quiet minutes and the line writer after eight.
 
 It also sets up the natural voices from what the old companion left (nothing is downloaded): `worker.py` into
-`~/.local/share/finstack-sidecar/chatterbox/`, the narrators' clips into `voices/` (dates kept, so each voice's saved
+`~/.local/share/firefin-sidecar/chatterbox/`, the narrators' clips into `voices/` (dates kept, so each voice's saved
 conditionals in `chatterbox/conds/` are used as they are), the graphics card's tuned kernels into
 `chatterbox/miopen/`, and `chatterbox-python`, `chatterbox-model` and `chatterbox-env` (the card's
 `HSA_OVERRIDE_GFX_VERSION`, from the old service) into the settings.
+
+From before the rename, a PC with `finstack-sidecar` is switched over by the same script: it stops and switches off
+`finstack-sidecar.service`, moves `~/.local/share/finstack-sidecar` and `~/.config/finstack-sidecar` to the
+`firefin-sidecar` names (and the settings' paths with them), removes the old program and service, and starts
+`firefin-sidecar` if the old one was on. Build first with `-DFIREFIN_ONNXRUNTIME_ROOT` where ONNX Runtime is at the
+time (the old folder): the installed program also looks for it in the new one.
 
 ## The natural voices
 
@@ -104,7 +110,7 @@ ROCm), talks to one request at a time, and stops after ten quiet minutes, so not
 Sidecar does everything around it in C++: the cache, long lines in pieces, trimming and joining, the loudness, the
 previews, the fallback.
 
-- **Voices.** One per clip in `~/.local/share/finstack-sidecar/voices/` (`Emma.wav` is "emma"; 5–20 s of one person
+- **Voices.** One per clip in `~/.local/share/firefin-sidecar/voices/` (`Emma.wav` is "emma"; 5–20 s of one person
   talking; a new clip is a new voice, no restart): the old companion's ten, cloned from LibriVox narrators (Heart:
   Kara Shallenberg, Bella: Elizabeth Klett, Nicole: Kristin Hughes, Michael: Mark F. Smith, Adam: Bob Neufeld,
   Puck: Phil Chenevert, Emma: Ruth Golding, Lily: Cori Samuel, George: David Clarke, Lewis: Peter Yearsley), and the
@@ -174,7 +180,7 @@ against the service's 4 GB memory limit and pushed the Sidecar into swap, and lo
 ## The models (made once from the old companion's)
 
 `sidecar/tools/export_models.py`, run with the old companion's Python environment, turns its models into ONNX files
-in `~/.local/share/finstack-sidecar/models/`:
+in `~/.local/share/firefin-sidecar/models/`:
 
 - `clap2/text.onnx`, `clap2/audio.onnx`, `clap2/r50k_base.tiktoken`: CLAP2's two halves. The Sidecar has its own
   byte-pair tokenizer and the same log-mel front end (periodic Hann 1024, hop 320, HTK mel 128 bins 50–16000 Hz, dB)
@@ -188,21 +194,21 @@ song vectors, patches, one separated chunk); `sidecar-check --library <models> <
 
 ## Replacing the old companion
 
-The Sidecar runs as `finstack-sidecar.service` on 127.0.0.1:8097, where the old `jellywave-voice.service` was (the
+The Sidecar runs as `firefin-sidecar.service` on 127.0.0.1:8097, where the old `jellywave-voice.service` was (the
 tunnel and the server's `/jellywave/voice/` path stay as they are). Its settings are in
-`~/.config/finstack-sidecar/config.json`: `writer` and `writer-model` (llama-server and its GGUF), `karaoke` (the
+`~/.config/firefin-sidecar/config.json`: `writer` and `writer-model` (llama-server and its GGUF), `karaoke` (the
 stems folder), `jellyfin-db`, `media-from` / `media-to` (Jellyfin's paths and where they are on this PC),
 `index-at`, and for the natural voices `chatterbox-python`, `chatterbox-model`, `chatterbox-voices` (default
-`~/.local/share/finstack-sidecar/voices`), `chatterbox-env` and `chatterbox-port` (8099). The sound map's files were
+`~/.local/share/firefin-sidecar/voices`), `chatterbox-env` and `chatterbox-port` (8099). The sound map's files were
 copied from the old companion; its nightly `jellywave-sound.timer` is off because the Sidecar maps new songs itself.
 
 Kokoro only (no graphics card): take `chatterbox-python` out of the settings and restart the service
-(`systemctl --user restart finstack-sidecar`); the voice list is Kokoro's again and the phone drops the lines it kept.
+(`systemctl --user restart firefin-sidecar`); the voice list is Kokoro's again and the phone drops the lines it kept.
 
 Back to the old companion:
 
 ```
-systemctl --user disable --now finstack-sidecar.service
+systemctl --user disable --now firefin-sidecar.service
 systemctl --user enable --now jellywave-voice.service jellywave-sound.timer
 ```
 

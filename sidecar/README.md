@@ -1,4 +1,4 @@
-# Finstack Sidecar
+# Firefin Sidecar
 
 The desktop companion for Windows, Mac and Linux (Phase 3 onwards): music analysis, mood mixes and DJ voices, generated subtitles and intro/credits detection, smart search and recommendations across every server, and photo search.
 

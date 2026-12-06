@@ -4,7 +4,7 @@
 #include <cctype>
 #include <regex>
 
-namespace finstack::autoeq {
+namespace firefin::autoeq {
 namespace {
 
 std::vector<std::string> words(const std::string& s) {
@@ -159,4 +159,4 @@ std::optional<sonica::AutoEqProfile> profileFrom(const Json& j) {
     return p;
 }
 
-} // namespace finstack::autoeq
+} // namespace firefin::autoeq

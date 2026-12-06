@@ -2,19 +2,19 @@
 #include <doctest.h>
 
 #include "fake_server.hpp"
-#include "finstack/core.hpp"
+#include "firefin/core.hpp"
 
-using namespace finstack;
+using namespace firefin;
 
 namespace {
 
-constexpr const char* kMovies = fstest::FakeJellyfin::kMoviesLibrary;
-constexpr const char* kShows = fstest::FakeJellyfin::kShowsLibrary;
+constexpr const char* kMovies = fftest::FakeJellyfin::kMoviesLibrary;
+constexpr const char* kShows = fftest::FakeJellyfin::kShowsLibrary;
 constexpr const char* kAlien = "0a1b2c3d4e5f60718293a4b5c6d7e8f1";
 constexpr const char* kBreakingBad = "5e000000000000000000000000000001";
 
 struct Fixture {
-    fstest::FakeJellyfin server;
+    fftest::FakeJellyfin server;
     std::unique_ptr<Core> core;
     std::string accountId;
 
@@ -24,7 +24,7 @@ struct Fixture {
         c.platform = "test";
         c.deviceName = "Test phone";
         core = std::make_unique<Core>(c);
-        core->setHttp(std::make_unique<fstest::Forward>(server));
+        core->setHttp(std::make_unique<fftest::Forward>(server));
         if (signIn) {
             Json found = ok("server.discover", {{"address", "192.168.1.20"}});
             accountId = ok("auth.signIn", {{"server", found}, {"username", "andy"}, {"password", "hunter2"}})["id"];
@@ -184,7 +184,7 @@ TEST_CASE("a library page: what it holds, how it's sorted and filtered") {
     CHECK(has(url, "sortOrder=Ascending"));
     CHECK(has(url, "startIndex=40"));
     CHECK(has(url, "limit=2"));
-    CHECK(has(url, "userId=" + std::string(fstest::FakeJellyfin::kUserId)));
+    CHECK(has(url, "userId=" + std::string(fftest::FakeJellyfin::kUserId)));
 
     // A shows library lists shows.
     f.ok("items.list", f.with({{"parentId", kShows}}));
@@ -363,7 +363,7 @@ TEST_CASE("watched and favourite marks") {
 TEST_CASE("a Jellyfin 10.8 server: the older addresses are used") {
     Fixture f;
     f.server.legacy = true;
-    const std::string users = "/Users/" + std::string(fstest::FakeJellyfin::kUserId);
+    const std::string users = "/Users/" + std::string(fftest::FakeJellyfin::kUserId);
 
     Json home = f.ok("home.rows");
     CHECK(home["errors"].empty());

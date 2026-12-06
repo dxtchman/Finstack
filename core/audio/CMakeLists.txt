@@ -37,8 +37,8 @@ if(SONICA_BUILD_TOOLS)
     add_subdirectory(tools/sonica-play)
 endif()
 
-# Sonica's own Android library and web build only when Sonica C++ is built on its own. Inside Finstack the
-# engine is linked into libfinstack instead.
+# Sonica's own Android library and web build only when Sonica C++ is built on its own. Inside Firefin the
+# engine is linked into libfirefin instead.
 if(PROJECT_IS_TOP_LEVEL)
     if(ANDROID)
         add_subdirectory(apps/android)

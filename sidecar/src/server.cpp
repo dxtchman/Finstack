@@ -242,7 +242,7 @@ private:
         "That was MGMT. This next one's from 2011 and you've somehow never played it. Midnight City, by M83.";
 
     static std::string systemPrompt(int maxChars) {
-        return "You are the radio DJ of Finstack, hosting one listener's personal music stream: warm, quick, a little playful, "
+        return "You are the radio DJ of Firefin, hosting one listener's personal music stream: warm, quick, a little playful, "
                "never cheesy or over the top. Write exactly what the DJ says out loud next.\n"
                "Rules:\n"
                "- Use ONLY the facts given. Never invent facts, numbers, dates, places, awards, stories or opinions about the artist.\n"
@@ -432,9 +432,9 @@ int serve(const Config& cfg) {
 
     httplib::Server http;
     http.Get("/", [&](const httplib::Request&, httplib::Response& res) {
-        std::string html = "<!doctype html><meta charset=utf-8><title>Finstack Sidecar</title>"
+        std::string html = "<!doctype html><meta charset=utf-8><title>Firefin Sidecar</title>"
                            "<body style='font-family:sans-serif;background:#0b0d14;color:#eee;padding:24px'>"
-                           "<h1>Finstack Sidecar</h1><p>Voices: ";
+                           "<h1>Firefin Sidecar</h1><p>Voices: ";
         if (natural.configured())
             html += std::string("Chatterbox on the graphics card, ") +
                     (natural.loaded() ? "loaded" : natural.loading() ? "loading" : "ready") +
@@ -733,7 +733,7 @@ int serve(const Config& cfg) {
             for (int i = 0; i < 60 && running; i++) std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     });
-    std::cerr << "Finstack Sidecar on http://" << cfg.host << ":" << cfg.port << " (" << threads << " threads)\n";
+    std::cerr << "Firefin Sidecar on http://" << cfg.host << ":" << cfg.port << " (" << threads << " threads)\n";
     const bool ok = http.listen(cfg.host, cfg.port);
     running = false;
     natural.close();

@@ -10,9 +10,9 @@
 #include <thread>
 
 #include "fake_server.hpp"
-#include "finstack/core.hpp"
+#include "firefin/core.hpp"
 
-using namespace finstack;
+using namespace firefin;
 
 namespace {
 
@@ -40,11 +40,11 @@ std::string isoAgo(int seconds) {
     return buf;
 }
 
-// The PC: Finstack, playing the third of four songs, two seconds in at its last report four seconds ago.
+// The PC: Firefin, playing the third of four songs, two seconds in at its last report four seconds ago.
 Json pcSession() {
     return Json{{"Id", "sess-pc"},
-                {"UserId", fstest::FakeJellyfin::kUserId},
-                {"Client", "Finstack"},
+                {"UserId", fftest::FakeJellyfin::kUserId},
+                {"Client", "Firefin"},
                 {"DeviceName", "Andy's PC"},
                 {"DeviceId", "dev-pc"},
                 {"ApplicationVersion", "0.1.60"},
@@ -68,30 +68,30 @@ Json pcSession() {
 Json sessionsWith(const std::string& selfDeviceId) {
     Json list = Json::array({pcSession()});
     // This app itself: left out.
-    list.push_back(Json{{"Id", "sess-me"}, {"UserId", fstest::FakeJellyfin::kUserId}, {"Client", "Finstack"},
+    list.push_back(Json{{"Id", "sess-me"}, {"UserId", fftest::FakeJellyfin::kUserId}, {"Client", "Firefin"},
                         {"DeviceName", "Test phone"}, {"DeviceId", selfDeviceId}, {"SupportsRemoteControl", true}});
     // Someone else's: left out.
     list.push_back(Json{{"Id", "sess-other"}, {"UserId", "someone-else"}, {"Client", "Jellyfin Web"},
                         {"DeviceName", "Firefox"}, {"DeviceId", "dev-ff"}, {"SupportsRemoteControl", true},
                         {"NowPlayingItem", {{"Id", "song-0201"}, {"Name", "Song 02-01"}, {"Type", "Audio"}}}});
     // An app that plays nothing and takes no commands: left out.
-    list.push_back(Json{{"Id", "sess-idle"}, {"UserId", fstest::FakeJellyfin::kUserId}, {"Client", "Sonicwave"},
+    list.push_back(Json{{"Id", "sess-idle"}, {"UserId", fftest::FakeJellyfin::kUserId}, {"Client", "Sonicwave"},
                         {"DeviceName", "Pixel 9"}, {"DeviceId", "dev-sw-idle"}, {"SupportsRemoteControl", false}});
     // Sonicwave playing: listed, but it can't be controlled.
-    list.push_back(Json{{"Id", "sess-sw"}, {"UserId", fstest::FakeJellyfin::kUserId}, {"Client", "Sonicwave"},
+    list.push_back(Json{{"Id", "sess-sw"}, {"UserId", fftest::FakeJellyfin::kUserId}, {"Client", "Sonicwave"},
                         {"DeviceName", "Galaxy S25"}, {"DeviceId", "dev-sw"}, {"SupportsRemoteControl", false},
                         {"PlayState", {{"PositionTicks", 10000000}, {"IsPaused", true}}},
                         {"NowPlayingItem", {{"Id", "song-0301"}, {"Name", "Song 03-01"}, {"Type", "Audio"},
                                             {"MediaType", "Audio"}, {"RunTimeTicks", 2400000000LL}}}});
     // A TV doing nothing, ready to be sent something.
-    list.push_back(Json{{"Id", "sess-tv"}, {"UserId", fstest::FakeJellyfin::kUserId}, {"Client", "Jellyfin Android TV"},
+    list.push_back(Json{{"Id", "sess-tv"}, {"UserId", fftest::FakeJellyfin::kUserId}, {"Client", "Jellyfin Android TV"},
                         {"DeviceName", "Living room"}, {"DeviceId", "dev-tv"}, {"SupportsRemoteControl", true},
                         {"PlayableMediaTypes", {"Audio", "Video"}}});
     return list;
 }
 
 struct ConnectFixture {
-    fstest::FakeJellyfin server;
+    fftest::FakeJellyfin server;
     std::unique_ptr<Core> core;
     std::string accountId;
     std::string deviceId;
@@ -106,7 +106,7 @@ struct ConnectFixture {
         c.audioOutput = "null";
         c.retryDelayMs = 1;
         core = std::make_unique<Core>(c);
-        core->setHttp(std::make_unique<fstest::Forward>(server));
+        core->setHttp(std::make_unique<fftest::Forward>(server));
         core->setEventSink([this](const std::string& type, const std::string& json) {
             std::lock_guard<std::mutex> g(eventsMutex);
             events.emplace_back(type, Json::parse(json));
@@ -180,7 +180,7 @@ TEST_CASE("connect: the other devices, with what they're playing, this one first
     REQUIRE(pc);
     CHECK((*pc)["id"] == "sess-pc");
     CHECK((*pc)["accountId"] == f.accountId);
-    CHECK((*pc)["client"] == "Finstack");
+    CHECK((*pc)["client"] == "Firefin");
     CHECK((*pc)["kind"] == "computer");
     CHECK((*pc)["canControl"] == true);
     CHECK((*pc)["canPlay"] == true);
@@ -446,7 +446,7 @@ TEST_CASE("connect: other devices control this one through the server's socket")
     CHECK(f.countPath("/Sessions/Capabilities/Full") == 1);
     {
         std::lock_guard<std::mutex> lock(sockets->mutex);
-        CHECK(sockets->urls[0] == std::string("ws://192.168.1.20:8096/socket?api_key=") + fstest::FakeJellyfin::kToken +
+        CHECK(sockets->urls[0] == std::string("ws://192.168.1.20:8096/socket?api_key=") + fftest::FakeJellyfin::kToken +
                                       "&deviceId=" + f.deviceId);
         bool signed_ = false;
         for (const auto& [k, v] : sockets->headers) signed_ = signed_ || (k == "Authorization" && v.find("Token=") != std::string::npos);

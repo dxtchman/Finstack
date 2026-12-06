@@ -1,5 +1,5 @@
 // Seekable reads over the host's (or the built-in) ranged GETs, and the built-in transport.
-#include "finstack/stream.hpp"
+#include "firefin/stream.hpp"
 
 #include <cerrno>
 #include <cstdio>
@@ -7,9 +7,9 @@
 #include <vector>
 #include <chrono>
 
-#include "finstack/log.hpp"
+#include "firefin/log.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 const char* kTag = "stream";
@@ -398,11 +398,11 @@ StreamOpen openFile(const std::string& url, long long offset) {
 }
 
 } // namespace
-} // namespace finstack
+} // namespace firefin
 
 // ---------------------------------------------------------------- HTTP, on desktops
 
-#ifdef FINSTACK_HAS_HTTPLIB
+#ifdef FIREFIN_HAS_HTTPLIB
 
 #ifndef CPPHTTPLIB_OPENSSL_SUPPORT
 #define CPPHTTPLIB_OPENSSL_SUPPORT
@@ -413,9 +413,9 @@ StreamOpen openFile(const std::string& url, long long offset) {
 #include <thread>
 
 #include "ca_bundle.hpp"
-#include "finstack/url.hpp"
+#include "firefin/url.hpp"
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 // cpp-httplib pushes the body through a callback; this turns that into blocking reads. A worker thread runs
@@ -520,17 +520,17 @@ private:
 };
 
 } // namespace
-} // namespace finstack
+} // namespace firefin
 #endif
 
-namespace finstack {
+namespace firefin {
 namespace {
 
 class BuiltinStreamTransport : public StreamTransport {
 public:
     StreamOpen open(const std::string& url, const Headers& headers, long long offset, int timeoutMs) override {
         if (url.rfind("file://", 0) == 0) return openFile(url, offset);
-#ifdef FINSTACK_HAS_HTTPLIB
+#ifdef FIREFIN_HAS_HTTPLIB
         auto source = std::make_unique<HttplibSource>();
         StreamOpen o = source->start(url, headers, timeoutMs);
         if (o.status != 0) o.source = std::move(source);
@@ -547,4 +547,4 @@ public:
 
 std::unique_ptr<StreamTransport> makeBuiltinStreamTransport() { return std::make_unique<BuiltinStreamTransport>(); }
 
-} // namespace finstack
+} // namespace firefin

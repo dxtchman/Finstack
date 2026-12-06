@@ -5,19 +5,24 @@ plugins {
 }
 
 // The players' libraries: FFmpeg and libmpv for arm64, as core/video/cmake/build-libmpv.sh installs them (CI builds
-// them and sets FINSTACK_MEDIA_ROOT; or pass -Pfinstack.mediaRoot=<dir>). Without them the app builds without
+// them and sets FIREFIN_MEDIA_ROOT; or pass -Pfirefin.mediaRoot=<dir>). Without them the app builds without
 // its music and video players.
-val mediaRoot: String? = (findProperty("finstack.mediaRoot") as String?) ?: System.getenv("FINSTACK_MEDIA_ROOT")
+val mediaRoot: String? = (findProperty("firefin.mediaRoot") as String?) ?: System.getenv("FIREFIN_MEDIA_ROOT")
 val mediaJniLibs = layout.buildDirectory.dir("media-jni-libs")
 
+// The release key: CI decodes it from the repository's secrets to a file outside the checkout and hands over its path
+// and passwords in FIREFIN_KEYSTORE_FILE, FIREFIN_KEYSTORE_PASSWORD, FIREFIN_KEY_ALIAS and FIREFIN_KEY_PASSWORD.
+// Without them (forks, pull requests, a build on your own computer) the release APK is signed with the debug key.
+val releaseKeyStore: File? = System.getenv("FIREFIN_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.isFile }
+
 android {
-    namespace = "com.andy.finstack"
+    namespace = "com.andy.firefin"
     compileSdk = 35
     // The NDK CI installs; r28 builds 16 KB page-aligned libraries (Android 15+ phones need them).
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.andy.finstack"
+        applicationId = "com.andy.firefin"
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
@@ -29,19 +34,19 @@ android {
         }
 
         // The C++ core: the repository's top-level CMakeLists builds core/, core/audio/ and
-        // apps/android/native/ (libfinstack.so) when it sees the Android toolchain.
+        // apps/android/native/ (libfirefin.so) when it sees the Android toolchain.
         externalNativeBuild {
             cmake {
                 arguments += listOf(
                     "-DANDROID_STL=c++_static",
-                    "-DFINSTACK_BUILD_TESTS=OFF",
-                    "-DFINSTACK_BUILD_TOOLS=OFF",
-                    "-DFINSTACK_BUILD_AUDIO_TESTS=OFF",
+                    "-DFIREFIN_BUILD_TESTS=OFF",
+                    "-DFIREFIN_BUILD_TOOLS=OFF",
+                    "-DFIREFIN_BUILD_AUDIO_TESTS=OFF",
                 )
                 if (mediaRoot != null) {
-                    arguments += listOf("-DFINSTACK_WITH_MEDIA=ON", "-DFINSTACK_MEDIA_ROOT=$mediaRoot")
+                    arguments += listOf("-DFIREFIN_WITH_MEDIA=ON", "-DFIREFIN_MEDIA_ROOT=$mediaRoot")
                 }
-                targets += "finstack"
+                targets += "firefin"
             }
         }
     }
@@ -52,7 +57,7 @@ android {
         }
     }
 
-    // A fixed key, so each new build installs as an update instead of needing an uninstall.
+    // Fixed keys, so each new build installs as an update instead of needing an uninstall.
     signingConfigs {
         getByName("debug") {
             storeFile = rootProject.file("keystore/debug.keystore")
@@ -60,15 +65,24 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        if (releaseKeyStore != null) {
+            create("release") {
+                storeFile = releaseKeyStore
+                storeType = "PKCS12"
+                storePassword = System.getenv("FIREFIN_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FIREFIN_KEY_ALIAS")
+                keyPassword = System.getenv("FIREFIN_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("debug")
         }
-        // The APK you install: same key (so it updates in place), unused code removed.
+        // The APK you install: the release key when CI has it (so it updates in place), unused code removed.
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -82,7 +96,7 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    // libfinstack.so needs the players' libraries beside it in the APK.
+    // libfirefin.so needs the players' libraries beside it in the APK.
     sourceSets["main"].jniLibs.srcDir(mediaJniLibs)
 
     packaging {

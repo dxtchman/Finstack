@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds libmpv, the video player of Finstack's Android app, with everything it needs, as shared libraries the
-# app's libfinstack.so links against. All of it LGPL: FFmpeg without --enable-gpl/--enable-nonfree, mpv with
+# Builds libmpv, the video player of Firefin's Android app, with everything it needs, as shared libraries the
+# app's libfirefin.so links against. All of it LGPL: FFmpeg without --enable-gpl/--enable-nonfree, mpv with
 # -Dgpl=false. Every source is a release tag cloned from GitHub. Runs on Linux; needs git, meson, ninja,
 # pkg-config and python3 (and nasm on x86-64).
 #
@@ -26,7 +26,7 @@
 # FreeType, FriBidi, HarfBuzz, libass and libplacebo are linked into libmpv.so (static, their symbols hidden: it
 # exports only mpv_*), and so is the C++ runtime HarfBuzz and libplacebo need: no libc++_shared.so to ship.
 #
-# JOBS: parallel jobs (default 2). LIBMPV_WORK: the work folder (default $TMPDIR/finstack-libmpv-<platform>);
+# JOBS: parallel jobs (default 2). LIBMPV_WORK: the work folder (default $TMPDIR/firefin-libmpv-<platform>);
 # sources stay there between runs, everything is rebuilt each time.
 set -euo pipefail
 
@@ -43,7 +43,7 @@ prefix="$(mkdir -p "${2:?install dir}" && cd "$2" && pwd)"
 jobs="${JOBS:-2}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 build_ffmpeg="$here/../../audio/cmake/ffmpeg/build-ffmpeg.sh"
-work="${LIBMPV_WORK:-${TMPDIR:-/tmp}/finstack-libmpv-$platform}"
+work="${LIBMPV_WORK:-${TMPDIR:-/tmp}/firefin-libmpv-$platform}"
 src="$work/src"
 builds="$work/build"
 # The static libraries go here, not into <install dir>: only what the app needs ends up there.

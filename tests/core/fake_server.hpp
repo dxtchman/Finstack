@@ -11,13 +11,13 @@
 #include <string>
 #include <vector>
 
-#include "finstack/http.hpp"
-#include "finstack/json.hpp"
+#include "firefin/http.hpp"
+#include "firefin/json.hpp"
 
-namespace fstest {
+namespace fftest {
 
 inline std::string fixture(const std::string& name) {
-    std::ifstream in(std::string(FINSTACK_FIXTURES) + "/" + name, std::ios::binary);
+    std::ifstream in(std::string(FIREFIN_FIXTURES) + "/" + name, std::ios::binary);
     std::stringstream ss;
     ss << in.rdbuf();
     return ss.str();
@@ -42,7 +42,7 @@ inline std::string queryValue(const std::string& url, const std::string& key) {
     return {};
 }
 
-struct FakeJellyfin : finstack::HttpTransport {
+struct FakeJellyfin : firefin::HttpTransport {
     static constexpr const char* kToken = "6c2f1d7e9b8a4c3d2e1f0a9b8c7d6e5f";
     static constexpr const char* kUserId = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
     static constexpr const char* kMoviesLibrary = "f137a2dd21bbc1b99aa5c0f6bf02a805";
@@ -77,7 +77,7 @@ struct FakeJellyfin : finstack::HttpTransport {
         {"pl-calm", {"Calm", {"e4:song-0303"}}}};
     int nextEntry = 10;
     bool analyzer = false;             // the server offers the music analyzer's results at /jellywave/
-    finstack::Json analysisSongs;      // the analyzer's songs (id → [bpm, energy, beat ms, first beat ms, wave]) when set
+    firefin::Json analysisSongs;      // the analyzer's songs (id → [bpm, energy, beat ms, first beat ms, wave]) when set
     int spoken = 0;                    // lines the PC voice was asked to make
     std::string lastSpoken;            // the last line's text
     bool sidecar = false;              // the PC is Sidecar: its picker lines come in /voices
@@ -86,17 +86,17 @@ struct FakeJellyfin : finstack::HttpTransport {
     int stemsAsked = 0;                // Sing mode's PC vocals asked for
     int lrclibAsks = 0;                // requests that reached LRCLIB
     int musicbrainzAsks = 0;           // artist lookups on MusicBrainz
-    finstack::Json displayPrefs = {{"Id", "jellywave"}, {"CustomPrefs", finstack::Json::object()}};
-    finstack::Json sessions = finstack::Json::array();  // GET /Sessions: the apps signed in to the server
+    firefin::Json displayPrefs = {{"Id", "jellywave"}, {"CustomPrefs", firefin::Json::object()}};
+    firefin::Json sessions = firefin::Json::array();  // GET /Sessions: the apps signed in to the server
     int capabilities = 0;              // times an app said what it can do
     std::vector<std::string> sessionCommands;  // commands sent to other devices (path and query)
-    std::vector<finstack::HttpRequest> seen;
+    std::vector<firefin::HttpRequest> seen;
     std::mutex mutex;
 
-    finstack::HttpResponse send(const finstack::HttpRequest& r) override {
+    firefin::HttpResponse send(const firefin::HttpRequest& r) override {
         std::lock_guard<std::mutex> lock(mutex);
         seen.push_back(r);
-        finstack::HttpResponse out;
+        firefin::HttpResponse out;
         // ---- the radio directory: one plain station, one HLS-only
         if (startsWith(r.url, "https://all.api.radio-browser.info/json/stations/")) {
             return reply(200, R"([{"stationuuid":"u1","name":"Jazz FM","url":"http://jazz/stream","url_resolved":"http://jazz/stream.mp3",)"
@@ -118,14 +118,14 @@ struct FakeJellyfin : finstack::HttpTransport {
         if (startsWith(r.url, "https://musicbrainz.org/ws/2/artist/")) {
             musicbrainzAsks++;
             if (r.url.find("Artist%203") != std::string::npos)
-                return reply(200, finstack::Json{{"artists", {{{"name", "Artist 3"}, {"score", 100},
+                return reply(200, firefin::Json{{"artists", {{{"name", "Artist 3"}, {"score", 100},
                     {"tags", {{{"name", "hip hop"}, {"count", 10}}, {{"name", "rock"}, {"count", 1}}, {{"name", "seen live"}, {"count", 4}}}}}}}}.dump());
-            return reply(200, finstack::Json{{"artists", finstack::Json::array()}}.dump());
+            return reply(200, firefin::Json{{"artists", firefin::Json::array()}}.dump());
         }
         if (startsWith(r.url, "https://lrclib.net/api/")) {
             lrclibAsks++;
             if (r.url.find("track_name=Song%2001-02") != std::string::npos && startsWith(r.url, "https://lrclib.net/api/get"))
-                return reply(200, finstack::Json{{"trackName", "Song 01-02"}, {"artistName", "Artist 1"},
+                return reply(200, firefin::Json{{"trackName", "Song 01-02"}, {"artistName", "Artist 1"},
                                                  {"syncedLyrics", "[00:01.00]From LRCLIB\n[00:02.50]Second line"}}.dump());
             if (startsWith(r.url, "https://lrclib.net/api/search")) return reply(200, "[]");
             return reply(404, "");
@@ -178,16 +178,16 @@ struct FakeJellyfin : finstack::HttpTransport {
             if (!analyzer) return reply(404, "");
             for (const auto& [k, v] : r.headers)
                 if (k == "If-None-Match" && v == "\"v1\"") return reply(304, "");
-            finstack::HttpResponse a = reply(200, finstack::Json{{"version", 1}, {"waves", "waves-0123456789abcdef.bin"}, {"bars", 140},
+            firefin::HttpResponse a = reply(200, firefin::Json{{"version", 1}, {"waves", "waves-0123456789abcdef.bin"}, {"bars", 140},
                 {"songs", analysisSongs.is_object() ? analysisSongs
-                                                    : finstack::Json{{"song-0101", {120, 0.5, 500, 10, 0}}, {"song-0102", {90, 0.3, 666, 20, 1}}}}}.dump());
+                                                    : firefin::Json{{"song-0101", {120, 0.5, 500, 10, 0}}, {"song-0102", {90, 0.3, 666, 20, 1}}}}}.dump());
             a.headers.emplace_back("ETag", "\"v1\"");
             return a;
         }
         // The PC companion's DJ voices.
         if (path == "/jellywave/voice/voices") {
             if (!analyzer) return reply(404, "");
-            finstack::Json j{{"voices", {{{"id", "ava"}, {"name", "Ava"}, {"v", 3}}}}};
+            firefin::Json j{{"voices", {{{"id", "ava"}, {"name", "Ava"}, {"v", 3}}}}};
             if (sidecar) j["samples"] = {{"normal", "Hi there, {N} here. Ready when you are."}, {"hype", "{N}! Let's go!"}};
             return reply(200, j.dump());
         }
@@ -199,18 +199,18 @@ struct FakeJellyfin : finstack::HttpTransport {
         if (path == "/jellywave/voice/karaoke/stems" && m == "POST") {
             if (!analyzer) return reply(404, "");
             const bool first = r.body.find("song-0101") != std::string::npos && stemsAsked++ == 0;
-            if (first) return reply(200, finstack::Json{{"state", "working"}, {"progress", 0.4}}.dump());
+            if (first) return reply(200, firefin::Json{{"state", "working"}, {"progress", 0.4}}.dump());
             const std::string id = r.body.find("song-0101") != std::string::npos ? "song-0101" : "other";
-            return reply(200, finstack::Json{{"state", "done"}, {"file", "file/" + id + ".wav"}}.dump());
+            return reply(200, firefin::Json{{"state", "done"}, {"file", "file/" + id + ".wav"}}.dump());
         }
         if (path == "/jellywave/voice/speak" && m == "POST") {
             if (!analyzer) return reply(404, "");
             spoken++;
-            lastSpoken = finstack::Json::parse(r.body).value("text", std::string());
+            lastSpoken = firefin::Json::parse(r.body).value("text", std::string());
             std::string wav = "RIFF";
             wav += std::string("\x24\x00\x00\x00", 4) + "WAVEfmt " + std::string("\x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00", 20);
             wav += "data" + std::string("\x04\x00\x00\x00\x00\x00\x00\x00", 8);
-            finstack::HttpResponse a = reply(200, wav);
+            firefin::HttpResponse a = reply(200, wav);
             if (voiceFallback) a.headers.emplace_back("X-Voice-Fallback", "kokoro");
             return a;
         }
@@ -219,14 +219,14 @@ struct FakeJellyfin : finstack::HttpTransport {
             for (const auto& [k, v] : r.headers)
                 if (k == "Range") range = v;
             if (range != "bytes=140-279") return reply(200, std::string(280, 'x'));
-            finstack::HttpResponse w = reply(206, std::string(140, static_cast<char>(255)));
+            firefin::HttpResponse w = reply(206, std::string(140, static_cast<char>(255)));
             return w;
         }
         if (startsWith(path, "/Audio/") && path.size() > 14 && path.substr(path.size() - 7) == "/Lyrics") {
             if (path != "/Audio/song-0101/Lyrics") return reply(404, "");
-            return reply(200, finstack::Json{{"Lyrics", finstack::Json::array({
+            return reply(200, firefin::Json{{"Lyrics", firefin::Json::array({
                 {{"Text", "Hello there"}, {"Start", 10000000}},
-                {{"Text", "General Kenobi"}, {"Start", 35000000}, {"Cues", finstack::Json::array({{{"Position", 8}, {"Start", 36000000}}})}}})}}.dump());
+                {{"Text", "General Kenobi"}, {"Start", 35000000}, {"Cues", firefin::Json::array({{{"Position", 8}, {"Start", 36000000}}})}}})}}.dump());
         }
         if (path == "/Sessions/Logout") return reply(204, "");
         if (startsWith(path, "/Sessions/Playing")) return reply(204, "");
@@ -256,13 +256,13 @@ struct FakeJellyfin : finstack::HttpTransport {
         }
         if (path == "/Artists/AlbumArtists") return reply(200, musicPage(full, "MusicArtist").dump());
         if (path == "/Playlists" && m == "POST") {
-            const auto body = finstack::Json::parse(r.body);
+            const auto body = firefin::Json::parse(r.body);
             const std::string id = "pl-" + std::to_string(nextEntry++);
             std::vector<std::string> entries;
-            for (const auto& s : body.value("Ids", finstack::Json::array()))
+            for (const auto& s : body.value("Ids", firefin::Json::array()))
                 entries.push_back("e" + std::to_string(nextEntry++) + ":" + s.get<std::string>());
             playlists[id] = {body.value("Name", std::string()), entries};
-            return reply(200, finstack::Json{{"Id", id}}.dump());
+            return reply(200, firefin::Json{{"Id", id}}.dump());
         }
         if (startsWith(path, "/Playlists/") && path.size() > 6 && path.substr(path.size() - 6) == "/Items") {
             const std::string id = path.substr(11, path.size() - 17);
@@ -288,34 +288,34 @@ struct FakeJellyfin : finstack::HttpTransport {
                 entries = kept;
                 return reply(204, "");
             }
-            finstack::Json items = finstack::Json::array();
+            firefin::Json items = firefin::Json::array();
             for (const auto& e : entries) {
                 const std::string song = e.substr(e.find(':') + 1);
-                finstack::Json j = songJson(std::stoi(song.substr(5, 2)), std::stoi(song.substr(7, 2)));
+                firefin::Json j = songJson(std::stoi(song.substr(5, 2)), std::stoi(song.substr(7, 2)));
                 j["PlaylistItemId"] = e.substr(0, e.find(':'));
                 items.push_back(j);
             }
-            return reply(200, finstack::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
+            return reply(200, firefin::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
         }
         if (startsWith(path, "/Items/pl-") && m == "DELETE") {
             playlists.erase(path.substr(7));
             return reply(204, "");
         }
         if (path == "/Items" && queryValue(full, "includeItemTypes") == "Playlist") {
-            finstack::Json items = finstack::Json::array();
+            firefin::Json items = firefin::Json::array();
             for (const auto& [id, p] : playlists)
                 items.push_back({{"Id", id}, {"Name", p.first}, {"Type", "Playlist"}, {"IsFolder", true},
                                  {"SortName", p.first}, {"ChildCount", p.second.size()}, {"MediaType", "Audio"}});
-            return reply(200, finstack::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
+            return reply(200, firefin::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
         }
         if (path == "/Items" && queryValue(full, "parentId") == kMusicLibrary &&
             queryValue(full, "recursive") == "false") {
             // The music library's top folder: one folder per artist.
-            finstack::Json items = finstack::Json::array();
+            firefin::Json items = firefin::Json::array();
             for (int a = 1; a <= kArtists; a++)
                 items.push_back({{"Id", "folder-" + std::to_string(a)}, {"Name", "Artist " + std::to_string(a)},
                                  {"Type", "Folder"}, {"IsFolder", true}});
-            return reply(200, finstack::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
+            return reply(200, firefin::Json{{"Items", items}, {"TotalRecordCount", items.size()}}.dump());
         }
         if (path == "/Items") {
             const std::string types = queryValue(full, "includeItemTypes");
@@ -327,7 +327,7 @@ struct FakeJellyfin : finstack::HttpTransport {
         // The user's display preferences, where the picks and each device's taste are kept.
         if (startsWith(path, "/DisplayPreferences/")) {
             if (m == "POST") {
-                displayPrefs = finstack::Json::parse(r.body);
+                displayPrefs = firefin::Json::parse(r.body);
                 return reply(204, "");
             }
             return reply(200, displayPrefs.dump());
@@ -371,12 +371,12 @@ struct FakeJellyfin : finstack::HttpTransport {
     }
 
     // Emby's own header name counts too (both servers read it the same way).
-    static std::string authorization(const finstack::HttpRequest& r) {
+    static std::string authorization(const firefin::HttpRequest& r) {
         for (const auto& [k, v] : r.headers)
             if (k == "Authorization" || k == "X-Emby-Authorization") return v;
         return {};
     }
-    static std::string authToken(const finstack::HttpRequest& r) {
+    static std::string authToken(const firefin::HttpRequest& r) {
         const std::string a = authorization(r);
         const auto at = a.find("Token=\"");
         if (at == std::string::npos) return {};
@@ -392,7 +392,7 @@ struct FakeJellyfin : finstack::HttpTransport {
     }
 
     // The last request whose path starts with pathPrefix.
-    finstack::HttpRequest last(const std::string& pathPrefix) {
+    firefin::HttpRequest last(const std::string& pathPrefix) {
         std::lock_guard<std::mutex> lock(mutex);
         for (auto it = seen.rbegin(); it != seen.rend(); ++it)
             if (startsWith(it->url, base + pathPrefix)) return *it;
@@ -406,26 +406,26 @@ struct FakeJellyfin : finstack::HttpTransport {
     static int artistOf(int k) { return (k - 1) % kArtists + 1; }
 
     // Every third album is Rock and Indie; the rest are Jazz.
-    static finstack::Json genresOf(int k) {
-        return k % 3 == 0 ? finstack::Json::array({"Rock", "Indie"}) : finstack::Json::array({"Jazz"});
+    static firefin::Json genresOf(int k) {
+        return k % 3 == 0 ? firefin::Json::array({"Rock", "Indie"}) : firefin::Json::array({"Jazz"});
     }
-    finstack::Json artistJson(int a) const {
+    firefin::Json artistJson(int a) const {
         return {{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}, {"Type", "MusicArtist"},
                 {"SortName", "artist " + std::to_string(a)}, {"UserData", {{"IsFavorite", a == 2}}}};
     }
-    finstack::Json albumJson(int k) const {
+    firefin::Json albumJson(int k) const {
         const int a = artistOf(k);
         return {{"Id", albumId(k)}, {"Name", "Album " + two(k)}, {"Type", "MusicAlbum"}, {"IsFolder", true},
                 {"SortName", "album " + two(k)}, {"ProductionYear", 1990 + k},
                 {"DateCreated", "2024-01-" + two(k % 28 + 1) + "T10:00:00.0000000Z"},
                 {"AlbumArtist", "Artist " + std::to_string(a)},
-                {"AlbumArtists", finstack::Json::array({{{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}}})},
+                {"AlbumArtists", firefin::Json::array({{{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}}})},
                 {"ImageTags", {{"Primary", "tag" + two(k)}}}, {"UserData", {{"IsFavorite", k == 3}}},
                 {"Genres", genresOf(k)}};
     }
-    finstack::Json songJson(int k, int t) const {
+    firefin::Json songJson(int k, int t) const {
         const int a = artistOf(k);
-        finstack::Json artists = finstack::Json::array({{{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}}});
+        firefin::Json artists = firefin::Json::array({{{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}}});
         if (t == 5) {
             const int b = a % kArtists + 1;
             artists.push_back({{"Id", artistId(b)}, {"Name", "Artist " + std::to_string(b)}});
@@ -436,7 +436,7 @@ struct FakeJellyfin : finstack::HttpTransport {
                 {"MediaType", "Audio"}, {"SortName", "0001 - 00" + two(t) + " - song " + two(k) + two(t)}, {"AlbumId", albumId(k)},
                 {"Album", "Album " + two(k)}, {"AlbumArtist", "Artist " + std::to_string(a)},
                 {"AlbumPrimaryImageTag", "tag" + two(k)}, {"ArtistItems", artists},
-                {"AlbumArtists", finstack::Json::array({{{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}}})},
+                {"AlbumArtists", firefin::Json::array({{{"Id", artistId(a)}, {"Name", "Artist " + std::to_string(a)}}})},
                 {"IndexNumber", t <= 11 ? t : t - 11}, {"ParentIndexNumber", t <= 11 ? 1 : 2},
                 {"RunTimeTicks", songTicks}, {"NormalizationGain", -4.5},
                 {"DateCreated", "2024-02-01T10:00:00.0000000Z"}, {"Genres", genresOf(k)},
@@ -445,8 +445,8 @@ struct FakeJellyfin : finstack::HttpTransport {
     }
 
     // A page of artists, albums or songs, as /Artists/AlbumArtists and /Items answer.
-    finstack::Json musicPage(const std::string& full, const std::string& types) const {
-        std::vector<finstack::Json> all;
+    firefin::Json musicPage(const std::string& full, const std::string& types) const {
+        std::vector<firefin::Json> all;
         const std::string parent = queryValue(full, "parentId");
         std::string ids = queryValue(full, "ids");
         for (size_t at; (at = ids.find("%2C")) != std::string::npos;) ids.replace(at, 3, ",");
@@ -466,7 +466,7 @@ struct FakeJellyfin : finstack::HttpTransport {
         }
         const bool onlyChanged = !queryValue(full, "minDateLastSaved").empty();
         const bool onlyUserChanged = !queryValue(full, "minDateLastSavedForUser").empty();
-        std::vector<finstack::Json> kept;
+        std::vector<firefin::Json> kept;
         for (auto& j : all) {
             const std::string id = j["Id"];
             if (removed.count(id)) continue;
@@ -478,7 +478,7 @@ struct FakeJellyfin : finstack::HttpTransport {
         const std::string si = queryValue(full, "startIndex"), li = queryValue(full, "limit");
         const size_t start = si.empty() ? 0 : std::stoul(si);
         const size_t limit = li.empty() ? all.size() : std::stoul(li);
-        finstack::Json items = finstack::Json::array();
+        firefin::Json items = firefin::Json::array();
         for (size_t i = start; i < all.size() && i < start + limit; i++) items.push_back(all[i]);
         return {{"Items", items}, {"TotalRecordCount", all.size()}, {"StartIndex", start}};
     }
@@ -488,8 +488,8 @@ struct FakeJellyfin : finstack::HttpTransport {
     // special) and clip-ep2 are a show's episodes, in that order.
     static constexpr int64_t kClipTicks = 41280000;
 
-    finstack::Json clipItem(const std::string& id) const {
-        using finstack::Json;
+    firefin::Json clipItem(const std::string& id) const {
+        using firefin::Json;
         Json j{{"Id", id},
                {"Name", "Clip " + id},
                {"Type", id == "clip-1" ? "Movie" : "Episode"},
@@ -507,14 +507,14 @@ struct FakeJellyfin : finstack::HttpTransport {
         return j;
     }
 
-    finstack::Json clipEpisodes() const {
-        finstack::Json items = finstack::Json::array();
+    firefin::Json clipEpisodes() const {
+        firefin::Json items = firefin::Json::array();
         for (const char* id : {"clip-ep1", "clip-sp1", "clip-ep2"}) items.push_back(clipItem(id));
-        return finstack::Json{{"Items", items}, {"TotalRecordCount", items.size()}};
+        return firefin::Json{{"Items", items}, {"TotalRecordCount", items.size()}};
     }
 
-    finstack::Json clipPlaybackInfo(const std::string& id) const {
-        using finstack::Json;
+    firefin::Json clipPlaybackInfo(const std::string& id) const {
+        using firefin::Json;
         Json streams = Json::array(
             {Json{{"Index", 0}, {"Type", "Video"}, {"Codec", "mpeg4"}, {"Width", 64}, {"Height", 36}},
              Json{{"Index", 1}, {"Type", "Audio"}, {"Codec", "aac"}, {"Language", "eng"}, {"Channels", 1},
@@ -537,16 +537,16 @@ struct FakeJellyfin : finstack::HttpTransport {
         return Json{{"MediaSources", Json::array({source})}, {"PlaySessionId", "ps-" + id}};
     }
 
-    finstack::Json songPlaybackInfo(const std::string& id) const {
-        return {{"MediaSources", finstack::Json::array({{{"Id", id}, {"Container", "wav"}, {"Protocol", "File"},
+    firefin::Json songPlaybackInfo(const std::string& id) const {
+        return {{"MediaSources", firefin::Json::array({{{"Id", id}, {"Container", "wav"}, {"Protocol", "File"},
                                                           {"RunTimeTicks", songTicks}, {"SupportsDirectPlay", true},
-                                                          {"MediaStreams", finstack::Json::array()}}})},
+                                                          {"MediaStreams", firefin::Json::array()}}})},
                 {"PlaySessionId", "ps-" + id}};
     }
 
 private:
-    static finstack::HttpResponse reply(int status, std::string body) {
-        finstack::HttpResponse out;
+    static firefin::HttpResponse reply(int status, std::string body) {
+        firefin::HttpResponse out;
         out.status = status;
         out.body = std::move(body);
         out.headers = {{"Content-Type", "application/json"}};
@@ -555,10 +555,10 @@ private:
 };
 
 // Hands the core a transport that it owns but that forwards to a FakeJellyfin the test keeps.
-struct Forward : finstack::HttpTransport {
-    explicit Forward(finstack::HttpTransport& t) : target(t) {}
-    finstack::HttpResponse send(const finstack::HttpRequest& r) override { return target.send(r); }
-    finstack::HttpTransport& target;
+struct Forward : firefin::HttpTransport {
+    explicit Forward(firefin::HttpTransport& t) : target(t) {}
+    firefin::HttpResponse send(const firefin::HttpRequest& r) override { return target.send(r); }
+    firefin::HttpTransport& target;
 };
 
-} // namespace fstest
+} // namespace fftest

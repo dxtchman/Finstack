@@ -424,7 +424,7 @@ struct ProfileTab: View {
                 SectionTitle("You")
                 SettingsCard {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("What Finstack calls you").font(.bodyLarge).foregroundStyle(G.text)
+                        Text("What Firefin calls you").font(.bodyLarge).foregroundStyle(G.text)
                         Text("The DJ and the other smart features use it.").font(.bodySmall).foregroundStyle(G.dim)
                         GlassField(text: $name, placeholder: "Your name")
                             .onSubmit(saveName)
@@ -438,6 +438,11 @@ struct ProfileTab: View {
 
                 SectionTitle("About")
                 Text(aboutText).font(.bodySmall).foregroundStyle(G.dim)
+                WhitePill(text: "Check for updates", icon: "arrow.down.circle") {
+                    if let url = URL(string: "https://github.com/dxtchman/Finstack/releases/tag/android-preview") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
                 BottomRoom()
             }
             .frame(maxWidth: 760, alignment: .leading)
@@ -455,7 +460,7 @@ struct ProfileTab: View {
 
     private var aboutText: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? model.about.s("version")
-        var t = "Finstack \(version)"
+        var t = "Firefin \(version)"
         if !model.about.isEmpty {
             t += "\n\(model.about.s("audioEngine"))  ·  SQLite \(model.about.s("sqlite"))"
             t += "\nThis device: \(model.about.s("deviceName"))"
@@ -483,7 +488,7 @@ struct AccountCard: View {
                 let id = account.id
                 let name = server.s("name")
                 model.dialog = Dialog(kind: .confirm(title: "Sign out of \(name)?",
-                                                     text: "Finstack forgets this server's sign-in and its saved libraries on this Mac.",
+                                                     text: "Firefin forgets this server's sign-in and its saved libraries on this Mac.",
                                                      button: "Sign out", action: { Task { await model.signOut(id) } }))
             }
         }

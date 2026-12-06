@@ -13,7 +13,7 @@ final class ImageStore: @unchecked Sendable {
         memory.countLimit = 1500
         memory.totalCostLimit = 320 << 20
         let config = URLSessionConfiguration.default
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Finstack/Images")
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Firefin/Images")
         config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: 768 << 20, directory: dir)
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.httpMaximumConnectionsPerHost = 6

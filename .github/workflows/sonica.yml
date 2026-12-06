@@ -1,5 +1,5 @@
 # The Sonica engine (core/audio) on its own, for every platform, whenever it changes: its tests, the bit-identical
-# sound checks against the Kotlin original, and its FFmpeg builds. Finstack's own CI is ci.yml.
+# sound checks against the Kotlin original, and its FFmpeg builds. Firefin's own CI is ci.yml.
 #
 #   linux             Ubuntu's FFmpeg; build, tests, and sonica-play rendering real songs (to WAV and to
 #                     miniaudio's null device: CI machines have no sound card)

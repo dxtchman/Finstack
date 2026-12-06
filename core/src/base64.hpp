@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 
-namespace finstack::base64 {
+namespace firefin::base64 {
 
 inline std::string encode(const std::string& in) {
     static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -50,4 +50,4 @@ inline std::string decode(const std::string& in) {
     return out;
 }
 
-} // namespace finstack::base64
+} // namespace firefin::base64

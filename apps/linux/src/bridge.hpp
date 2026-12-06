@@ -13,7 +13,7 @@
 class QQmlEngine;
 class QWindow;
 
-namespace finstack {
+namespace firefin {
 class Core;
 }
 
@@ -45,7 +45,7 @@ Q_SIGNALS:
     void event(const QString& type, const QVariant& data);
 
 private:
-    std::unique_ptr<finstack::Core> core_;
+    std::unique_ptr<firefin::Core> core_;
     QThreadPool pool_;
     QQmlEngine* engine_ = nullptr;
     QHash<int, QJSValue> callbacks_;

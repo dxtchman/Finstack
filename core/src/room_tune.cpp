@@ -6,7 +6,7 @@
 #include "sonica/dsp/biquad.hpp"
 #include "sonica/dsp/eq_math.hpp"
 
-namespace finstack::room_tune {
+namespace firefin::room_tune {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -223,4 +223,4 @@ Result analyze(const std::vector<double>& recording, const std::vector<double>& 
     return out;
 }
 
-} // namespace finstack::room_tune
+} // namespace firefin::room_tune

@@ -14,7 +14,7 @@
 
 #include "sonica/autoeq.hpp"
 
-namespace finstack::room_tune {
+namespace firefin::room_tune {
 
 constexpr int kRate = 48000;
 constexpr int kPre = kRate;                       // 1 s of the room's own noise before the sweep
@@ -47,4 +47,4 @@ std::vector<sonica::AutoEqFilter> fit(const std::vector<double>& goal, int maxFi
 // |FFT|² of x, zero-padded to size (a power of two); size/2 bins.
 std::vector<double> power(const std::vector<double>& x, size_t size);
 
-} // namespace finstack::room_tune
+} // namespace firefin::room_tune

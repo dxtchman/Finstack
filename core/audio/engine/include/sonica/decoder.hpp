@@ -28,7 +28,7 @@ struct SourceFormat {
 };
 
 /**
- * Where a song's bytes come from when the engine fetches them itself (inside Finstack: through the app's own
+ * Where a song's bytes come from when the engine fetches them itself (inside Firefin: through the app's own
  * HTTP, so Sonica's small FFmpeg needs no network code). Reads block; abort() from another thread stops one.
  */
 class ByteReader {

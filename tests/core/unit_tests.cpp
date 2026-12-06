@@ -1,11 +1,11 @@
 #include <doctest.h>
 
 #include "fake_server.hpp"
-#include "finstack/connector.hpp"
-#include "finstack/database.hpp"
-#include "finstack/error.hpp"
-#include "finstack/theme.hpp"
-#include "finstack/url.hpp"
+#include "firefin/connector.hpp"
+#include "firefin/database.hpp"
+#include "firefin/error.hpp"
+#include "firefin/theme.hpp"
+#include "firefin/url.hpp"
 #include "../../core/src/lyrics.hpp"
 #include "../../core/src/palette.hpp"
 #include "../../core/src/viz.hpp"
@@ -25,7 +25,7 @@
 #include "sonica/dsp/biquad.hpp"
 #include <random>
 
-using namespace finstack;
+using namespace firefin;
 
 TEST_CASE("Url::parse") {
     auto u = Url::parse("HTTPS://user:pw@Media.Example.com:8920/jellyfin?x=1");
@@ -130,8 +130,8 @@ TEST_CASE("Database migrations and queries") {
 }
 
 TEST_CASE("Jellyfin connector") {
-    fstest::FakeJellyfin server;
-    ClientIdentity id{"Finstack", "0.1.0", "Andy's S25", "dev123"};
+    fftest::FakeJellyfin server;
+    ClientIdentity id{"Firefin", "0.1.0", "Andy's S25", "dev123"};
     auto jf = makeJellyfinConnector(server, id);
 
     ServerInfo s = jf->probe(server.base + "/");
@@ -148,8 +148,8 @@ TEST_CASE("Jellyfin connector") {
         CHECK(r.token == "6c2f1d7e9b8a4c3d2e1f0a9b8c7d6e5f");
 
         const auto& signInReq = server.seen.back();
-        const std::string auth = fstest::FakeJellyfin::authorization(signInReq);
-        CHECK(auth.find("Client=\"Finstack\"") != std::string::npos);
+        const std::string auth = fftest::FakeJellyfin::authorization(signInReq);
+        CHECK(auth.find("Client=\"Firefin\"") != std::string::npos);
         CHECK(auth.find("Device=\"Andy%27s%20S25\"") != std::string::npos);
         CHECK(auth.find("DeviceId=\"dev123\"") != std::string::npos);
         CHECK(auth.find("Token=") == std::string::npos);
@@ -187,8 +187,8 @@ TEST_CASE("Jellyfin connector") {
 }
 
 TEST_CASE("discoverServer tries the likely addresses") {
-    fstest::FakeJellyfin server;
-    ClientIdentity id{"Finstack", "0.1.0", "Test", "dev"};
+    fftest::FakeJellyfin server;
+    ClientIdentity id{"Firefin", "0.1.0", "Test", "dev"};
     ServerInfo s = discoverServer(server, id, "192.168.1.20");
     CHECK(s.url == "http://192.168.1.20:8096");
 
@@ -202,7 +202,7 @@ TEST_CASE("discoverServer tries the likely addresses") {
 }
 
 TEST_CASE("LRC: timings, word cues, offsets, credits and plain words") {
-    using finstack::lyrics::parse;
+    using firefin::lyrics::parse;
     auto lines = parse("[ti:Song]\n[offset:+500]\n[00:12.34]First <00:13.00>line\n[00:05.1][00:20.00]Twice\n"
                        "Lyrics by: Someone\n[00:30.000]&quot;Quoted&quot; &amp; done");
     REQUIRE(lines.size() == 4);
@@ -215,8 +215,8 @@ TEST_CASE("LRC: timings, word cues, offsets, credits and plain words") {
     CHECK(lines[1].cues[0].timeMs == 12500);
     CHECK(lines[2].timeMs == 19500);
     CHECK(lines[3].text == "\"Quoted\" & done");
-    CHECK(finstack::lyrics::isTimed("[01:02.03]x"));
-    CHECK_FALSE(finstack::lyrics::isTimed("just words"));
+    CHECK(firefin::lyrics::isTimed("[01:02.03]x"));
+    CHECK_FALSE(firefin::lyrics::isTimed("just words"));
     auto plain = parse("\nJust the words\n\nSecond verse\n\n");
     REQUIRE(plain.size() == 3);
     CHECK(plain[0].timeMs == -1);
@@ -224,7 +224,7 @@ TEST_CASE("LRC: timings, word cues, offsets, credits and plain words") {
 }
 
 TEST_CASE("colours from a cover: the vivid one first, lifted when dark, never all alike") {
-    using finstack::palette::pick;
+    using firefin::palette::pick;
     std::vector<uint32_t> cover(1000, 0xff202020u);              // mostly dark grey
     for (int i = 0; i < 300; i++) cover[i] = 0xffe02020u;        // a red patch
     for (int i = 300; i < 450; i++) cover[i] = 0xff2040e0u;      // and a blue one
@@ -239,7 +239,7 @@ TEST_CASE("colours from a cover: the vivid one first, lifted when dark, never al
 }
 
 TEST_CASE("the song's colours: a sweep from the cover's most vivid colour, chrome for black and white") {
-    using finstack::palette::song;
+    using firefin::palette::song;
     const auto hue = [](const std::string& hex) {
         const auto v = [&](int at) { return std::stoi(hex.substr(static_cast<size_t>(at), 2), nullptr, 16) / 255.0; };
         const double r = v(1), g = v(3), b = v(5), mx = std::max({r, g, b}), d = mx - std::min({r, g, b});
@@ -269,7 +269,7 @@ TEST_CASE("the song's colours: a sweep from the cover's most vivid colour, chrom
 }
 
 TEST_CASE("the visualizer: levels lean on what changes, waveforms scaled to the song") {
-    finstack::viz::Live live;
+    firefin::viz::Live live;
     const std::vector<float> loud(36, 0.9f), quiet(36, 0.f);
     live.update(loud, true, 33);
     const float first = live.levels()[0];
@@ -278,7 +278,7 @@ TEST_CASE("the visualizer: levels lean on what changes, waveforms scaled to the 
     CHECK(live.levels()[0] < first);     // the same loudness for long stops punching
     CHECK(live.levels()[0] > 0.3f);
     // Read less often, it moves the same: one 66 ms step is about two 33 ms ones.
-    finstack::viz::Live a, b;
+    firefin::viz::Live a, b;
     a.update(loud, true, 66);
     b.update(loud, true, 33);
     b.update(loud, true, 33);
@@ -290,15 +290,15 @@ TEST_CASE("the visualizer: levels lean on what changes, waveforms scaled to the 
 
     std::vector<double> wave(140);
     for (size_t i = 0; i < wave.size(); i++) wave[i] = 0.5 + 0.5 * std::sin(i * 0.1);
-    const auto shaped = finstack::viz::shape(wave);
+    const auto shaped = firefin::viz::shape(wave);
     REQUIRE(shaped.size() == 140);
     CHECK(*std::min_element(shaped.begin(), shaped.end()) == doctest::Approx(0.14));
     CHECK(*std::max_element(shaped.begin(), shaped.end()) == doctest::Approx(0.60));
-    CHECK(finstack::viz::shape({}).empty());
+    CHECK(firefin::viz::shape({}).empty());
 }
 
 TEST_CASE("the DJ's sets: Switch it up goes somewhere new every time") {
-    using namespace finstack;
+    using namespace firefin;
     // Twelve artists, five songs each, in mixes of every kind of the plan.
     std::vector<mixes::Song> songs;
     for (int a = 0; a < 12; a++)
@@ -359,7 +359,7 @@ TEST_CASE("the DJ's sets: Switch it up goes somewhere new every time") {
 }
 
 TEST_CASE("the DJ's sets in an order that mixes: the opening song first, then nearest tempo") {
-    using namespace finstack;
+    using namespace firefin;
     // The set (the first five) and the rest of its mix, with their tempos.
     const std::vector<std::string> ids{"open", "a", "b", "c", "d", "m1", "m2", "m3", "x"};
     const std::map<std::string, double> bpm{{"open", 120}, {"a", 140}, {"b", 122}, {"c", 131}, {"d", 100},
@@ -382,7 +382,7 @@ TEST_CASE("the DJ's sets in an order that mixes: the opening song first, then ne
 }
 
 TEST_CASE("AutoEQ: the index, a correction file, and a search") {
-    using namespace finstack::autoeq;
+    using namespace firefin::autoeq;
     auto all = parseIndex("# x\n- [Sennheiser HD 600](./oratory1990/over-ear/Sennheiser%20HD%20600) by oratory1990 on over-ear\n"
                           "- [Sennheiser HD 600 (sample 2)](./rtings/over-ear/Sennheiser%20HD%20600%20(sample%202)) by rtings on over-ear\n"
                           "- [Samsung Galaxy Buds3 Pro](./crinacle/in-ear/Samsung%20Galaxy%20Buds3%20Pro) by crinacle on in-ear\n");
@@ -407,7 +407,7 @@ TEST_CASE("AutoEQ: the index, a correction file, and a search") {
 }
 
 TEST_CASE("genre families: messy tags sorted into familiar genres") {
-    using namespace finstack::genres;
+    using namespace firefin::genres;
     CHECK(ofTag("West Coast Hip Hop") == std::set<std::string>{"hiphop"});
     CHECK(ofTag("Dance-Pop") == std::set<std::string>{"pop"});
     CHECK(ofTag("Pop Rap") == std::set<std::string>{"hiphop"});
@@ -430,7 +430,7 @@ TEST_CASE("genre families: messy tags sorted into familiar genres") {
 }
 
 TEST_CASE("the first-run picker: well-known artists by genre") {
-    using namespace finstack::taste_picker;
+    using namespace firefin::taste_picker;
     CHECK(normName("The Weeknd") == "weeknd");
     CHECK(normName("Beyoncé") == "beyonce");
     CHECK(normName("Ke$ha") == "kesha");
@@ -483,7 +483,7 @@ std::vector<double> biquadFilter(const std::vector<double>& x, const sonica::Biq
 } // namespace
 
 TEST_CASE("Room Tune: finds a room's bump and dip and evens them out") {
-    using namespace finstack::room_tune;
+    using namespace firefin::room_tune;
     const auto sw = sweep();
     REQUIRE(sw.size() == static_cast<size_t>(kSweepSamples));
     std::vector<double> played(kPre + sw.size() + kRate, 0.0);
@@ -518,12 +518,12 @@ TEST_CASE("Room Tune: finds a room's bump and dip and evens them out") {
     for (auto& v : noise) v = u(rng) * 0.01;
     CHECK_THROWS_AS(analyze(noise, played, "x"), TooQuiet);
 
-    CHECK(finstack::base64::encode("Ma") == "TWE=");
-    CHECK(finstack::base64::decode("TWFu\nTWE=") == "ManMa");
+    CHECK(firefin::base64::encode("Ma") == "TWE=");
+    CHECK(firefin::base64::decode("TWFu\nTWE=") == "ManMa");
 }
 
 TEST_CASE("quick movie: reading what someone wants to watch") {
-    using namespace finstack::quick_movie;
+    using namespace firefin::quick_movie;
     const std::vector<std::string> genres = {"Action", "Comedy", "Horror", "Science Fiction", "Family", "Drama"};
     Ask a = parse("Something short and funny from the 90s", genres, 2026);
     CHECK(a.genres == std::vector<std::string>{"Comedy"});
@@ -544,7 +544,7 @@ TEST_CASE("quick movie: reading what someone wants to watch") {
     // Genres the server doesn't have aren't asked for.
     CHECK(parse("a western", genres, 2026).genres.empty());
 
-    finstack::MediaItem m;
+    firefin::MediaItem m;
     m.name = "The Mask";
     m.year = 1994;
     m.runtimeMs = 101 * 60000;

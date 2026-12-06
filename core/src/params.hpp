@@ -6,10 +6,10 @@
 #include <string>
 #include <vector>
 
-#include "finstack/error.hpp"
-#include "finstack/json.hpp"
+#include "firefin/error.hpp"
+#include "firefin/json.hpp"
 
-namespace finstack::params {
+namespace firefin::params {
 
 inline const Json& required(const Json& p, const char* key) {
     if (!p.is_object() || !p.contains(key) || p[key].is_null())
@@ -78,4 +78,4 @@ inline std::vector<int> optInts(const Json& p, const char* key) {
     return out;
 }
 
-} // namespace finstack::params
+} // namespace firefin::params

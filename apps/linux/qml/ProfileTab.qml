@@ -3,7 +3,7 @@ import QtQuick.Controls
 import Qt5Compat.GraphicalEffects
 
 // Profile: your servers and accounts, the look (Glass) and its backdrop (it changes as you pick), what the DJ
-// calls you, and about Finstack. Films' and music's own settings are on their tabs, under the gear.
+// calls you, and about Firefin. Films' and music's own settings are on their tabs, under the gear.
 Flickable {
     id: pf
     contentHeight: col.height + win.bottomRoom
@@ -183,7 +183,7 @@ Flickable {
             }
         }
         SettingsCard {
-            title: "What Finstack calls you"
+            title: "What Firefin calls you"
             detail: "The DJ greets you by it."
             GlassField {
                 width: Math.min(parent ? parent.width : 400, 420)
@@ -203,18 +203,23 @@ Flickable {
         SectionTitle { text: "About" }
         Text {
             width: col.width
-            text: "Finstack " + (pf.about.version || "") + (pf.about.audioEngine ? "\n" + pf.about.audioEngine + "  ·  SQLite " + (pf.about.sqlite || "") : "") + (pf.about.deviceName ? "\nThis computer: " + pf.about.deviceName : "")
+            text: "Firefin " + (pf.about.version || "") + (pf.about.audioEngine ? "\n" + pf.about.audioEngine + "  ·  SQLite " + (pf.about.sqlite || "") : "") + (pf.about.deviceName ? "\nThis computer: " + pf.about.deviceName : "")
             color: Theme.dim
             font.pixelSize: Theme.bodySmall
             lineHeight: 1.3
             wrapMode: Text.WordWrap
+        }
+        PillButton {
+            icon: "arrowDown"
+            text: "Check for updates"
+            onClicked: Qt.openUrlExternally("https://github.com/dxtchman/Finstack/releases/tag/android-preview")
         }
     }
     GlassDialog {
         id: confirm
         property var account: null
         title: "Sign out of " + (account && account.server ? account.server.name : "this server") + "?"
-        text: "Finstack forgets this sign-in and what it saved from the server. You can sign in again any time."
+        text: "Firefin forgets this sign-in and what it saved from the server. You can sign in again any time."
         buttons: [
             PillButton { text: "Sign out"; onClicked: { var a = confirm.account; confirm.close(); core.call("accounts.remove", { accountId: a.id }, function() { win.refresh() }) } },
             PillButton { kind: "text"; text: "Cancel"; onClicked: confirm.close() }

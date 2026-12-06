@@ -9,9 +9,9 @@
 #include <filesystem>
 #include <fstream>
 
-#include "finstack/stream.hpp"
+#include "firefin/stream.hpp"
 
-using namespace finstack;
+using namespace firefin;
 
 namespace {
 
@@ -211,7 +211,7 @@ TEST_CASE("stopping a stream") {
 }
 
 TEST_CASE("files on this computer") {
-    const auto path = std::filesystem::temp_directory_path() / "finstack stream test ü.bin";
+    const auto path = std::filesystem::temp_directory_path() / "firefin stream test ü.bin";
     const std::string data = pattern(700000);
     {
         std::ofstream out(path, std::ios::binary);
