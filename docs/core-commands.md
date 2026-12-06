@@ -193,6 +193,7 @@ queue survives a restart (setting `music.queue`); the player picks it up paused 
 | `music.dj` | `accountId`, `on` (default true) | The state (with `djSet`, the set's title). On: a set from today's daylist, every change blended, and a `music.dj.say` event (`text`, `mood`, and `wav`: a file on the phone when the PC voice made the line in time) as each song starts, for the app to play or speak. With the `djVoice` setting, each line is said better by the PC's writer (`/jellywave/voice/dj/write`, with the facts behind it, the `djMood` and the `profile.name` setting) and made by the PC voice while the song before plays. The `djMood` setting picks how the DJ talks |
 | `music.dj.voices` | `accountId` | `voices` (`id`, `name`) the PC companion has (`/jellywave/voice/voices`), `chosen` (the `djVoice` setting), `mood` (the `djMood` setting), `moods` (`id`, `name`). Fails with why when the server has none or the PC is off |
 | `music.sound.sync` | `accountId` | `songs` on the map, `changed`. Copies the PC's sound map (`/jellywave/voice/sound/vectors`, only when its ETag changed) to the phone for Sonic radio, Sonic Adventure and playlists from a sentence |
+| `music.automix` | none | `rows`: the Automix settings as every app shows them, worded by the core: `setting` (the audio setting it changes), `kind` (`switch` or `choice`), `title`, `detail` (a switch's line), `value`, `options` (`value`, `title`) and `note` (the chosen style's help) for a choice. Only the rows that apply: with Automix off just its switch (and Crossfade inside an album once there's a crossfade); with it on Style, Blend length, Pick songs that mix, Tempo matching and Blend inside an album. Apps change them with `music.settings.set` and ask again |
 | `music.radioModes` | — | `modes` (`id`, `title`, `subtitle`: sonic, similar, continuous, album, reshuffle, random) and `mode`, the `radioMode` setting. With a mode on and repeat off, songs are added (marked `fromRadio`) as the last song in the queue plays |
 | `music.sonicRadio` | `accountId`, `id` | `songs`: the song, then songs that sound like it on the sound map; `sonic` false when it fell back to song radio (no map, or the song isn't on it) |
 | `music.adventure` | `accountId`, `from`, `to`, `steps` (0 = by distance, 6–24) | `songs`: a path from one song to the other that changes a little at a time. Needs the sound map |
@@ -215,13 +216,23 @@ queue survives a restart (setting `music.queue`); the player picks it up paused 
 The state: `playing`, `buffering`, `positionMs` (now: screens move it on themselves while `playing`), `durationMs`,
 `entryId`, `song` (or `null`), `index` (in the queue's order), `count`, `hasNext`, `shuffle`, `repeat`, `volume`, `dj` and `djSet` (the DJ's set playing, while it's on),
 `format` (the song as decoded, e.g. "FLAC 24-bit 96 kHz" or "MP3 320 kbps"), `output` (the device), and `blend` while two songs
-overlap (`fromEntryId`, `toEntryId`, `progress` 0–1, `style`), else `null`; `speed`, `pitch`; `sleep`: `{minutes, leftMs, fade}`, `{endOfSong: true}` or `null`.
+overlap, else `null`; `speed`, `pitch`; `sleep`: `{minutes, leftMs, fade}`, `{endOfSong: true}` or `null`.
+
+The blend, for the player screen (Sonicwave's moving waveform: the old song's waveform slides out to the left as the
+new one's comes in, with the label under the seek bar fading out as it ends): `fromEntryId`, `toEntryId`,
+`fromSongId`, `toSongId` (for `music.waveform`), `progress` (0–1), `elapsedMs` and `fadeMs` (how long it lasts: a
+screen runs the clock itself from these), `style` (`blend`, `bassswap`, `filter`, `echo`), `styleName` ("Bass
+swap"), `automix` (false: the crossfade setting's), `beatMatched`, and `label`: what the player shows under the seek
+bar ("Automix • Bass swap", or "Crossfade"). Beat-matched blends also have the beat grid: `beatMs` (the old song's
+beat), `bpm` (counted the way DJs do, 78–175), `beats` (the blend's length in beats), `beat` (which of them is
+playing, from 1) and `tempoPercent` (how far the new song's tempo is nudged at the start; it eases back to its own
+over the 8 seconds after the blend). A `music.state` event comes as each blend starts and ends.
 
 The queue: `entries` (`entryId`, `song`) in play order (the shuffled order while shuffled), `current` (entry id),
 `index`, `shuffle`, `repeat`. The same song can be in it more than once; entries are told apart by `entryId`.
 
 The audio settings (setting `music.settings`): `crossfadeSec` (0–12, 0 = gapless), `crossfadeSameAlbum` (default
-false: songs from one album always play gapless), `automix` (on by default; beat-matched blends, with the analyzer's beats: the new song comes in at the old one's tempo and eases back to its own), `automixBeats` (8, 16, 32), `automixStyle` (`mix`, the default, `blend`, `bassswap`, `filter`, `echo`), `automixOrder` (default true: shuffles put close tempos side by side), `radioMode` (`off`, `sonic`, `similar`, `continuous`, `album`, `reshuffle`, `random`), `djVoice` (a PC voice's id, `""` = the phone's), `djMood` (`normal`, `hype`, `chill`, `sassy`, `angry`, `sad`, `funny`), `leveling` (`track` or `off`),
+false: songs from one album always play gapless, with Automix too; the DJ always blends), `automix` (on by default; every change blends: beat-matched with the analyzer's beats when both tempos are known and close enough, the new song starting on the old one's bar exactly on its beat at the old one's tempo and easing back to its own; otherwise a blend over the crossfade length, 6 seconds when it's off, shortened for short songs; never into or out of live radio, nor a song on repeat), `automixBeats` (8, 16, 32), `automixStyle` (`mix`, the default: the best style for each change from the two songs' energy and whether their beats line up, never the same style more than three times running; `blend`, `bassswap`, `filter`, `echo`), `automixStretch` (how far a tempo may be nudged to match, in percent: 4, 8 (the default) or 12, kept within 2–16), `automixOrder` (Pick songs that mix, default true: shuffles and radio's songs go in tempo order, double and half time counting as the same tempo; in a playlist (not shuffled, not the DJ's set, not one album) a song from the next dozen that blends moves up to play next when the next one won't), `radioMode` (`off`, `sonic`, `similar`, `continuous`, `album`, `reshuffle`, `random`), `djVoice` (a PC voice's id, `""` = the phone's), `djMood` (`normal`, `hype`, `chill`, `sassy`, `angry`, `sad`, `funny`), `leveling` (`track` or `off`),
 `volume` (0–1), `sound`: `eq` (`on`, `bands`: 10, 15 or 31 gains in dB, −12 to 12, at the standard frequencies, `preamp`, `bass`,
 `treble`), `preventClipping` (default true), `correction` (from `music.autoeq.get` or `music.roomTune.analyze`, or `null`), `mono`, `balance` (−1 to 1), `width` (0–2, 1 = as recorded), `crossfeed`; `speed` (0.5–3) and `pitch`
 (0.5–2, 1 = as recorded), set apart: a time stretch in the engine, then the resampler (both 1: the sound is
@@ -297,7 +308,7 @@ Each event has a type and JSON data.
 |---|---|---|
 | `diagnostics.streamCheck` | as the command's result | A stream check finished |
 | `music.sync` | `accountId`, `libraryId`, `done`, `total` | Progress while a music library syncs |
-| `music.state` | as `music.state` | Something about playing changed: song, playing or paused, seek, buffering, shuffle, repeat |
+| `music.state` | as `music.state` | Something about playing changed: song, playing or paused, seek, buffering, shuffle, repeat, a blend starting or ending |
 | `music.queue` | as `music.queue` | The queue changed |
 | `music.error` | `entryId`, `message` | A song couldn't be played (it's skipped) |
 | `video.state` | as `video.state` | Something about the video changed: loaded, playing or paused, buffering, tracks, the segment playing, the next episode, the end. Not sent for the position alone |

@@ -202,8 +202,9 @@ private:
     std::string newId();
     void reshuffle();
 public:
-    // Puts the shuffled order in an order that mixes (Automix's "pick songs that mix"): the song playing first, then
-    // neighbours with close tempos. bpm: a song's tempo, or nothing when unmeasured (those go last).
+    // Puts the shuffled order in an order that mixes (Automix's "pick songs that mix"): what's played stays where it
+    // was, then the song playing, then neighbours with close tempos. bpm: a song's tempo, or nothing when unmeasured
+    // (those go last).
     void arrange(const std::function<std::optional<double>(const Json& song)>& bpm);
 
     std::map<std::string, Entry> entries_;
@@ -224,11 +225,14 @@ std::optional<MusicQueue::Repeat> repeatFromId(const std::string& id);
 // The audio settings (Profile): the sound chain, leveling, crossfade and the volume.
 struct MusicSettings {
     int crossfadeSec = 0;            // 0 = gapless, back to back
-    bool crossfadeSameAlbum = false;  // also blend songs of the same album
+    bool crossfadeSameAlbum = false;  // also blend songs of the same album (with Automix too; the DJ always blends)
     bool automix = true;             // always blend, fitted to each change
-    bool automixOrder = true;        // shuffles put songs in an order that mixes (close tempos side by side)
+    // Pick songs that mix: shuffles and radio put close tempos side by side, and in a playlist a song coming up
+    // soon that blends better moves up to play next.
+    bool automixOrder = true;
     int automixBeats = 16;           // a beat-matched blend's length: 8, 16 or 32 beats
     std::string automixStyle = "mix";  // "mix" (the best for each change), "blend", "bassswap", "filter", "echo"
+    int automixStretch = 8;          // how far a song's tempo may be nudged to match the next, in percent (2–16)
     std::string djVoice;             // the PC voice the DJ speaks with (the companion's voice id); "" = the phone's
     std::string djMood = "normal";
     // What happens when the queue runs out (hold the repeat button): "off", "sonic", "similar", "continuous",
@@ -257,6 +261,10 @@ struct MusicSettings {
     static MusicSettings fromJson(const Json& j);
     Json toJson() const;
 };
+
+// The Automix settings as every app shows them (music.automix): rows of {setting, kind "switch" or "choice",
+// title, detail or note, value, options [{value, title}]}, only the ones that apply to these settings.
+Json automixSettings(const MusicSettings& s);
 
 // What the music player needs from the core.
 struct MusicHost {

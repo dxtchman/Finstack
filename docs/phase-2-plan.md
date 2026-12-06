@@ -53,9 +53,11 @@ Rules for the port:
    - The listening log and taste model.
    - The daylist, mood mixes, song radio, Instant mix and the taste page.
    - Block and dislike, honoured by every mix.
-7. **Automix and the DJ** (built: blends on the analyzer's beats with the new song at the old one's tempo, styles
-   and lengths; the DJ plays a daylist set and talks between songs, in a natural voice from the PC companion when one
-   is chosen, else the phone's own speech).
+7. **Automix and the DJ** (built: Sonicwave's Automix, blends on the analyzer's beats with the new song starting on
+   the old one's beat at its tempo, styles picked per change from the songs' energy, lengths in beats, how far a
+   tempo may be nudged, songs picked that mix in shuffles, radio and playlists, the blend's beat grid for the player;
+   the DJ plays a daylist set and talks between songs, in a natural voice from the PC companion when one is chosen,
+   else the phone's own speech).
    - Beat analysis (read from the analyzer, else measured on the phone) and beat-matched blends in the player.
    - The DJ Deck and DJ voices through Sidecar.
 8. **The rest of Sonica.** Stats and Wrapped; importing history, liked songs and playlists from other apps;

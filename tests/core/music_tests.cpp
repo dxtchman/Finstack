@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 
 #include "fake_server.hpp"
@@ -122,6 +123,44 @@ TEST_CASE("songs move, come and go while shuffled") {
     q.jump(q.order().back()->id);
     q.remove(q.current()->id);
     CHECK(currentSong(q) == "s5");
+}
+
+TEST_CASE("Automix's song order: shuffles by tempo, keeping what's been played where it was") {
+    MusicQueue q;
+    q.seed(5);
+    std::vector<Json> list;
+    const std::vector<double> bpm = {120, 150, 124, 0, 128, 146, 61};  // s3 unmeasured; 61 counts as 122
+    for (size_t i = 0; i < bpm.size(); i++) list.push_back(Json{{"id", "s" + std::to_string(i)}, {"bpm", bpm[i]}});
+    q.set(list, 0, true);
+    q.advance();
+    if (currentSong(q) == "s3") q.advance();  // the song playing has a tempo
+    const auto before = ids(q);
+    const std::string playing = currentSong(q);
+    const size_t at = static_cast<size_t>(q.currentIndex());
+    q.arrange([](const Json& song) -> std::optional<double> {
+        const double b = song["bpm"].get<double>();
+        return b > 0 ? std::optional<double>(b) : std::nullopt;
+    });
+    const auto after = ids(q);
+    REQUIRE(after.size() == before.size());
+    for (size_t i = 0; i < at; i++) CHECK(after[i] == before[i]);  // played: where it was
+    CHECK(after[at] == playing);                                    // then the song playing
+    CHECK(static_cast<size_t>(q.currentIndex()) == at);
+    if (std::find(before.begin() + static_cast<std::ptrdiff_t>(at), before.end(), "s3") != before.end())
+        CHECK(after.back() == "s3");  // no tempo: last
+    // Each song after the one playing is the closest tempo left (double and half time count the same).
+    const auto tempo = [&](const std::string& id) {
+        double b = bpm[static_cast<size_t>(std::stoi(id.substr(1)))];
+        while (b > 0 && b < 85) b *= 2;
+        return b;
+    };
+    for (size_t i = at + 1; i < after.size(); i++) {
+        if (tempo(after[i]) <= 0) continue;
+        for (size_t j = i + 1; j < after.size(); j++)
+            if (tempo(after[j]) > 0)
+                CHECK(std::fabs(std::log(tempo(after[i]) / tempo(after[i - 1]))) <=
+                      std::fabs(std::log(tempo(after[j]) / tempo(after[i - 1]))) + 0.005);
+    }
 }
 
 TEST_CASE("the queue is saved and loaded back") {
@@ -1078,6 +1117,75 @@ TEST_CASE("songs saved on the phone play from their files") {
     CHECK(queue["entries"][0]["song"]["albumArtist"] == "Band");
 }
 
+TEST_CASE("Automix in a playlist: a song coming up soon that blends moves up to play next") {
+    MusicFixture f;
+    f.core->setStreams(std::make_unique<WavStreams>(5.0));
+    f.server.songTicks = 1200000000;  // two-minute songs
+    f.server.analyzer = true;
+    // 120 BPM now; next 90 (too far to blend), then 150, then 123 (blends).
+    f.server.analysisSongs = Json{{"song-0101", {120, 0.6, 500, 10, 0}}, {"song-0201", {90, 0.6, 666.7, 0, 1}},
+                                  {"song-0301", {150, 0.6, 400, 0, 2}}, {"song-0401", {123, 0.6, 487.8, 0, 3}}};
+    f.ok("music.sync", f.with({}));
+    f.ok("music.play", f.with({{"ids", {"song-0101", "song-0201", "song-0301", "song-0401"}}}));
+    const auto order = [&] {
+        std::vector<std::string> out;
+        const Json q = f.ok("music.queue");
+        for (const auto& e : q["entries"]) out.push_back(e["song"]["id"]);
+        return out;
+    };
+    REQUIRE(order().size() == 4);
+    REQUIRE(waitFor([&] { return order()[1] == "song-0401"; }, 4000));
+    CHECK(order() == std::vector<std::string>{"song-0101", "song-0401", "song-0201", "song-0301"});
+    f.ok("music.stop");
+
+    // Off: the playlist stays as it is.
+    f.ok("music.settings.set", Json{{"automixOrder", false}});
+    f.ok("music.play", f.with({{"ids", {"song-0101", "song-0201", "song-0301", "song-0401"}}}));
+    REQUIRE(waitFor([&] { return f.ok("music.state")["playing"] == true; }, 4000));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    CHECK(order() == std::vector<std::string>{"song-0101", "song-0201", "song-0301", "song-0401"});
+    f.ok("music.stop");
+}
+
+TEST_CASE("an Automix blend shows in the state: the two songs, the style and what the player says") {
+    MusicFixture f;
+    // Two 6-second songs on the phone: Automix fits a 2-second blend from 4 s (no beats measured: not beat-matched).
+    const auto dir = std::filesystem::temp_directory_path();
+    std::vector<std::string> paths;
+    for (const char* name : {"finstack_automix_a.wav", "finstack_automix_b.wav"}) {
+        const std::string path = (dir / name).string();
+        std::ofstream(path, std::ios::binary) << WavStreams::make(6.0, 2);
+        paths.push_back(path);
+    }
+    f.ok("music.local.play", Json{{"songs", Json::array({Json{{"id", "a"}, {"title", "A"}, {"durationMs", 6000}, {"path", paths[0]}},
+                                                         Json{{"id", "b"}, {"title", "B"}, {"durationMs", 6000}, {"path", paths[1]}}})}});
+    Json blend;
+    REQUIRE(waitFor([&] {
+        blend = f.ok("music.state")["blend"];
+        return blend.is_object();
+    }, 8000));
+    CHECK(blend["fromSongId"] == "local:a");
+    CHECK(blend["toSongId"] == "local:b");
+    CHECK(blend["automix"] == true);
+    CHECK(blend["beatMatched"] == false);
+    CHECK(blend["fadeMs"] == 2000);
+    CHECK(blend["style"] == "echo");  // "mix", no energies known, beats not lined up: an echo out
+    CHECK(blend["styleName"] == "Echo out");
+    CHECK(blend["label"] == "Automix • Echo out");
+    CHECK_FALSE(blend.contains("bpm"));
+    // The player screen heard about it as it started.
+    REQUIRE(waitFor([&] {
+        std::lock_guard<std::mutex> g(f.eventsMutex);
+        for (const auto& [type, data] : f.events)
+            if (type == "music.state" && data["blend"].is_object()) return true;
+        return false;
+    }, 2000));
+    REQUIRE(waitFor([&] { return f.ok("music.state")["blend"].is_null(); }, 4000));
+    CHECK(f.ok("music.state")["song"]["id"] == "local:b");
+    f.ok("music.stop");
+    for (const auto& p : paths) std::filesystem::remove(p);
+}
+
 #else
 
 TEST_CASE("builds without the players say so") {
@@ -1086,6 +1194,44 @@ TEST_CASE("builds without the players say so") {
 }
 
 #endif
+
+TEST_CASE("Automix's settings: the tempo-matching limit, and the rows every app shows") {
+    MusicFixture f;
+    Json s = f.ok("music.settings.get", Json::object());
+    CHECK(s["automixStretch"] == 8);
+    CHECK(f.ok("music.settings.set", Json{{"automixStretch", 12}})["automixStretch"] == 12);
+    CHECK(f.ok("music.settings.set", Json{{"automixStretch", 99}})["automixStretch"] == 16);
+    f.ok("music.settings.set", Json{{"automixStretch", 4}, {"automixStyle", "bassswap"}});
+
+    Json rows = f.ok("music.automix", Json::object())["rows"];
+    std::vector<std::string> titles;
+    for (const auto& r : rows) titles.push_back(r["title"]);
+    CHECK(titles == std::vector<std::string>{"Automix", "Style", "Blend length", "Pick songs that mix", "Tempo matching",
+                                             "Blend inside an album"});
+    CHECK(rows[0]["setting"] == "automix");
+    CHECK(rows[0]["kind"] == "switch");
+    CHECK(rows[0]["value"] == true);
+    CHECK(rows[1]["value"] == "bassswap");
+    CHECK(rows[1]["options"].size() == 5);
+    CHECK(rows[1]["options"][4]["title"] == "Mix it up (best for each change)");
+    CHECK(rows[1]["note"].get<std::string>().find("basses swap on the beat") != std::string::npos);
+    CHECK(rows[2]["options"][1]["title"] == "Medium (16 beats, about 8 seconds)");
+    CHECK(rows[4]["setting"] == "automixStretch");
+    CHECK(rows[4]["value"] == 4);
+    CHECK(rows[4]["options"][0]["value"] == 4);
+    CHECK(rows[5]["setting"] == "crossfadeSameAlbum");
+
+    // Automix off: just its switch, and the crossfade's own album switch once there's a crossfade.
+    f.ok("music.settings.set", Json{{"automix", false}});
+    rows = f.ok("music.automix", Json::object())["rows"];
+    REQUIRE(rows.size() == 1);
+    CHECK(rows[0]["value"] == false);
+    f.ok("music.settings.set", Json{{"crossfadeSec", 4}});
+    rows = f.ok("music.automix", Json::object())["rows"];
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0]["title"] == "Crossfade inside an album");
+    CHECK(rows[1]["setting"] == "automix");
+}
 
 TEST_CASE("radio modes, Automix on by default, Sonic radio without a map, and playlists from a sentence") {
     MusicFixture f;

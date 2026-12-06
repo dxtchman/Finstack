@@ -1134,6 +1134,10 @@ void Core::registerMusicCommands() {
         }
         return Json{{"songs", n}, {"changed", true}};
     };
+    // The Automix settings as the apps show them (they set them with music.settings.set, then ask again).
+    commands_["music.automix"] = [this](const Json&) {
+        return automixSettings(MusicSettings::fromJson(getSetting(kSettingsKey, Json::object())));
+    };
     commands_["music.radioModes"] = [this](const Json&) {
         Json modes = Json::array();
         for (const auto& m : sonic::radioModes()) modes.push_back(Json{{"id", m.id}, {"title", m.title}, {"subtitle", m.subtitle}});

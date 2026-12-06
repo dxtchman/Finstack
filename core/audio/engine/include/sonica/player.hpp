@@ -10,8 +10,9 @@
 //
 // Translated from desktop/src/main/kotlin/com/andy/jellywave/desktop/DesktopEngine.kt (its mixer and lanes).
 // Speed and pitch are a time stretch (dsp/stretch.hpp) and the resampler; skipping silence leaves out the rest of a
-// long quiet stretch. A beat-matched blend brings the new song in at the old one's tempo (the plan's ratio) and
-// eases it back to its own over the next seconds. Not here yet: the DJ's voice.
+// long quiet stretch. A beat-matched blend brings the new song in at the old one's tempo (the plan's ratio), exactly
+// on the old one's beat (even when the mixer reaches the switch a moment late), and eases it back to its own tempo
+// over the 8 seconds after. Not here yet: the DJ's voice.
 #pragma once
 
 #include <cstdint>
@@ -61,6 +62,11 @@ struct BlendState {
     std::string style;
     bool beatMatched = false;
     int64_t fadeMs = 0;
+    /** An Automix blend (false: the crossfade setting's). */
+    bool automix = false;
+    /** Beat-matched: the old song's beat length (ms), and the new song's tempo against its own at the start. */
+    float beatMs = 0;
+    float ratio = 1;
 };
 
 /** What's playing, as the speakers have it. */
