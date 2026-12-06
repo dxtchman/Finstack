@@ -255,11 +255,12 @@ struct TitleMenuButton: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(hovering ? 0.06 : 0)))
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovering = $0 }
-        .onTapGesture(coordinateSpace: .named("window")) { p in
+        .onTapGesture {
             let entries = Tab.allCases.map { t in
                 MenuEntry(t.title, t.icon, chosen: t == model.tab) { model.choose(t) }
             }
-            model.menu = MenuRequest(anchor: CGPoint(x: 16, y: p.y + 30), entries: entries, fromLeft: true)
+            // Under the title, from its left edge.
+            model.menu = MenuRequest(anchor: CGPoint(x: 16, y: 64), entries: entries, fromLeft: true)
         }
         .help("Other tabs")
     }

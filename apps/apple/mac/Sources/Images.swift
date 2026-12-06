@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 /// Pictures from the servers, kept in memory while they're used and on disk for next time (the core's image
@@ -9,7 +10,8 @@ final class ImageStore: @unchecked Sendable {
     private let session: URLSession
 
     private init() {
-        memory.countLimit = 800
+        memory.countLimit = 1500
+        memory.totalCostLimit = 320 << 20
         let config = URLSessionConfiguration.default
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Finstack/Images")
         config.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: 768 << 20, directory: dir)
@@ -25,9 +27,20 @@ final class ImageStore: @unchecked Sendable {
     func load(_ url: URL) async -> NSImage? {
         if let image = cached(url) { return image }
         guard let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
-              let image = NSImage(data: data) else { return nil }
-        memory.setObject(image, forKey: url as NSURL)
+              (response as? HTTPURLResponse)?.statusCode ?? 200 < 400 else { return nil }
+        // Decoded here, off the main thread, so scrolling never waits for a picture to unpack.
+        let image: NSImage
+        var cost = data.count
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let cg = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) {
+            image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            cost = cg.bytesPerRow * cg.height
+        } else if let decoded = NSImage(data: data) {
+            image = decoded
+        } else {
+            return nil
+        }
+        memory.setObject(image, forKey: url as NSURL, cost: cost)
         return image
     }
 }

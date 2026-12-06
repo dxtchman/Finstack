@@ -362,6 +362,8 @@ final class AppModel: ObservableObject {
 
     func open(_ kind: PageKind) {
         menu = nil
+        // Already showing (a second click, Now playing from the menu while it's open).
+        if pages.last?.kind == kind { return }
         withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { pages.append(PageEntry(kind: kind)) }
     }
 
@@ -374,7 +376,7 @@ final class AppModel: ObservableObject {
     func choose(_ tab: Tab) {
         menu = nil
         withAnimation(.easeOut(duration: 0.2)) {
-            pages.removeAll { $0.kind != .nowPlaying }
+            pages.removeAll()
             self.tab = tab
             barCompact = false
         }
@@ -650,6 +652,7 @@ final class AppModel: ObservableObject {
                 return true
             }
             if !pages.isEmpty { back(); return true }
+            if addingServer && !accounts.isEmpty { addingServer = false; return true }
             return false
         case 49:  // Space
             guard mods.isEmpty, !typing, song != nil else { return false }

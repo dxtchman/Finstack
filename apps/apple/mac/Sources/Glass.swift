@@ -98,7 +98,7 @@ struct FloatingGlass<S: InsettableShape>: ViewModifier {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             content
-                .glassEffect(.regular, in: shape)
+                .glassEffect(.regular.tint(G.surface.opacity(tint)), in: shape)
                 .overlay(GlassEdge(shape: shape, strength: 1))
                 .contentShape(shape)
         } else {
