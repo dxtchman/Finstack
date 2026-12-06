@@ -211,12 +211,14 @@ ApplicationWindow {
     function openAlbum(id) { if (id) open("album", { albumId: id }) }
     function openArtist(id) { if (id) open("artist", { artistId: id }) }
     function open(kind, props) {
+        // The taste profile is part of Stats now (Sonic Adventure keeps its own page).
+        if (kind === "taste" && !(props && props.mode === "adventure")) { kind = "stats"; props = { startAt: "taste" } }
         var comp = ({ album: albumPage, artist: artistPage, songs: songsPage, details: detailsPage, library: libraryPage,
                       queue: queuePage, nowplaying: nowPlayingPage, settings: settingsPage, genre: genrePage,
-                      taste: tastePage, addserver: addServerPage })[kind]
+                      taste: tastePage, stats: statsPage, addserver: addServerPage })[kind]
         if (!comp) return
         menu.close()
-        var shell = pageShell.createObject(pageHost, { kind: kind })
+        var shell = pageShell.createObject(pageHost, { kind: kind, props: props || {} })
         var content = comp.createObject(shell.holder, props || {})
         content.anchors.fill = shell.holder
         shell.content = content
@@ -282,7 +284,7 @@ ApplicationWindow {
         var sub = method === "music.instantMix" ? "From your server, like " + song.name : method === "music.sonicRadio" ? "Songs that sound like " + song.name : "Songs like " + song.name
         open("songs", { fetch: method, fetchId: song.id, title: title, subtitle: sub, covers: [Theme.image(song)] })
     }
-    // Leaves a song or its artist out of every mix and song radio (undone on the taste page).
+    // Leaves a song or its artist out of every mix and song radio (undone in the taste profile, on Stats).
     function blockSong(song, artist) {
         var name = artist ? Theme.artistOf(song).split(", ")[0] : song.name
         core.call("music.block", { accountId: musicAccount, kind: artist ? "artist" : "song", id: artist ? name : song.id, name: name }, function(ok, r) {
@@ -290,15 +292,78 @@ ApplicationWindow {
         })
     }
 
+    // ------------------------------------------------------------ where you were
+
+    // The tab, each tab's section and the page on top, kept as the setting ui.place as they change and opened again
+    // at the next start. While working on the look (FINSTACK_DEV) only {"restore": true} reads it, and nothing's kept.
+    property var place: ({})
+    property string musicSection: ""      // the Music tab's section (it tells us as it changes)
+    property string mediaSection: ""      // the Media tab's: "home" or a library
+    property bool placeReady: false       // what was saved has been opened again: from now on, changes are kept
+    readonly property bool keepPlace: !dev.hidden && !dev.tab && !dev.page
+    // The page that can be opened again from its ids: the top one (under the player or the queue), or none.
+    function placeNow() {
+        var p = { tab: currentTab, musicSection: musicSection, mediaSection: mediaSection }
+        for (var i = pageStack.length - 1; i >= 0; i--) {
+            var k = pageStack[i].kind, pr = pageStack[i].props || {}, keep = null
+            if (k === "album") keep = { kind: k, albumId: pr.albumId || "" }
+            else if (k === "artist") keep = { kind: k, artistId: pr.artistId || "" }
+            else if (k === "genre") keep = { kind: k, family: pr.family || "", genre: pr.genre || "" }
+            else if (k === "library") keep = { kind: k, accountId: pr.accountId || "", parentId: pr.parentId || "", title: pr.title || "" }
+            else if (k === "details") keep = { kind: k, accountId: pr.accountId || "", itemId: pr.itemId || "", season: pr.season || "" }
+            else if (k === "settings") keep = { kind: k, which: pr.which || "" }
+            else if (k === "stats") keep = { kind: k }
+            else if (k === "songs" && pr.playlistId) keep = { kind: "playlist", playlistId: pr.playlistId, title: pr.title || "" }
+            if (keep) { p.page = keep; break }
+            if (k !== "nowplaying" && k !== "queue") break
+        }
+        return p
+    }
+    function savePlace() { if (placeReady && keepPlace) placeTimer.restart() }
+    Timer { id: placeTimer; interval: 400; onTriggered: core.call("settings.set", { key: "ui.place", value: win.placeNow() }, function() {}) }
+    // Once the libraries are known: the page that was on top.
+    function restorePlace() {
+        if (placeReady) return
+        placeReady = true
+        var pg = place.page
+        if (!pg || !pg.kind || accounts.length === 0 || pageStack.length) return
+        var forMusic = ["album", "artist", "genre", "stats", "playlist"].indexOf(pg.kind) >= 0
+        if (forMusic && !musicAccount) return
+        if (pg.kind === "album" && pg.albumId) openAlbum(pg.albumId)
+        else if (pg.kind === "artist" && pg.artistId) openArtist(pg.artistId)
+        else if (pg.kind === "genre" && pg.family) open("genre", { family: pg.family, genre: pg.genre || "" })
+        else if (pg.kind === "library" && pg.parentId) open("library", { accountId: pg.accountId || mediaAccount, parentId: pg.parentId, title: pg.title || "" })
+        else if (pg.kind === "details" && pg.itemId) open("details", { accountId: pg.accountId || mediaAccount, itemId: pg.itemId, season: pg.season || "" })
+        else if (pg.kind === "settings" && (pg.which === "music" || pg.which === "media")) open("settings", { which: pg.which })
+        else if (pg.kind === "stats") open("stats", {})
+        else if (pg.kind === "playlist" && pg.playlistId) open("songs", { playlistId: pg.playlistId, title: pg.title || "" })
+    }
+    onLibrariesLoadedChanged: if (librariesLoaded) Qt.callLater(restorePlace)
+    onPageStackChanged: savePlace()
+    onMusicSectionChanged: savePlace()
+    onMediaSectionChanged: savePlace()
+
     Component.onCompleted: {
         // Working on the look (off the screen): nothing is ever heard, whatever gets clicked.
         if (dev.hidden) core.callNow("music.settings.set", { volume: 0 })
         var b = core.callNow("settings.get", { key: "ui.backdrop", default: "jellyfin" })
         if (b) Theme.backdrop = b
         if (dev.backdrop) Theme.backdrop = dev.backdrop
+        // The DJ card's colours, from the theme.
+        var glass = core.callNow("themes.get", { id: "glass" })
+        if (glass && glass.gradients && glass.gradients.dj && glass.gradients.dj.colors && glass.gradients.dj.colors.length >= 2)
+            Theme.djColors = glass.gradients.dj.colors
+        if (keepPlace || dev.restore) {
+            var saved = core.callNow("settings.get", { key: "ui.place", default: {} })
+            if (saved && typeof saved === "object") place = saved
+            if (place.tab && !dev.tab) tab = place.tab
+            // Kept as they were for a tab not opened this time.
+            musicSection = place.musicSection || ""
+            mediaSection = place.mediaSection || ""
+        } else placeReady = true
         refresh()
     }
-    onCurrentTabChanged: barCompact = false
+    onCurrentTabChanged: { barCompact = false; savePlace() }
     onAccountsChanged: if (accounts.length === 0) { pageStack.forEach(function(p) { p.destroy() }); pageStack = [] }
     // The start options' page, once there's something to show.
     property bool devPageOpened: false
@@ -307,6 +372,7 @@ ApplicationWindow {
         devPageOpened = true
         if (dev.page === "nowplaying" || dev.page === "queue") { open(dev.page, {}); if (dev.lyrics) Qt.callLater(function() { topPage.content.showLyrics = true }) }
         else if (dev.page === "taste") open("taste", { mode: dev.mode || "" })
+        else if (dev.page === "stats") open("stats", { startAt: dev.startAt || "" })
         else if (dev.page === "genre") open("genre", { family: "rock", genre: "Rock" })
         else if (dev.page === "settings") open("settings", { which: currentTab })
         else if (dev.page === "album" || dev.page === "artist") {
@@ -411,12 +477,14 @@ ApplicationWindow {
                 title: win.currentTitle
                 showSettings: win.currentTab !== "profile"
                 showRefresh: win.currentTab !== "profile"
+                showStats: win.currentTab === "music" && win.musicAccount !== ""
                 refreshing: win.currentTab === "music" ? !!win.musicSync : win.refreshing
                 onMenu: win.showMenu(header, 16, header.height - 2, win.tabs.map(function(t) {
                     return { text: t.title, icon: t.icon, chosen: t.id === win.currentTab, action: function() { win.tab = t.id } }
                 }), false)
                 onSettings: win.open("settings", { which: win.currentTab })
                 onRefresh: win.refreshTab()
+                onStats: win.open("stats", {})
             }
             Item {
                 id: tabBody
@@ -453,6 +521,7 @@ ApplicationWindow {
     Component { id: nowPlayingPage; NowPlaying {} }
     Component { id: settingsPage; TabSettings {} }
     Component { id: tastePage; TastePage {} }
+    Component { id: statsPage; StatsPage {} }
     Component { id: addServerPage; AddServerPage {} }
 
     // A blurred copy of the page, for the floating glass. Usually only the band at the bottom where the mini player

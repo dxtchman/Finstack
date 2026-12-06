@@ -1,8 +1,9 @@
 import QtQuick
 import QtQuick.Controls
+import Qt5Compat.GraphicalEffects
 
-// For You: the DJ, making a playlist from a sentence (and the ones made before), the mixes made from what you play
-// (Made for you, Moods, Decades), Sonic Adventure, and what Finstack has learned of your taste.
+// For You: the DJ's card (start a set, or ask it for a playlist from a sentence; the ones made before under it), the
+// mixes made from what you play (Made for you, Moods, Decades), Sonic Adventure, and your taste profile.
 Flickable {
     id: fy
     contentHeight: col.height + win.bottomRoom
@@ -64,72 +65,97 @@ Flickable {
         id: col
         width: fy.width
         spacing: 0
-        // The DJ.
+        // The DJ: start a set, or ask it for a playlist, on a card in the theme's DJ colours.
         Item {
             width: parent.width
             height: dj.height + 16
-            GlassCard {
+            Item {
                 id: dj
                 x: 16
                 y: 8
                 width: parent.width - 32
-                height: djCol.height + 32
-                radius: Theme.cardRadius
-                hovered: djPress.containsMouse
-                Column {
-                    id: djCol
-                    x: 16
-                    width: dj.width - 32
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text { text: fy.djOn ? "DJ is on" : "DJ"; color: Theme.text; font.pixelSize: Theme.titleMedium; font.weight: Font.DemiBold }
-                    Text {
-                        width: parent.width
-                        text: fy.djOn ? "Click to stop the DJ" : "A set for right now, blended on the beat, with someone talking you through it"
-                        color: Theme.dim
-                        font.pixelSize: Theme.bodySmall
-                        wrapMode: Text.WordWrap
+                height: djCol.height + 36
+                // The theme's DJ colours corner to corner, a little see-through so it still reads as glass.
+                Rectangle { id: djShape; anchors.fill: parent; radius: Theme.cardRadius; visible: false }
+                LinearGradient {
+                    anchors.fill: parent
+                    source: djShape
+                    start: Qt.point(0, 0)
+                    end: Qt.point(width, height)
+                    opacity: 0.86
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: Theme.djColors[0] }
+                        GradientStop { position: 1; color: Theme.djColors[Theme.djColors.length - 1] }
                     }
                 }
-                Press { id: djPress; hoverScale: 1; pressScale: 0.98; onClicked: core.call("music.dj", { accountId: win.musicAccount, on: !fy.djOn }, win.musicDone) }
-            }
-        }
-        // Make a playlist from a sentence.
-        Item {
-            width: parent.width
-            height: prompt.height + 16
-            GlassCard {
-                id: prompt
-                x: 16
-                y: 8
-                width: parent.width - 32
-                height: promptCol.height + 32
-                radius: Theme.cardRadius
+                Edge { anchors.fill: parent; radius: Theme.cardRadius; strength: 1 }
                 Column {
-                    id: promptCol
-                    x: 16
-                    y: 16
-                    width: parent.width - 32
-                    spacing: 4
-                    Row {
-                        spacing: 8
-                        Icon { name: "sparkle"; size: 20; color: Theme.accent; anchors.verticalCenter: parent.verticalCenter }
-                        Text { text: "Make a playlist"; color: Theme.text; font.pixelSize: Theme.titleMedium; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                    id: djCol
+                    x: 18
+                    y: 18
+                    width: dj.width - 36
+                    spacing: 14
+                    Item {
+                        width: parent.width
+                        height: Math.max(44, djText.height)
+                        Rectangle {
+                            id: djIcon
+                            width: 44
+                            height: 44
+                            radius: 22
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: Qt.rgba(1, 1, 1, 0.18)
+                            Icon { anchors.centerIn: parent; name: "headphones"; size: 22; color: "white" }
+                        }
+                        Column {
+                            id: djText
+                            anchors { left: djIcon.right; leftMargin: 14; right: djButton.left; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                            Text { text: fy.djOn ? "DJ is on" : "DJ"; color: "white"; font.pixelSize: Theme.titleMedium; font.weight: Font.Bold }
+                            Text {
+                                width: parent.width
+                                text: fy.djOn ? "Playing a set for right now. Stop it whenever you like." : "A set for right now, blended on the beat, with someone talking you through it"
+                                color: Qt.rgba(1, 1, 1, 0.82)
+                                font.pixelSize: Theme.bodySmall
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                        // Start or stop the set.
+                        Item {
+                            id: djButton
+                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                            width: djButtonText.implicitWidth + 36
+                            height: 38
+                            GlassCard { anchors.fill: parent; lens: true; hovered: djPress.containsMouse }
+                            Text { id: djButtonText; anchors.centerIn: parent; text: fy.djOn ? "Stop" : "Start"; color: "white"; font.pixelSize: Theme.labelLarge; font.weight: Font.DemiBold }
+                            Press { id: djPress; onClicked: core.call("music.dj", { accountId: win.musicAccount, on: !fy.djOn }, win.musicDone) }
+                        }
                     }
                     Text {
                         width: parent.width
-                        bottomPadding: 8
-                        text: "Say what you want to hear, like \"chill 90s hip hop for studying\" or \"an hour of upbeat rock, no metal\"."
-                        color: Theme.dim
+                        text: "Or ask the DJ for a playlist, like \"chill 90s hip hop for studying\" or \"an hour of upbeat rock, no metal\"."
+                        color: Qt.rgba(1, 1, 1, 0.82)
                         font.pixelSize: Theme.bodySmall
                         wrapMode: Text.WordWrap
                     }
                     Row {
                         width: parent.width
                         spacing: 8
-                        GlassField { id: promptField; width: parent.width - makeButton.width - 8; placeholderText: "Describe a playlist"; onAccepted: fy.make() }
-                        PillButton { id: makeButton; height: 44; text: "Make"; busy: fy.making; enabled: promptField.text.trim() !== "" && !fy.making; onClicked: fy.make() }
+                        GlassField {
+                            id: promptField
+                            width: parent.width - makeButton.width - 8
+                            placeholderText: "Describe a playlist"
+                            placeholderTextColor: Qt.rgba(1, 1, 1, 0.6)
+                            onAccepted: fy.make()
+                            background: Rectangle {
+                                radius: height / 2
+                                color: Qt.rgba(1, 1, 1, promptField.activeFocus ? 0.2 : 0.13)
+                                border.width: 1
+                                border.color: Qt.rgba(1, 1, 1, promptField.activeFocus ? 0.6 : 0.28)
+                            }
+                        }
+                        PillButton { id: makeButton; height: 44; icon: "sparkle"; text: "Make"; busy: fy.making; enabled: promptField.text.trim() !== "" && !fy.making; onClicked: fy.make() }
                     }
-                    Text { visible: fy.makeProblem !== ""; topPadding: 6; width: parent.width; text: fy.makeProblem; color: Theme.error; font.pixelSize: Theme.bodySmall; wrapMode: Text.WordWrap }
+                    Text { visible: fy.makeProblem !== ""; width: parent.width; text: fy.makeProblem; color: "#FFD6D6"; font.pixelSize: Theme.bodySmall; wrapMode: Text.WordWrap }
                 }
             }
         }
@@ -164,7 +190,7 @@ Flickable {
                 Press { id: advPress; hoverScale: 1; pressScale: 0.98; onClicked: win.open("taste", { mode: "adventure" }) }
             }
         }
-        PillButton { x: 8; kind: "text"; pad: 12; text: "What Finstack has learned of your taste"; onClicked: win.open("taste", {}) }
+        PillButton { x: 8; kind: "text"; pad: 12; icon: "stats"; text: "Your taste profile"; onClicked: win.open("stats", { startAt: "taste" }) }
         Item { width: 1; height: 8 }
         Item {
             width: parent.width

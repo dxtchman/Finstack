@@ -539,7 +539,7 @@ Item {
         id: blockAsk
         readonly property string artist: Theme.artistOf(np.song).split(", ")[0]
         title: "Block " + artist + "?"
-        text: "Their songs won't play in your mixes, song radio or the DJ's sets. You can undo it on the taste page."
+        text: "Their songs won't play in your mixes, song radio or the DJ's sets. You can undo it in your taste profile, on the Stats page."
         buttons: [
             PillButton { text: "Block"; onClicked: { blockAsk.close(); win.blockSong(np.song, true); win.nextSong() } },
             PillButton { kind: "text"; text: "Cancel"; onClicked: blockAsk.close() }

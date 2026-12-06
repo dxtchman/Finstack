@@ -136,34 +136,30 @@ Flickable {
                 bottomPadding: 12
                 Repeater {
                     model: Theme.backdrops
+                    // A glass tile with a small live copy of the backdrop; the chosen one is the lens, with a tick.
                     Item {
                         id: tile
                         readonly property bool chosen: Theme.backdrop === modelData.id
                         width: tiles.tileW
-                        height: swatch.height + 26
+                        height: swatch.height + 12 + 28
+                        GlassCard { anchors.fill: parent; radius: 20; lens: tile.chosen; hovered: tp.containsMouse }
                         Item {
                             id: swatch
-                            width: tiles.tileW
-                            height: Math.round(tiles.tileW * 0.64)
-                            Rectangle {
-                                anchors.fill: parent
-                                anchors.margins: -3
-                                radius: 19
-                                color: "transparent"
-                                border.width: 2
-                                border.color: tile.chosen ? Theme.accent : (tp.containsMouse ? Qt.rgba(1, 1, 1, 0.3) : "transparent")
-                            }
+                            x: 6
+                            y: 6
+                            width: tile.width - 12
+                            height: Math.round(width * 0.62)
                             Item {
                                 anchors.fill: parent
                                 layer.enabled: true
-                                layer.effect: OpacityMask { maskSource: Rectangle { width: swatch.width; height: swatch.height; radius: 16 } }
+                                layer.effect: OpacityMask { maskSource: Rectangle { width: swatch.width; height: swatch.height; radius: 14 } }
                                 Backdrop { anchors.fill: parent; kind: modelData.id; cover: modelData.id === "nowplaying" ? Theme.image(win.music ? win.music.song : null) : "" }
                                 Icon { visible: modelData.id === "nowplaying"; anchors.centerIn: parent; name: "music"; size: 26; color: Qt.rgba(1, 1, 1, 0.5) }
                             }
-                            Edge { anchors.fill: parent; radius: 16; strength: 0.6 }
+                            Edge { anchors.fill: parent; radius: 14; strength: 0.6 }
                             Rectangle {
                                 visible: tile.chosen
-                                anchors { right: parent.right; top: parent.top; margins: 8 }
+                                anchors { right: parent.right; top: parent.top; margins: 7 }
                                 width: 22
                                 height: 22
                                 radius: 11
@@ -172,13 +168,16 @@ Flickable {
                             }
                         }
                         Text {
-                            anchors { top: swatch.bottom; topMargin: 6; horizontalCenter: swatch.horizontalCenter }
+                            anchors { top: swatch.bottom; topMargin: 7; horizontalCenter: parent.horizontalCenter }
+                            width: parent.width - 12
+                            horizontalAlignment: Text.AlignHCenter
                             text: modelData.name
                             color: tile.chosen ? Theme.text : Theme.dim
                             font.pixelSize: Theme.bodySmall
                             font.weight: tile.chosen ? Font.DemiBold : Font.Normal
+                            elide: Text.ElideRight
                         }
-                        Press { id: tp; target: swatch; hoverScale: 1.03; pressScale: 0.95; onClicked: win.setBackdrop(modelData.id) }
+                        Press { id: tp; hoverScale: 1.03; pressScale: 0.95; onClicked: win.setBackdrop(modelData.id) }
                     }
                 }
             }

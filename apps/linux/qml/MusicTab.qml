@@ -5,7 +5,10 @@ import QtQuick
 // after that, Refresh catches up.
 Item {
     id: tab
-    property string section: win.dev.tab === "music" && win.dev.section ? win.dev.section : "foryou"
+    // The section: the start option's, else the one you were on last time.
+    property string section: win.dev.tab === "music" && win.dev.section ? win.dev.section : (known(win.place.musicSection) ? win.place.musicSection : "foryou")
+    function known(id) { for (var i = 0; i < sections.length; i++) if (sections[i][0] === id) return true; return false }
+    onSectionChanged: win.musicSection = section
     readonly property string query: search.text.trim()
     property string debounced: ""
     onQueryChanged: queryTimer.restart()
@@ -17,7 +20,7 @@ Item {
     readonly property string account: win.musicAccount
     property bool started: false
     onAccountChanged: start()
-    Component.onCompleted: start()
+    Component.onCompleted: { win.musicSection = section; start() }
     function start() {
         if (!account || started) return
         started = true
