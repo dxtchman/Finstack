@@ -119,6 +119,21 @@ internal fun PlaylistList(model: AppModel, list: MusicList, account: String, que
     val theme = LocalTheme.current
     LoadMore(model, list, account, query, { list.list.firstVisibleItemIndex }) { list.list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
     LazyColumn(state = list.list, contentPadding = PaddingValues(bottom = bottomRoom), modifier = Modifier.fillMaxSize()) {
+        // The playlists the DJ made from a sentence head the list (one item, so the letter scrubber skips past it).
+        if (list.dj.isNotEmpty()) item(key = "dj") {
+            Column {
+                Text("Made by the DJ", style = MaterialTheme.typography.titleMedium, color = theme.text.toColor(),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp))
+                for (p in list.dj) DjPlaylistRow(p) {
+                    val mix = promptMix(JSONObject().put("id", p.optString("id")).put("title", p.optString("name"))
+                        .put("summary", p.optString("summary")).put("text", p.optString("text")))
+                        .put("covers", p.optJSONArray("covers") ?: JSONArray()).put("count", p.optInt("childCount"))
+                    model.open(MixPage(account, mix, "music.prompt.songs"))
+                }
+                if (list.items.isNotEmpty()) Text("On your server", style = MaterialTheme.typography.titleMedium,
+                    color = theme.text.toColor(), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp))
+            }
+        }
         itemsIndexed(list.items, key = { i, p -> "${list.base + i}/${p.id}" }) { _, playlist ->
             Row(
                 Modifier.fillMaxWidth().clickable { model.open(PlaylistPage(account, playlist.id, playlist.name)) }
@@ -135,6 +150,30 @@ internal fun PlaylistList(model: AppModel, list: MusicList, account: String, que
             }
         }
         if (list.loading) item { ListSpinner() }
+    }
+}
+
+/** A playlist the DJ made: four of its covers in a square (as its mix card), its name, how many songs and how long. */
+@Composable
+private fun DjPlaylistRow(p: JSONObject, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    val covers = strings(p.optJSONArray("covers"))
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(52.dp).clip(RoundedCornerShape(6.dp)).background(theme.surfaceHigh.toColor())) {
+            if (covers.size >= 4) Column(Modifier.fillMaxSize()) {
+                for (row in 0 until 2) Row(Modifier.weight(1f)) {
+                    for (col in 0 until 2) MusicCover(covers[row * 2 + col], size = null, corner = 0.dp,
+                        modifier = Modifier.weight(1f).fillMaxHeight())
+                }
+            } else MusicCover(covers.firstOrNull() ?: "", 52.dp)
+        }
+        Column(Modifier.padding(start = 14.dp).weight(1f)) {
+            Text(p.optString("name"), style = MaterialTheme.typography.titleSmall, color = theme.text.toColor(),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(songCount(p.optInt("childCount"), p.optLong("runtimeMs")), style = MaterialTheme.typography.bodySmall,
+                color = theme.textDim.toColor(), maxLines = 1)
+        }
     }
 }
 

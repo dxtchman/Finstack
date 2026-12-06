@@ -386,6 +386,14 @@ struct MixPage: View {
                             } else {
                                 Note("Nothing in your library fits this yet.")
                             }
+                            // A playlist the DJ made (from For You or Playlists) can be deleted here.
+                            if mix.fetch == "music.prompt.songs" {
+                                Button(action: askDelete) {
+                                    Text("Delete playlist").font(.labelLarge).foregroundStyle(G.dim).padding(8)
+                                }
+                                .buttonStyle(PressStyle(scale: 0.97))
+                                .hoverGlow()
+                            }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(16)
@@ -405,6 +413,23 @@ struct MixPage: View {
                 songs = try await Core.shared.obj(mix.fetch, ["accountId": account, "id": mix.id]).a("songs")
             } catch { self.error = error.localizedDescription }
         }
+    }
+
+    private func askDelete() {
+        let id = mix.id
+        let delete: () -> Void = {
+            guard let account = model.musicAccount else { return }
+            Task {
+                do {
+                    _ = try await Core.shared.obj("music.prompt.delete", ["accountId": account, "id": id])
+                    model.musicVersion += 1
+                    model.back()
+                } catch { model.say(error.localizedDescription) }
+            }
+        }
+        model.dialog = Dialog(kind: .confirm(title: "Delete “\(mix.title)”?",
+                                             text: "The DJ made it from what you asked for. The songs stay in your library.",
+                                             button: "Delete", action: delete))
     }
 
     private func card(_ count: Int) -> JSON {

@@ -38,7 +38,9 @@ SongListPage {
             })
         } }
     }
-    extra: playlistId === "" ? null : deleteButton
+    // One of your playlists, or one the DJ made (deleted from For You's row and Playlists alike).
+    readonly property bool madeByDj: playlistId === "" && fetch === "music.prompt.songs"
+    extra: playlistId !== "" || madeByDj ? deleteButton : null
     Component {
         id: deleteButton
         PillButton { kind: "text"; text: "Delete playlist"; fontSize: Theme.bodySmall; onClicked: confirmDelete.open() }
@@ -46,15 +48,16 @@ SongListPage {
     GlassDialog {
         id: confirmDelete
         title: "Delete “" + pg.title + "”?"
-        text: "It's deleted on the server too. The songs stay in your library."
+        text: pg.madeByDj ? "The DJ made it from what you asked for. The songs stay in your library."
+                          : "It's deleted on the server too. The songs stay in your library."
         buttons: [
             PillButton {
                 text: "Delete"
                 onClicked: {
                     confirmDelete.close()
-                    core.call("music.playlist.delete", { accountId: win.musicAccount, id: pg.playlistId }, function(ok, r) {
-                        if (ok) { win.musicVersion++; win.back() } else win.say(r.message)
-                    })
+                    var done = function(ok, r) { if (ok) { win.musicVersion++; win.back() } else win.say(r.message) }
+                    if (pg.madeByDj) core.call("music.prompt.delete", { accountId: win.musicAccount, id: pg.fetchId }, done)
+                    else core.call("music.playlist.delete", { accountId: win.musicAccount, id: pg.playlistId }, done)
                 }
             },
             PillButton { kind: "text"; text: "Keep it"; onClicked: confirmDelete.close() }

@@ -143,7 +143,7 @@ internal fun MixCard(mix: JSONObject, width: Dp, onClick: () -> Unit) {
 }
 
 /** A list of songs from the core (a mix, a song radio, an Instant mix), played in that order. */
-class MixPage(val accountId: String, val mix: JSONObject, private val fetch: String = "music.mix") : Page() {
+class MixPage(val accountId: String, val mix: JSONObject, val fetch: String = "music.mix") : Page() {
     var songs by mutableStateOf<List<Item>?>(null)
     var error by mutableStateOf<String?>(null)
     val list = LazyListState()
@@ -166,6 +166,33 @@ fun MixScreen(model: AppModel, page: MixPage) {
     val theme = LocalTheme.current
     LaunchedEffect(page) { page.start(model.core) }
     val songs = page.songs
+    // A playlist the DJ made (from For You or Playlists): it can be deleted here.
+    val madeByDj = page.fetch == "music.prompt.songs"
+    var confirmDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    if (confirmDelete) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete “${page.mix.optString("title")}”?") },
+            text = { Text("The DJ made it from what you asked for. The songs stay in your library.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        try {
+                            model.core.obj("music.prompt.delete", JSONObject().put("accountId", page.accountId)
+                                .put("id", page.mix.optString("id")))
+                            model.musicVersionBump()
+                            model.back()
+                        } catch (e: CoreException) {
+                            model.playback.problem = e.message
+                        }
+                    }
+                }) { Text("Delete", color = theme.error.toColor()) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep it") } },
+        )
+    }
     Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
         BackBar(page.mix.optString("title"), onBack = { model.back() })
         when {
@@ -181,6 +208,9 @@ fun MixScreen(model: AppModel, page: MixPage) {
                             onShuffle = { model.playSongs(page.accountId, songs, shuffle = true) },
                             onQueue = { model.playback.addToQueue(page.accountId, idsJson(songs.map { it.id }), next = false) },
                         )
+                        if (madeByDj) TextButton(onClick = { confirmDelete = true }) {
+                            Text("Delete playlist", color = theme.textDim.toColor())
+                        }
                     }
                 }
                 itemsIndexed(songs, key = { i, s -> "$i/${s.id}" }) { _, song ->

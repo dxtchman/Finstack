@@ -83,6 +83,8 @@ final class MusicListModel: ObservableObject {
     @Published var total = -1
     @Published var loading = false
     @Published var error: String?
+    /// Playlists: the ones the DJ made, which head the list (music.playlists' dj, with the first page).
+    @Published var dj: [JSON] = []
     private var account = ""
     private var query = ""
     private var sortBy = ""
@@ -124,8 +126,10 @@ final class MusicListModel: ObservableObject {
         if !query.isEmpty { p["search"] = query }
         for (k, v) in extra { p[k] = v }
         do {
+            let first = items.isEmpty
             let page = try await Core.shared.obj(method, p)
             guard asked == generation else { return }
+            if first { dj = page.a("dj") }
             items += page.a("items")
             total = page["total"] == nil ? items.count : page.i("total")
         } catch {
@@ -178,7 +182,7 @@ struct ListStatus: View {
     var body: some View {
         if let e = list.error {
             Note(e, error: true)
-        } else if list.items.isEmpty && !list.loading && list.total == 0 && !model.syncing && model.syncError == nil {
+        } else if list.items.isEmpty && list.dj.isEmpty && !list.loading && list.total == 0 && !model.syncing && model.syncError == nil {
             Note(query.isEmpty ? empty : "Nothing matches “\(query)”.")
         }
     }
@@ -399,11 +403,20 @@ struct PlaylistsSection: View {
         let query = model.musicQuery.trimmingCharacters(in: .whitespaces)
         let marks = query.isEmpty ? letters : []
         VStack(spacing: 0) {
-            CountLine(total: list.total, one: "playlist", many: "playlists")
-            ListStatus(list: list, query: query, empty: "No playlists yet. Add songs to one from a song's menu.")
+            // The DJ's playlists count too.
+            CountLine(total: max(0, list.total) + list.dj.count, one: "playlist", many: "playlists")
+            ListStatus(list: list, query: query, empty: "No playlists yet. Add songs to one from a song's menu, or ask the DJ for one on For You.")
             ScrollViewReader { proxy in
                 PageScroll {
                     LazyVStack(spacing: 0) {
+                        // The playlists the DJ made from a sentence head the list, newest first.
+                        if !list.dj.isEmpty {
+                            PlaylistGroupTitle(text: "Made by the DJ")
+                            ForEach(Array(list.dj.enumerated()), id: \.offset) { _, p in
+                                DjPlaylistRow(playlist: p) { model.open(.mix(djMix(p))) }
+                            }
+                            if !list.items.isEmpty { PlaylistGroupTitle(text: "On your server").padding(.top, 10) }
+                        }
                         ForEach(Array(list.items.enumerated()), id: \.offset) { i, p in
                             PlaylistRow(playlist: p) { model.open(.playlist(p.id, p.s("name"))) }
                                 .id(i)
@@ -437,6 +450,65 @@ struct PlaylistsSection: View {
         .task(id: "\(model.musicAccount ?? "")|\(model.musicVersion)") {
             letters = await musicLetters(model.musicAccount, "playlists")
         }
+    }
+}
+
+/// A heading inside the Playlists list ("Made by the DJ", "On your server").
+struct PlaylistGroupTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.titleMedium).foregroundStyle(G.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 4)
+    }
+}
+
+/// A playlist the DJ made, as the page its mix card opens (the same as from For You).
+func djMix(_ p: JSON) -> MixRef {
+    var mix = promptMix(["id": p.id, "title": p.s("name"), "summary": p.s("summary"), "text": p.s("text"), "count": p.i("childCount")])
+    mix["covers"] = p["covers"] as? [String] ?? []
+    return MixRef(mix: mix, fetch: "music.prompt.songs")
+}
+
+/// A playlist the DJ made: four of its covers in a square (as its mix card), its name, how many songs and how long.
+struct DjPlaylistRow: View {
+    let playlist: JSON
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let covers = playlist["covers"] as? [String] ?? []
+        HStack(spacing: 14) {
+            Group {
+                if covers.count >= 4 {
+                    VStack(spacing: 0) {
+                        ForEach(0..<2, id: \.self) { row in
+                            HStack(spacing: 0) {
+                                ForEach(0..<2, id: \.self) { col in
+                                    MusicCover(url: URL(string: covers[row * 2 + col]), size: 26, corner: 0)
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                } else {
+                    MusicCover(url: URL(string: covers.first ?? ""), size: 52)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(playlist.s("name")).font(.titleSmall).foregroundStyle(G.text).lineLimit(1)
+                Text(songCount(playlist.i("childCount"), playlist.d("runtimeMs"))).font(.bodySmall).foregroundStyle(G.dim)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(G.dim.opacity(hovering ? 1 : 0))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(hovering ? 0.06 : 0)).padding(.horizontal, 6))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(perform: action)
     }
 }
 
@@ -802,6 +874,8 @@ struct DjCard: View {
                     text = ""
                     r["text"] = t
                     model.open(.mix(MixRef(mix: promptMix(r, songs: songs), fetch: "music.prompt.songs")))
+                    // Playlists lists it too.
+                    model.musicVersion += 1
                     await loadMade()
                 }
             } catch {

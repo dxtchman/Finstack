@@ -127,10 +127,17 @@ class MusicList(private val method: String, private val sortBy: String, private 
     var total by mutableIntStateOf(-1)
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    /** Playlists: the ones the DJ made, which head the list (music.playlists' dj, with the first page). */
+    var dj by mutableStateOf<List<JSONObject>>(emptyList())
     val grid = LazyGridState()
     val list = LazyListState()
     private var shownFor: String? = null
     private var generation = 0
+
+    /** Loads the first page again the next time the list shows (something was added that the copy doesn't track). */
+    fun refresh() {
+        shownFor = null
+    }
 
     val canLoadMore: Boolean get() = !loading && error == null && (total < 0 || base + items.size < total)
     val canLoadBefore: Boolean get() = !loading && error == null && base > 0
@@ -159,6 +166,7 @@ class MusicList(private val method: String, private val sortBy: String, private 
         try {
             val page = core.obj(method, params(accountId, query, base + items.size, 200))
             if (asked != generation) return
+            if (!more) dj = objects(page.optJSONArray("dj"))
             items.addAll(items(page.optJSONArray("items")))
             total = page.optInt("total", base + items.size)
         } catch (e: CoreException) {
@@ -448,7 +456,8 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
             "songs" -> list?.total?.takeIf { it > 0 }?.let { it to (if (it == 1) "song" else "songs") }
             "albums" -> list?.total?.takeIf { it > 0 }?.let { it to (if (it == 1) "album" else "albums") }
             "artists" -> list?.total?.takeIf { it > 0 }?.let { it to (if (it == 1) "artist" else "artists") }
-            "playlists" -> list?.total?.takeIf { it > 0 }?.let { it to (if (it == 1) "playlist" else "playlists") }
+            // The DJ's playlists count too.
+            "playlists" -> list?.let { (it.total.coerceAtLeast(0)) + it.dj.size }?.takeIf { it > 0 }?.let { it to (if (it == 1) "playlist" else "playlists") }
             "genres" -> home.genres?.size?.takeIf { it > 0 }?.let { it to (if (it == 1) "genre" else "genres") }
             else -> null
         }
@@ -457,7 +466,7 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
         list?.error?.let {
             Text(it, color = theme.error.toColor(), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
         }
-        if (list != null && list.items.isEmpty() && !list.loading && list.total == 0 && model.musicSync == null &&
+        if (list != null && list.items.isEmpty() && list.dj.isEmpty() && !list.loading && list.total == 0 && model.musicSync == null &&
             model.musicSyncError == null) {
             Text(if (query.isNotBlank()) "Nothing matches “$query”." else emptyText(section, home.songList),
                 color = theme.textDim.toColor(), modifier = Modifier.padding(20.dp))
@@ -483,7 +492,9 @@ private fun MusicSection(model: AppModel, home: MusicHome, account: String, sect
                     jump?.cancel()
                     jump = scope.launch {
                         val at = list.jumpTo(model.core, account, query, model.musicVersion, start)
-                        if (section in listOf("albums", "artists", "songs")) list.grid.scrollToItem(at) else list.list.scrollToItem(at)
+                        if (section in listOf("albums", "artists", "songs")) list.grid.scrollToItem(at)
+                        // Playlists: past the DJ's, which head the list.
+                        else list.list.scrollToItem(at + (if (list.dj.isNotEmpty()) 1 else 0))
                     }
                 }
             }

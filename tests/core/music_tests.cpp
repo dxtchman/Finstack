@@ -1313,8 +1313,26 @@ TEST_CASE("radio modes, Automix on by default, Sonic radio without a map, and pl
     CHECK(list[0]["count"] == made["songs"].size());
     const Json again = f.ok("music.prompt.songs", f.with({{"id", list[0]["id"]}}));
     CHECK(again["songs"].size() == made["songs"].size());
+    // They head the Playlists list too, with their covers, and the search finds them.
+    Json playlists = f.ok("music.playlists", f.with({}));
+    REQUIRE(playlists["dj"].size() == 1);
+    CHECK(playlists["djTotal"] == 1);
+    CHECK(playlists["total"] == 2);  // the server's own stay as they were
+    const Json dj = playlists["dj"][0];
+    CHECK(dj["id"] == list[0]["id"]);
+    CHECK(dj["kind"] == "dj");
+    CHECK(dj["name"] == made["title"]);
+    CHECK(dj["childCount"] == made["songs"].size());
+    CHECK(dj["runtimeMs"].get<int64_t>() > 0);
+    CHECK(dj["covers"].size() >= 1);
+    CHECK(dj["covers"].size() <= 4);
+    CHECK(f.ok("music.playlists", f.with({{"search", "DANCE"}}))["dj"].size() == 1);
+    CHECK(f.ok("music.playlists", f.with({{"search", "road"}}))["dj"].empty());
+    CHECK(f.ok("music.playlists", f.with({{"search", "road"}}))["total"] == 1);
+    CHECK_FALSE(f.ok("music.playlists", f.with({{"start", 1}})).contains("dj"));
     f.ok("music.prompt.delete", f.with({{"id", list[0]["id"]}}));
     CHECK(f.ok("music.prompts", f.with({}))["prompts"].empty());
+    CHECK(f.ok("music.playlists", f.with({}))["dj"].empty());
     // Sonic Adventure needs the map.
     f.fail("music.adventure", f.with({{"from", "song-0101"}, {"to", "song-0102"}}));
 }

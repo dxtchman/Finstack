@@ -62,7 +62,7 @@ import org.json.JSONObject
 private val GRADIENTS = listOf("#ff7b4397" to "#ffdc2430", "#ff1d976c" to "#ff93f9b9", "#ff4568dc" to "#ffb06ab3",
     "#ffff512f" to "#ffdd2476", "#ff0f2027" to "#ff2c5364", "#ffee9ca7" to "#ffffdde1")
 
-private fun promptMix(p: JSONObject, songs: List<Item>? = null): JSONObject {
+internal fun promptMix(p: JSONObject, songs: List<Item>? = null): JSONObject {
     val (c1, c2) = GRADIENTS[(p.optString("text").hashCode() and 0x7fffffff) % GRADIENTS.size]
     val mix = JSONObject().put("id", p.optString("id")).put("title", p.optString("title"))
         .put("subtitle", p.optString("summary")).put("c1", c1).put("c2", c2)
@@ -104,6 +104,8 @@ internal fun DjCard(model: AppModel, account: String) {
                     text = ""
                     model.open(MixPage(account, promptMix(r.put("text", t), songs), "music.prompt.songs"))
                     made = objects(model.core.obj("music.prompts", JSONObject().put("accountId", account)).optJSONArray("prompts"))
+                    // Playlists lists it too.
+                    model.musicHome.playlists.refresh()
                 }
             } catch (e: CoreException) {
                 problem = e.message ?: ""
