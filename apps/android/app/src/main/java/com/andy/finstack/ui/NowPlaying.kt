@@ -479,7 +479,7 @@ fun NowPlayingScreen(model: AppModel) {
             GlassIcon(Icons.Outlined.AddCircleOutline, "Add to a playlist") { picking = true }
             Spacer(Modifier.width(10.dp))
             GlassIcon(if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (liked) "Liked" else "Like",
-                tint = if (liked) main else Color.White) { liked = !liked; model.setFavorite(account, song) }
+                on = liked) { liked = !liked; model.setFavorite(account, song) }
         }
 
         val duration = music.optLong("durationMs").coerceAtLeast(1)
@@ -511,9 +511,10 @@ fun NowPlayingScreen(model: AppModel) {
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             val shuffle = music.optBoolean("shuffle")
-            IconButton(onClick = { playback.setShuffle(!shuffle) }) {
+            Box(Modifier.size(48.dp).clip(CircleShape).onLens(shuffle, CircleShape).clickable { playback.setShuffle(!shuffle) },
+                contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Shuffle, contentDescription = if (shuffle) "Shuffle on" else "Shuffle off",
-                    tint = if (shuffle) main else dim, modifier = Modifier.size(28.dp))
+                    tint = if (shuffle) onLensColor() else dim, modifier = Modifier.size(28.dp))
             }
             IconButton(onClick = { playback.previousSong() }, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = text, modifier = Modifier.size(44.dp))
@@ -551,7 +552,8 @@ fun NowPlayingScreen(model: AppModel) {
             // Repeat; hold for radio, as Sonicwave has it: what plays when the queue runs out.
             val radioMode = model.musicSettings.optString("radioMode").ifBlank { "off" }
             var radioCorner by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-            Column(Modifier.clip(RoundedCornerShape(12.dp))
+            val repeatOn = repeat != "off" || (radioMode != "off" && repeat == "off")
+            Column(Modifier.clip(lensShape()).onLens(repeatOn, lensShape())
                 .onGloballyPositioned { c ->
                     val p = c.positionInRoot()
                     radioCorner = androidx.compose.ui.geometry.Offset(p.x + c.size.width, p.y)
@@ -572,17 +574,18 @@ fun NowPlayingScreen(model: AppModel) {
                             add(MenuEntry("Sonic radio from this song", Icons.Filled.GraphicEq) { model.openSonicRadio(account, song) })
                         })
                     },
-                ).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                ).padding(horizontal = 8.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val radioOn = radioMode != "off" && repeat == "off"
                 Icon(if (repeat == "one") Icons.Filled.RepeatOne else if (radioOn) radioIcon(radioMode) else Icons.Filled.Repeat,
-                    contentDescription = "Repeat (hold for radio)", tint = if (repeat != "off" || radioOn) main else dim,
+                    contentDescription = "Repeat (hold for radio)", tint = if (repeatOn) onLensColor() else dim,
                     modifier = Modifier.size(28.dp))
                 Text(when {
                     repeat == "one" -> "repeat 1"
                     repeat == "all" -> "repeat"
                     radioOn -> RADIO_MODES.firstOrNull { it.first == radioMode }?.second ?: "radio"
                     else -> "hold"
-                }, style = MaterialTheme.typography.labelSmall, color = dim)
+                }, style = MaterialTheme.typography.labelSmall, color = if (repeatOn) onLensColor() else dim,
+                    fontWeight = if (repeatOn) FontWeight.SemiBold else null)
             }
         }
 
@@ -590,17 +593,18 @@ fun NowPlayingScreen(model: AppModel) {
         val sleep = music.optJSONObject("sleep")
         val speed = music.optDouble("speed", 1.0)
         val automix = model.musicSettings.optBoolean("automix")
+        val eqOn = model.musicSettings.optJSONObject("sound")?.optJSONObject("eq")?.optBoolean("on") == true
+        val pitched = abs(music.optDouble("pitch", 1.0) - 1) > 0.001
         Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp)
             .then(if (theme.glass) Modifier.liquidGlass(RoundedCornerShape(50), Color.White.copy(alpha = 0.05f)).padding(horizontal = 8.dp, vertical = 4.dp)
                   else Modifier), horizontalArrangement = Arrangement.SpaceBetween) {
             ToolButton(Icons.Filled.FormatQuote, "Lyrics", on = showLyrics, color = main, enabled = extras.lyrics.isNotEmpty()) {
                 showLyrics = !showLyrics
             }
-            ToolButton(Icons.Filled.Equalizer, "EQ", on = false, color = main) { model.open(SoundPage()) }
-            ToolButton(Icons.Filled.Timer, if (sleep == null) "Sleep" else if (sleep.optBoolean("endOfSong")) "End" else formatClock(sleep.optLong("leftMs")),
-                on = sleep != null, color = main) { sleepOpen = true }
-            ToolButton(Icons.Filled.Speed, if (abs(speed - 1) > 0.001) String.format(Locale.US, "%.2g×", speed) else "Speed",
-                on = abs(speed - 1) > 0.001 || abs(music.optDouble("pitch", 1.0) - 1) > 0.001, color = main) { speedOpen = true }
+            ToolButton(Icons.Filled.Equalizer, "EQ", on = eqOn, color = main) { model.open(SoundPage()) }
+            ToolButton(Icons.Filled.Timer, sleepWord(sleep), on = sleep != null, color = main) { sleepOpen = true }
+            ToolButton(Icons.Filled.Speed, if (abs(speed - 1) > 0.001) speedWord(speed) else "Speed",
+                on = abs(speed - 1) > 0.001 || pitched, color = main) { speedOpen = true }
             // Automix on or off, with a word about it; hold for its options (as Sonicwave has it).
             ToolButton(Icons.Filled.AllInclusive, "Automix", on = automix, color = main, onLongClick = { automixOpen = true }) {
                 model.setMusicSetting("automix", !automix)
@@ -651,18 +655,60 @@ fun NowPlayingScreen(model: AppModel) {
 /** A round control: liquid glass in the Glass theme, a plain icon button otherwise. */
 @Composable
 private fun GlassIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, size: androidx.compose.ui.unit.Dp = 46.dp,
-                      iconSize: androidx.compose.ui.unit.Dp = 24.dp, tint: Color = Color.White, onClick: () -> Unit) {
+                      iconSize: androidx.compose.ui.unit.Dp = 24.dp, tint: Color = Color.White, on: Boolean = false, onClick: () -> Unit) {
     val theme = LocalTheme.current
     if (!theme.glass) {
-        IconButton(onClick = onClick) { Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize + 4.dp)) }
+        // On: on a disc of the theme's accent.
+        IconButton(onClick = onClick, modifier = Modifier.onLens(on, CircleShape)) {
+            Icon(icon, contentDescription = label, tint = if (on) onLensColor() else tint, modifier = Modifier.size(iconSize + 4.dp))
+        }
         return
     }
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    Box(Modifier.size(size).glassPress(press).liquidGlass(CircleShape, Color.White.copy(alpha = 0.07f))
+    // On: brighter glass with a stronger edge.
+    Box(Modifier.size(size).glassPress(press).liquidGlass(CircleShape, Color.White.copy(alpha = if (on) 0.22f else 0.07f), edge = if (on) 1.4f else 1f)
         .clickable(interactionSource = press, indication = null, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(iconSize))
+        Icon(icon, contentDescription = label, tint = if (on) Color.White else tint, modifier = Modifier.size(iconSize))
     }
 }
+
+/** The lens's shape: a capsule in Glass (and Wave's round buttons), the theme's own corners elsewhere (Cinema). */
+@Composable
+private fun lensShape(): androidx.compose.ui.graphics.Shape {
+    val theme = LocalTheme.current
+    return if (theme.glass || theme.buttonRadius >= 100f) RoundedCornerShape(50) else RoundedCornerShape(theme.buttonRadius.coerceAtMost(14f).dp)
+}
+
+/** What's on a lens: full white (the accent's own ink elsewhere). */
+@Composable
+private fun onLensColor(): Color {
+    val theme = LocalTheme.current
+    return if (theme.glass) Color.White else theme.onAccent.toColor()
+}
+
+/**
+ * Behind a tool or toggle that's on, so it can't be missed: a lens of bright glass with its edge in the Glass theme,
+ * the theme's accent elsewhere (Cinema's red, Wave's purple).
+ */
+@Composable
+private fun Modifier.onLens(on: Boolean, shape: androidx.compose.ui.graphics.Shape): Modifier {
+    if (!on) return this
+    val theme = LocalTheme.current
+    return if (theme.glass) this.clip(shape).background(Color.White.copy(alpha = 0.20f), shape).liquidEdge(shape, 1.2f)
+    else this.clip(shape).background(theme.accent.toColor(), shape)
+}
+
+/** The sleep timer's label: "12 min" left (the seconds in the last minute), "End" at the end of the song. */
+private fun sleepWord(sleep: JSONObject?): String {
+    if (sleep == null) return "Sleep"
+    if (sleep.optBoolean("endOfSong")) return "End"
+    val left = sleep.optLong("leftMs")
+    return if (left >= 60_000) "${(left + 59_999) / 60_000} min" else formatClock(left)
+}
+
+/** "1.25×", "1.5×", "0.75×". */
+private fun speedWord(speed: Double): String =
+    String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.') + "×"
 
 /**
  * Sing and the DJ, either side of the record: an icon over its name. Glass in the Glass theme; elsewhere on a disc of
@@ -676,13 +722,15 @@ private fun SideButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     Column(modifier.clip(RoundedCornerShape(if (theme.glass) 14.dp else theme.buttonRadius.coerceAtMost(14f).dp))
         .combinedClickable(onLongClick = onLongClick, onClick = onClick).padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(50.dp).then(if (theme.glass) Modifier.liquidGlass(CircleShape, Color.White.copy(alpha = 0.08f))
-                else Modifier.clip(CircleShape).background(theme.surfaceHigh.toColor().copy(alpha = 0.88f))),
+        // On: bright glass with a strong edge, or the theme's accent; the icon and the word full white.
+        Box(Modifier.size(50.dp).then(if (theme.glass) Modifier.liquidGlass(CircleShape, Color.White.copy(alpha = if (on) 0.24f else 0.08f),
+                    edge = if (on) 1.5f else 1f)
+                else Modifier.clip(CircleShape).background(if (on) theme.accent.toColor() else theme.surfaceHigh.toColor().copy(alpha = 0.88f))),
             contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = if (on) color else Color.White, modifier = Modifier.size(26.dp))
+            Icon(icon, contentDescription = null, tint = if (on) onLensColor() else Color.White.copy(alpha = 0.82f), modifier = Modifier.size(26.dp))
         }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) color else Color.White.copy(alpha = 0.75f),
-            maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = if (on) Color.White else Color.White.copy(alpha = 0.62f),
+            fontWeight = if (on) FontWeight.SemiBold else null, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
@@ -795,16 +843,20 @@ private fun SeekWave(playback: Playback, positionMs: Long, durationMs: Long, wav
 @Composable
 private fun ToolButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, color: Color,
                        enabled: Boolean = true, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    // On: a lens behind it (bright glass, or the theme's accent) and the icon and word full white and bolder; off, a
+    // quieter white; unavailable, faint.
     val tint = when {
         !enabled -> Color.White.copy(alpha = 0.3f)
-        on -> color
-        else -> Color.White.copy(alpha = 0.82f)
+        on -> onLensColor()
+        else -> Color.White.copy(alpha = 0.62f)
     }
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(enabled = enabled, onLongClick = onLongClick, onClick = onClick)
-        .padding(horizontal = 6.dp, vertical = 4.dp),
+    val shape = lensShape()
+    Column(Modifier.clip(shape).onLens(on && enabled, shape).combinedClickable(enabled = enabled, onLongClick = onLongClick, onClick = onClick)
+        .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1,
+            fontWeight = if (on && enabled) FontWeight.SemiBold else null)
     }
 }
 
