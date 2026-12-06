@@ -308,12 +308,9 @@ struct DeviceCardView: View {
         let here = model.song
         let canSend = song.isEmpty && device.b("canPlay") && here != nil && here?.b("local") != true && here?.b("radio") != true &&
             here?.s("accountId") == device.s("accountId")
-        let subtitle: String
-        if !song.isEmpty {
-            subtitle = (playing ? "" : "Paused  ·  ") + song.s("name") + (playing && !song.artistLine.isEmpty ? "  ·  \(song.artistLine)" : "")
-        } else {
-            subtitle = device.b("canPlay") ? "Ready to play" : device.s("client")
-        }
+        let subtitle = !song.isEmpty
+            ? (playing ? "" : "Paused  ·  ") + song.s("name") + (playing && !song.artistLine.isEmpty ? "  ·  \(song.artistLine)" : "")
+            : (device.b("canPlay") ? "Ready to play" : device.s("client"))
         let client = device.s("client")
         let action: String? = !song.isEmpty ? "Play here" : (canSend ? "Play there" : nil)
         DeviceCard(icon: deviceIcon(device.s("kind")), title: device.s("name").isEmpty ? client : device.s("name"),
@@ -371,7 +368,7 @@ struct DeviceCard<Extra: View>: View {
     let busy: Bool
     let action: String?
     let onAction: () -> Void
-    @ViewBuilder var extra: () -> Extra
+    let extra: () -> Extra
     @State private var hovering = false
 
     init(icon: String, title: String, note: String? = nil, subtitle: String, cover: URL?, current: Bool, busy: Bool,
