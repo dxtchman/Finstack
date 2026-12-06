@@ -10,7 +10,8 @@ Item {
     property bool round: false
     property string placeholder: "music"
     property int fillMode: Image.PreserveAspectCrop
-    property int decodeSize: Math.max(64, Math.ceil(Math.max(width, height) * 2))
+    // Decoded at twice the size shown, in steps (a small change of size doesn't load the picture again).
+    property int decodeSize: Math.max(128, Math.ceil(Math.max(width, height) * 2 / 128) * 128)
     readonly property bool ready: img.status === Image.Ready
     readonly property real corner: round ? Math.min(width, height) / 2 : radius
     default property alias overlay: shape.data

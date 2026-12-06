@@ -21,7 +21,7 @@ Item {
     function start() {
         if (!account || started) return
         started = true
-        core.call("music.state", {}, function(ok, s) { if (ok) win.music = s })
+        core.call("music.state", {}, win.musicDone)
         win.loadMusicStatus(function(s) {
             if (s && (!s.libraries || s.libraries.length === 0)) win.syncMusic(false)
         })

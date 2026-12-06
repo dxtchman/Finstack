@@ -276,7 +276,8 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 text: {
-                    var line = np.currentLine >= 0 ? np.lyrics[np.currentLine].text : (np.lyrics.filter(function(l) { return l.text })[0] || { text: "" }).text
+                    var at = np.currentLine >= 0 && np.currentLine < np.lyrics.length ? np.lyrics[np.currentLine] : null
+                    var line = at ? at.text : (np.lyrics.filter(function(l) { return l.text })[0] || { text: "" }).text
                     return line ? "♪  " + line : "♪"
                 }
                 color: Theme.alpha("white", 0.62)

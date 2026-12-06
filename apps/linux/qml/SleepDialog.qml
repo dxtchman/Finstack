@@ -10,7 +10,7 @@ GlassDialog {
     onIsOpenChanged: if (isOpen) fade = !sleep || sleep.fade !== false
     function set(p) {
         p.fade = fade
-        core.call("music.sleep", p, function(ok, r) { if (ok) win.music = r; else win.say(r.message); dlg.close() })
+        core.call("music.sleep", p, function(ok, r) { win.musicDone(ok, r); dlg.close() })
     }
     Text {
         visible: !!dlg.sleep

@@ -84,7 +84,7 @@ ApplicationWindow {
             accounts = r
             if (r.length === 0) return
             loadLibraries(false)
-            core.call("music.state", {}, function(ok3, s) { if (ok3) music = s })
+            core.call("music.state", {}, musicDone)
             core.call("music.settings.get", {}, function(ok4, s) { if (ok4) musicSettings = s })
             core.call("video.settings.get", {}, function(ok5, s) { if (ok5) videoSettings = s })
         })
@@ -143,7 +143,7 @@ ApplicationWindow {
 
     // ------------------------------------------------------------ playing
 
-    function musicDone(ok, r) { if (ok) music = r; else say(r.message) }
+    function musicDone(ok, r) { if (ok) { if (!devMusic) music = r } else say(r.message) }
     // Plays songs by id, starting at one.
     function playIds(ids, startId, shuffle) {
         if (!ids || !ids.length) return
@@ -369,13 +369,13 @@ ApplicationWindow {
     Timer { running: !!win.dev.dialog && win.librariesLoaded; interval: 2500; onTriggered: playlistPicker.pick([]) }
     // {"menu": true}: the title's menu of tabs, open.
     Timer { running: !!win.dev.menu && win.librariesLoaded; interval: 2500; onTriggered: header.menu() }
-    Timer { running: !!win.devMusic; repeat: true; interval: 300; onTriggered: if (win.music !== win.devMusic) win.music = win.devMusic }
+
 
     Timer { id: problemTimer; interval: 5000; onTriggered: problem = "" }
     Connections {
         target: core
         function onEvent(type, data) {
-            if (type === "music.state") music = data
+            if (type === "music.state") { if (!devMusic) music = data }
             else if (type === "music.sync" && musicSync) musicSync = { done: data.done || 0, total: data.total || 0 }
             else if (type === "music.error" && data && data.message) say(data.message)
             else if (type === "video.error" && data && data.message) say(data.message)

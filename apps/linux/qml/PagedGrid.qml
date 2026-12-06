@@ -32,7 +32,7 @@ GridView {
     bottomMargin: win.bottomRoom
     model: Math.max(0, total)
     clip: true
-    cacheBuffer: cellHeight * 2
+    cacheBuffer: cellHeight   // a row ahead: the pictures in view are asked for first
     boundsBehavior: Flickable.StopAtBounds
     maximumFlickVelocity: 5000
     property bool scrubbed: false      // the letter scrubber is down the right instead of a scroll bar
