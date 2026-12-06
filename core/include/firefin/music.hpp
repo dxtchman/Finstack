@@ -242,6 +242,9 @@ struct MusicSettings {
     int automixStretch = 8;          // how far a song's tempo may be nudged to match the next, in percent (2–16)
     std::string djVoice;             // the PC voice the DJ speaks with (the companion's voice id); "" = the phone's
     std::string djMood = "normal";
+    // When the PC voice can't make a line in time: true, another voice says it (the phone's own, or Sidecar's
+    // backup voice); false (the default), the DJ leaves that line out, so its voice never changes mid-session.
+    bool djFallback = false;
     // What happens when the queue runs out (hold the repeat button): "off", "sonic", "similar", "continuous",
     // "album", "reshuffle", "random".
     std::string radioMode = "off";   // how the DJ talks: "normal", "hype", "chill", "sassy", "angry", "sad", "funny"
@@ -353,6 +356,9 @@ public:
     // The DJ: every change blends, and as each song starts the DJ has something to say about it ("music.dj.say"
     // events with the text, for the app to speak). Ducking turns the music down while it talks.
     void setDj(bool on);
+    // The DJ's hello as its first song starts: in the PC voice when one is chosen (said once it's made, within a
+    // minute; left out after that unless djFallback), else the phone's.
+    void djOpen(const std::string& text);
     // The DJ's set playing now (music.state "djSet", its title).
     void setDjSet(const std::string& title);
     // "Switch it up": everything queued after the song playing makes way for songs, the first of which plays now, and

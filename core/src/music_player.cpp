@@ -72,6 +72,7 @@ MusicSettings MusicSettings::fromJson(const Json& j) {
     s.djVoice = str(j, "djVoice");
     s.djMood = str(j, "djMood");
     if (std::find(kDjMoods.begin(), kDjMoods.end(), s.djMood) == kDjMoods.end()) s.djMood = "normal";
+    s.djFallback = flagOf(j, "djFallback", false);
     if (s.automixStyle != "blend" && s.automixStyle != "bassswap" && s.automixStyle != "filter" && s.automixStyle != "echo")
         s.automixStyle = "mix";
     s.leveling = str(j, "leveling");
@@ -101,6 +102,7 @@ Json MusicSettings::toJson() const {
                 {"automixStretch", automixStretch},
                 {"djVoice", djVoice},
                 {"djMood", djMood},
+                {"djFallback", djFallback},
                 {"leveling", leveling},
                 {"volume", volume},
                 {"sound", sound},
@@ -284,14 +286,23 @@ struct MusicPlayer::Impl {
     std::string djSet;  // the DJ's set playing now
     bool ducked = false;
     int djSaid = 0;  // lines so far this set, to vary what's said
-    // The line for the song lined up next, being made in the PC voice ahead of time.
+    // A DJ line being made in the PC voice in the background: for the song lined up next (made while the one before
+    // plays), or for a song that has started.
     struct DjLine {
         std::string entryId, text;
+        std::string voice, mood;  // the voice and mood it's made in
         std::mutex m;
         bool done = false;
         std::string wav;
+        // Ready in the voice and mood chosen now (a line made before the voice changed isn't said).
+        bool usable(const MusicSettings& s) const { return done && !wav.empty() && voice == s.djVoice && mood == s.djMood; }
     };
     std::shared_ptr<DjLine> djNext;
+    // A line the PC voice hadn't finished when its song started: said when it's ready if that song is still playing
+    // and it's before djLateUntil, else left out, so the DJ's voice never changes mid-session. (With the djFallback
+    // setting the phone says such a line straight away instead.)
+    std::shared_ptr<DjLine> djLate;
+    Clock::time_point djLateUntil{};
     // Songs that failed to start in a row (the server down): after three the player pauses instead of racing
     // through the queue, and the DJ keeps quiet meanwhile. One line every 15 s at most.
     int failedInARow = 0;
@@ -489,15 +500,20 @@ struct MusicPlayer::Impl {
             line->done = true;
             return;
         }
-        const std::string accountId = str(next.song, "accountId");
+        makeDjLineLocked(line, str(next.song, "accountId"), djFacts(&cur, next), true);
+    }
+
+    /** Has the PC voice make the line in the background (the PC's writer saying it better first, when rewrite). */
+    void makeDjLineLocked(const std::shared_ptr<DjLine>& line, const std::string& accountId, const Json& facts, bool rewrite) {
+        line->voice = settings.djVoice;
+        line->mood = settings.djMood;
         auto make = host.djVoice;
-        auto write = host.djWrite;
+        auto write = rewrite ? host.djWrite : nullptr;
         auto warm = host.djWarm;
         const std::string draft = line->text;
-        const Json facts = djFacts(&cur, next);
         std::thread([line, make, write, warm, accountId, draft, facts] {
             // The voice loads on the PC while the writer works (the model takes longer to load than a line to write).
-            if (warm) {
+            if (warm && write) {
                 try {
                     warm(accountId);
                 } catch (const std::exception&) {
@@ -525,6 +541,47 @@ struct MusicPlayer::Impl {
             line->wav = wav;
             line->done = true;
         }).detach();
+    }
+
+    /**
+     * The DJ says text as the song `entry` starts: in the phone's voice at once when there's no PC voice (or with
+     * the djFallback setting), else made in the PC voice now and said when it's ready, within grace while that song
+     * plays, and left out after that.
+     */
+    void sayAsItStartsLocked(const MusicQueue::Entry& entry, const std::string& text, std::chrono::seconds grace) {
+        if (!dj || !host.emit || text.empty()) return;
+        if (settings.djVoice.empty() || !host.djVoice || settings.djFallback) {
+            lastDjLine = Clock::now();
+            host.emit("music.dj.say", Json{{"text", text}, {"mood", settings.djMood}});
+            return;
+        }
+        auto line = std::make_shared<DjLine>();
+        line->entryId = entry.id;
+        line->text = text;
+        makeDjLineLocked(line, str(entry.song, "accountId"), Json::object(), false);
+        djLate = line;
+        djLateUntil = Clock::now() + grace;
+    }
+
+    /** A line said late once it's ready (from the player's tick). */
+    void djLateTickLocked(bool playing) {
+        if (!djLate) return;
+        const MusicQueue::Entry* cur = queue.current();
+        if (!dj || !cur || cur->id != djLate->entryId || Clock::now() > djLateUntil) {
+            log::info("music", "The PC voice didn't make the DJ's line in time: left out, so the DJ keeps its voice");
+            djLate.reset();
+            return;
+        }
+        const auto line = djLate;  // kept while its lock is held
+        std::lock_guard<std::mutex> lg(line->m);
+        if (!line->done || !playing) return;
+        if (line->usable(settings) && host.emit) {
+            lastDjLine = Clock::now();
+            host.emit("music.dj.say", Json{{"text", line->text}, {"mood", settings.djMood}, {"wav", line->wav}});
+        } else {
+            log::info("music", "The PC voice couldn't make the DJ's line: left out, so the DJ keeps its voice");
+        }
+        djLate.reset();
     }
 
     void startCurrentLocked(int64_t ms, bool autoPlay = true) {
@@ -642,19 +699,36 @@ struct MusicPlayer::Impl {
                 const MusicQueue::Entry* before = queue.current();
                 const MusicQueue::Entry* now = queue.find(e.key);
                 if (now) {
-                    // The line made ahead in the PC voice when it's ready; else the phone says it.
-                    Json say{{"text", ""}, {"mood", settings.djMood}};
+                    // The line made ahead in the PC voice. Not finished yet: said as soon as it is (within 20 s of the
+                    // song starting), so the DJ always talks in the voice chosen; the phone's voice only with the
+                    // djFallback setting.
+                    const bool pc = !settings.djVoice.empty() && host.djVoice;
+                    std::string text, wav;
+                    std::shared_ptr<DjLine> pending;
                     if (djNext && djNext->entryId == e.key) {
                         std::lock_guard<std::mutex> lg(djNext->m);
-                        say["text"] = djNext->text;
-                        if (djNext->done && !djNext->wav.empty()) say["wav"] = djNext->wav;
-                        else if (!settings.djVoice.empty()) log::info("music", "The PC voice wasn't ready in time: the phone says the DJ's line");
+                        text = djNext->text;
+                        if (djNext->usable(settings)) wav = djNext->wav;
+                        else if (pc && !djNext->done && djNext->voice == settings.djVoice && djNext->mood == settings.djMood)
+                            pending = djNext;
                     } else {
-                        say["text"] = djLine(before, *now);
+                        text = djLine(before, *now);
                     }
                     djNext.reset();
-                    lastDjLine = Clock::now();
-                    host.emit("music.dj.say", say);
+                    if (pending) {
+                        djLate = pending;
+                        djLateUntil = Clock::now() + std::chrono::seconds(20);
+                    } else if (!wav.empty() || !pc || settings.djFallback) {
+                        if (pc && wav.empty()) log::info("music", "The PC voice wasn't ready in time: the phone says the DJ's line");
+                        Json say{{"text", text}, {"mood", settings.djMood}};
+                        if (!wav.empty()) say["wav"] = wav;
+                        lastDjLine = Clock::now();
+                        host.emit("music.dj.say", say);
+                    } else {
+                        // Not made for this song (the queue changed at the last moment), made in another voice, or the
+                        // PC couldn't: made again now, said when it's ready.
+                        sayAsItStartsLocked(*now, text, std::chrono::seconds(20));
+                    }
                 }
             }
             // The one before played to its end.
@@ -962,6 +1036,7 @@ struct MusicPlayer::Impl {
         std::vector<Job> jobs;
         const sonica::PlayerStatus s = player->status();
         if (failedInARow && loaded && s.playing && !s.buffering && s.positionMs > 1500) failedInARow = 0;
+        djLateTickLocked(loaded && s.playing);
         const std::string audible = loaded ? s.key : std::string();
         const auto now = Clock::now();
         if (audible != reportedEntry) {
@@ -1367,6 +1442,11 @@ void MusicPlayer::setSettings(const MusicSettings& settings) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
     const bool wasPicking = i.settings.automix && i.settings.automixOrder;
+    // Another voice or mood: lines made in the old one aren't said (the next is made again below).
+    if (settings.djVoice != i.settings.djVoice || settings.djMood != i.settings.djMood) {
+        i.djNext.reset();
+        i.djLate.reset();
+    }
     i.settings = settings;
     // Pick songs that mix turned on while shuffled: the songs still to come go in an order that mixes.
     if (!wasPicking && settings.automix && settings.automixOrder && i.queue.shuffle()) {
@@ -1390,9 +1470,19 @@ void MusicPlayer::setDj(bool on) {
     std::lock_guard<std::mutex> g(i.m);
     i.dj = on;
     i.djSaid = 0;
-    if (!on) i.djSet.clear();
+    if (!on) {
+        i.djSet.clear();
+        i.djLate.reset();
+    }
     i.setNextLocked();
     i.emitState();
+}
+
+void MusicPlayer::djOpen(const std::string& text) {
+    Impl& i = *impl_;
+    std::lock_guard<std::mutex> g(i.m);
+    // The first song may start before the PC voice has loaded (up to a minute from cold): the hello waits for it.
+    if (const MusicQueue::Entry* cur = i.queue.current()) i.sayAsItStartsLocked(*cur, text, std::chrono::seconds(60));
 }
 
 void MusicPlayer::setDjSet(const std::string& title) {
@@ -1427,11 +1517,18 @@ void MusicPlayer::djSwitch(std::vector<Json> songs, const std::string& set, Json
     }
     i.radioFor.clear();
     i.djNext.reset();
+    i.djLate.reset();
     i.startCurrentLocked(0);
     i.saveLocked(0);
-    if (i.dj && i.host.emit && !say.value("text", std::string()).empty()) {
-        i.lastDjLine = Clock::now();
-        i.host.emit("music.dj.say", say);
+    const std::string text = say.value("text", std::string());
+    if (i.dj && i.host.emit && !text.empty()) {
+        if (!say.value("wav", std::string()).empty()) {
+            i.lastDjLine = Clock::now();
+            i.host.emit("music.dj.say", say);
+        } else if (const MusicQueue::Entry* now = i.queue.current()) {
+            // Not made ahead in the PC voice: made now and said when ready (or the phone's voice, as set).
+            i.sayAsItStartsLocked(*now, text, std::chrono::seconds(30));
+        }
     }
     i.emitState();
     i.emitQueue();
@@ -1526,6 +1623,7 @@ void MusicPlayer::setSettings(const MusicSettings&) {}
 void MusicPlayer::setSleep(int, bool) {}
 void MusicPlayer::setVocals(float) {}
 void MusicPlayer::setDj(bool) {}
+void MusicPlayer::djOpen(const std::string&) {}
 void MusicPlayer::setDjSet(const std::string&) {}
 void MusicPlayer::djSwitch(std::vector<Json>, const std::string&, Json) {}
 void MusicPlayer::setDuck(bool) {}
