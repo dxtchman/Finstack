@@ -467,12 +467,16 @@ struct GenresSection: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.pageWidth) private var pageWidth
     @State private var genres: [JSON]?
+    /// Artists you like or might like (music.genreArtists): a different set every four hours on the clock.
+    @State private var faces: JSON = [:]
 
     var body: some View {
         let q = model.musicQuery.trimmingCharacters(in: .whitespaces)
         let shown = (genres ?? []).filter { q.isEmpty || $0.s("name").localizedCaseInsensitiveContains(q) }
             .sorted { $0.s("name").lowercased() < $1.s("name").lowercased() }
         let letters = genreLetters(shown)
+        let forYou = faces.a("artists")
+        let byGenre = faces.o("genres")
         VStack(spacing: 0) {
             if genres != nil && !shown.isEmpty {
                 CountLine(total: shown.count, one: "genre", many: "genres")
@@ -486,10 +490,16 @@ struct GenresSection: View {
             } else {
                 ScrollViewReader { proxy in
                     PageScroll {
-                        VStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if q.isEmpty && !forYou.isEmpty {
+                                ArtistsForYou(artists: forYou, nextHour: faces["nextHour"] == nil ? -1 : faces.i("nextHour"))
+                                    .padding(.horizontal, -16)
+                                    .padding(.bottom, 6)
+                            }
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 170 * artScale(pageWidth)), spacing: 10)], spacing: 10) {
                                 ForEach(Array(shown.enumerated()), id: \.offset) { i, g in
-                                    GenreTile(genre: g) { model.open(.genre(g.id, g.s("name"))) }.id(i)
+                                    GenreTile(genre: g, face: byGenre.a(g.id).first) { model.open(.genre(g.id, g.s("name"))) }
+                                        .id("genre\(i)")
                                 }
                             }
                             BottomRoom()
@@ -498,7 +508,7 @@ struct GenresSection: View {
                     }
                     .overlay(alignment: .trailing) {
                         if letters.count > 1 {
-                            LetterScrubber(letters: letters) { at in proxy.scrollTo(at, anchor: .top) }
+                            LetterScrubber(letters: letters) { at in proxy.scrollTo("genre\(at)", anchor: .top) }
                                 .padding(.top, 4).padding(.bottom, G.bottomRoom + (model.song != nil ? G.miniRoom : 0))
                         }
                     }
@@ -508,6 +518,16 @@ struct GenresSection: View {
         .task(id: "\(model.musicAccount ?? "")|\(model.musicVersion)|\(model.genreVersion)") {
             guard let account = model.musicAccount else { return }
             genres = (try? await Core.shared.obj("music.genres", ["accountId": account]))?.a("genres") ?? []
+        }
+        .task(id: "\(model.musicAccount ?? "")|\(model.musicVersion)") {
+            // The artists change at midnight, 4, 8, noon, 4 pm and 8 pm: asked again when the next set is due.
+            while !Task.isCancelled {
+                guard let account = model.musicAccount else { return }
+                if let r = try? await Core.shared.obj("music.genreArtists", ["accountId": account]) { faces = r }
+                let due = faces.d("next") - Date().timeIntervalSince1970
+                let wait = due > 0 ? due + 2 : 15 * 60
+                try? await Task.sleep(nanoseconds: UInt64(min(wait, 4 * 3600) * 1_000_000_000))
+            }
         }
     }
 
@@ -522,22 +542,37 @@ struct GenresSection: View {
     }
 }
 
-/// A genre as its gradient with its name.
+/// A genre as its gradient with its name, and one of its artists you like or might like tilted in the corner (a
+/// different one every four hours).
 struct GenreTile: View {
     let genre: JSON
+    var face: JSON?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(genre.s("name")).font(.titleMedium).fontWeight(.bold).foregroundStyle(.white).lineLimit(2)
+                Spacer(minLength: 4)
                 Text("\(genre.i("songs")) songs · \(genre.i("albums")) albums").font(.bodySmall).foregroundStyle(.white.opacity(0.8))
             }
-            .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+            .padding(.trailing, face == nil ? 0 : 56)
+            .frame(maxWidth: .infinity, minHeight: 76, alignment: .topLeading)
             .padding(14)
             .background(LinearGradient(colors: [Color(hex: genre.s("c1").isEmpty ? "#7B4397" : genre.s("c1")),
                                                 Color(hex: genre.s("c2").isEmpty ? "#DC2430" : genre.s("c2"))],
                                        startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(alignment: .bottomTrailing) {
+                if let face {
+                    // Tilted in the corner, partly off the card, like the genre cards in other music apps.
+                    MusicCover(url: URL(string: face.s("image")), size: 78, person: true, corner: 8)
+                        .shadow(color: .black.opacity(0.35), radius: 6, x: 0, y: 3)
+                        .rotationEffect(.degrees(22))
+                        .offset(x: 16, y: 12)
+                        .allowsHitTesting(false)
+                        .help(face.s("name"))
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: G.cardRadius, style: .continuous))
             .hoverLift(1.03)
         }
@@ -545,9 +580,71 @@ struct GenreTile: View {
     }
 }
 
+/// "Artists for you" on the Genres section: artists you like or might like, a new set every four hours, with why
+/// each is there.
+struct ArtistsForYou: View {
+    @EnvironmentObject var model: AppModel
+    let artists: [JSON]
+    /// When the next set comes (0, 4, 8, 12, 16 or 20), or -1.
+    let nextHour: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Artists for you").font(.titleMedium).foregroundStyle(G.text)
+                if nextHour >= 0 {
+                    Text("New set at \(hourName(nextHour))").font(.bodySmall).foregroundStyle(G.dim)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 2)
+            SideRow(count: artists.count, cardWidth: 128) { i, w in
+                ArtistFace(artist: artists[i], width: w)
+            }
+        }
+    }
+}
+
+/// An artist from the core's suggestions: their picture in a rounded square, their name, and why (opens the
+/// artist when the library has them).
+struct ArtistFace: View {
+    @EnvironmentObject var model: AppModel
+    let artist: JSON
+    var width: CGFloat?
+    var line: String?
+
+    var body: some View {
+        Button {
+            if !artist.id.isEmpty { model.open(.artist(artist.id)) }
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                MusicCover(url: URL(string: artist.s("image")), person: true).hoverLift()
+                Text(artist.s("name")).font(.bodyMedium).foregroundStyle(G.text).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                let sub = line ?? artist.s("why")
+                if !sub.isEmpty {
+                    Text(sub).font(.bodySmall).foregroundStyle(G.dim).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(width: width)
+        }
+        .buttonStyle(PressStyle(scale: 0.97))
+        .help(artist.s("name"))
+    }
+}
+
+/// "12 AM", "9 AM", "4 PM".
+func hourName(_ h: Int) -> String {
+    let hour = ((h % 24) + 24) % 24
+    if hour == 0 { return "12 AM" }
+    if hour == 12 { return "noon" }
+    return hour < 12 ? "\(hour) AM" : "\(hour - 12) PM"
+}
+
 // ---------------------------------------------------------------- For You
 
-/// For You: the DJ, a playlist from a sentence, the mixes made from what you play, Sonic Adventure.
+/// For You: the DJ (a set, or a playlist from a sentence), the mixes made from what you play, Sonic Adventure.
 struct ForYouSection: View {
     @EnvironmentObject var model: AppModel
     @State private var mixes: [JSON]?
@@ -559,7 +656,6 @@ struct ForYouSection: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let mixes {
                     DjCard()
-                    PromptCard()
                     let made = mixes.filter { !["mood", "decade"].contains($0.s("kind")) }
                     let moods = mixes.filter { $0.s("kind") == "mood" }
                     let decades = mixes.filter { $0.s("kind") == "decade" }
@@ -567,8 +663,8 @@ struct ForYouSection: View {
                     if !moods.isEmpty { MixRow(title: "Moods", mixes: moods) }
                     if !decades.isEmpty { MixRow(title: "Decades", mixes: decades) }
                     AdventureCard()
-                    Button { model.open(.taste) } label: {
-                        Text("What Finstack has learned of your taste").font(.labelLarge).foregroundStyle(G.accent)
+                    Button { model.open(.stats("taste")) } label: {
+                        Text("Your taste profile").font(.labelLarge).foregroundStyle(G.accent)
                             .padding(.horizontal, 16).padding(.vertical, 10)
                     }
                     .buttonStyle(PressStyle(scale: 0.98))
@@ -600,31 +696,119 @@ struct ForYouSection: View {
     }
 }
 
-/// The DJ: a set for right now, blended on the beat, with someone talking you through it.
+/// The DJ, one card in the theme's own DJ colours (gradients.dj): start or stop a set for right now, blended on the
+/// beat with someone talking you through it; or ask the DJ for a playlist in a sentence. The playlists it made
+/// before are under the card.
 struct DjCard: View {
     @EnvironmentObject var model: AppModel
+    @State private var text = ""
+    @State private var busy = false
+    @State private var problem = ""
+    @State private var made: [JSON] = []
+    @FocusState private var typing: Bool
 
     var body: some View {
         let on = model.music.b("dj")
-        Button {
-            guard let account = model.musicAccount else { return }
-            model.command("music.dj", ["accountId": account, "on": !on])
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: on ? "waveform.circle.fill" : "waveform.circle").font(.system(size: 30)).foregroundStyle(G.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(on ? "DJ is on" : "DJ").font(.titleMedium).foregroundStyle(G.text)
-                    Text(on ? "Click to stop the DJ" : "A set for right now, blended on the beat, with someone talking you through it")
-                        .font(.bodySmall).foregroundStyle(G.dim).multilineTextAlignment(.leading)
+        let shape = RoundedRectangle(cornerRadius: G.cardRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    Image(systemName: on ? "waveform" : "headphones").font(.system(size: 19, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(Color.white.opacity(0.18)))
+                        .overlay(GlassEdge(shape: Circle(), strength: 0.8))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(on ? "DJ is on" : "DJ").font(.titleMedium).foregroundStyle(.white)
+                        Text(on ? "Playing a set for right now. Stop whenever you like."
+                             : "A set for right now, blended on the beat, with someone talking you through it")
+                            .font(.bodySmall).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        guard let account = model.musicAccount else { return }
+                        model.command("music.dj", ["accountId": account, "on": !on])
+                    } label: {
+                        Text(on ? "Stop" : "Start").font(.labelLarge).fontWeight(.semibold).foregroundStyle(.white)
+                            .padding(.horizontal, 20).frame(height: 36)
+                            .glassLens(Capsule())
+                    }
+                    .buttonStyle(PressStyle())
+                    .hoverGlow()
+                    .help(on ? "Stop the DJ" : "Start the DJ")
                 }
-                Spacer()
+                // Or ask the DJ for a playlist.
+                HStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
+                        TextField("", text: $text, prompt: Text("Describe a playlist, like chill 90s hip hop for studying")
+                            .foregroundColor(Color.white.opacity(0.6)))
+                            .textFieldStyle(.plain)
+                            .font(.bodyMedium)
+                            .foregroundStyle(.white)
+                            .focused($typing)
+                            .focusEffectDisabled()
+                            .onSubmit(make)
+                    }
+                    .padding(.horizontal, 16).frame(height: 42)
+                    .background(Capsule().fill(Color.white.opacity(typing ? 0.2 : 0.14)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(typing ? 0.5 : 0.18), lineWidth: 1))
+                    .contentShape(Capsule())
+                    .onTapGesture { typing = true }
+                    WhitePill(text: "Make", busy: busy, height: 42, action: make)
+                        .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+                }
+                if !problem.isEmpty {
+                    Text(problem).font(.bodySmall).foregroundStyle(.white).padding(.horizontal, 4)
+                }
             }
-            .padding(16)
-            .glassCard(RoundedRectangle(cornerRadius: G.cardRadius, style: .continuous))
+            .padding(18)
+            .background {
+                // The theme's DJ colours, a little see-through so the backdrop glows through as through glass.
+                LinearGradient(colors: model.djColors, startPoint: .topLeading, endPoint: .bottomTrailing).opacity(0.78)
+            }
+            .glassCard(shape, fill: 0.04)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            if !made.isEmpty {
+                SectionHeader("Made by the DJ")
+                SideRow(count: made.count, cardWidth: 170) { i, w in
+                    MixCard(mix: promptMix(made[i]), width: w) {
+                        model.open(.mix(MixRef(mix: promptMix(made[i]), fetch: "music.prompt.songs")))
+                    }
+                }
+            }
         }
-        .buttonStyle(PressStyle(scale: 0.98))
-        .hoverGlow()
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .animation(.easeOut(duration: 0.2), value: on)
+        .task(id: "\(model.musicAccount ?? "")|\(model.musicVersion)") { await loadMade() }
+    }
+
+    private func loadMade() async {
+        guard let account = model.musicAccount else { return }
+        made = (try? await Core.shared.obj("music.prompts", ["accountId": account]))?.a("prompts") ?? []
+    }
+
+    private func make() {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty, !busy, let account = model.musicAccount else { return }
+        busy = true
+        problem = ""
+        Task {
+            do {
+                var r = try await Core.shared.obj("music.prompt", ["accountId": account, "text": t])
+                let songs = r.a("songs")
+                if songs.isEmpty {
+                    problem = "Nothing in your library fits that yet. Try other words."
+                } else {
+                    text = ""
+                    r["text"] = t
+                    model.open(.mix(MixRef(mix: promptMix(r, songs: songs), fetch: "music.prompt.songs")))
+                    await loadMade()
+                }
+            } catch {
+                problem = error.localizedDescription
+            }
+            busy = false
+        }
     }
 }
 
@@ -722,77 +906,6 @@ func promptMix(_ p: JSON, songs: [JSON]? = nil) -> JSON {
         mix["count"] = p.i("count")
     }
     return mix
-}
-
-/// "Make a playlist": say what you want to hear; the playlists made before, newest first.
-struct PromptCard: View {
-    @EnvironmentObject var model: AppModel
-    @State private var text = ""
-    @State private var busy = false
-    @State private var problem = ""
-    @State private var made: [JSON] = []
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "sparkles").font(.system(size: 16, weight: .semibold)).foregroundStyle(G.accent)
-                    Text("Make a playlist").font(.titleMedium).foregroundStyle(G.text)
-                }
-                Text("Say what you want to hear, like \"chill 90s hip hop for studying\" or \"an hour of upbeat rock, no metal\".")
-                    .font(.bodySmall).foregroundStyle(G.dim).padding(.top, 4).padding(.bottom, 10)
-                HStack(spacing: 8) {
-                    GlassField(text: $text, placeholder: "Describe a playlist").onSubmit(make)
-                    WhitePill(text: "Make", busy: busy, height: 44, action: make)
-                        .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty || busy)
-                }
-                if !problem.isEmpty {
-                    Text(problem).font(.bodySmall).foregroundStyle(G.error).padding(.top, 8)
-                }
-            }
-            .padding(16)
-            .glassCard(RoundedRectangle(cornerRadius: G.cardRadius, style: .continuous))
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            if !made.isEmpty {
-                SectionHeader("Made by the DJ")
-                SideRow(count: made.count, cardWidth: 170) { i, w in
-                    MixCard(mix: promptMix(made[i]), width: w) {
-                        model.open(.mix(MixRef(mix: promptMix(made[i]), fetch: "music.prompt.songs")))
-                    }
-                }
-            }
-        }
-        .task(id: "\(model.musicAccount ?? "")|\(model.musicVersion)") { await loadMade() }
-    }
-
-    private func loadMade() async {
-        guard let account = model.musicAccount else { return }
-        made = (try? await Core.shared.obj("music.prompts", ["accountId": account]))?.a("prompts") ?? []
-    }
-
-    private func make() {
-        let t = text.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty, !busy, let account = model.musicAccount else { return }
-        busy = true
-        problem = ""
-        Task {
-            do {
-                var r = try await Core.shared.obj("music.prompt", ["accountId": account, "text": t])
-                let songs = r.a("songs")
-                if songs.isEmpty {
-                    problem = "Nothing in your library fits that yet. Try other words."
-                } else {
-                    text = ""
-                    r["text"] = t
-                    model.open(.mix(MixRef(mix: promptMix(r, songs: songs), fetch: "music.prompt.songs")))
-                    await loadMade()
-                }
-            } catch {
-                problem = error.localizedDescription
-            }
-            busy = false
-        }
-    }
 }
 
 /// The card that opens Sonic Adventure.
