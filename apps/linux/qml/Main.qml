@@ -483,7 +483,7 @@ ApplicationWindow {
         width: win.glassBand.width
         height: win.glassBand.height
         source: pageTex
-        radius: 40
+        radius: 56
         visible: false
     }
 
