@@ -99,6 +99,8 @@ class AppModel(val core: FirefinCore) {
 
     var started by mutableStateOf(false)
         private set
+    var loadingStage by mutableStateOf("Starting Firefin…")
+        private set
     var theme by mutableStateOf(ThemeSpec.Default)
         private set
     var themes by mutableStateOf<List<ThemeChoice>>(emptyList())
@@ -110,6 +112,8 @@ class AppModel(val core: FirefinCore) {
     var libraries by mutableStateOf<List<LibraryUi>>(emptyList())
         private set
     var libraryProblems by mutableStateOf<List<String>>(emptyList())
+        private set
+    var librariesLoading by mutableStateOf(false)
         private set
     var refreshing by mutableStateOf(false)
         private set
@@ -182,6 +186,7 @@ class AppModel(val core: FirefinCore) {
 
     suspend fun start() {
         if (started) return
+        loadingStage = "Preparing Firefin…"
         theme = ThemeSpec.fromJson(core.obj("themes.current"))
         val list = core.array("themes.list")
         themes = (0 until list.length()).map { i ->
@@ -193,8 +198,13 @@ class AppModel(val core: FirefinCore) {
         about = core.obj("core.info")
         playback.start()
         connect.start()
+        loadingStage = "Loading your account…"
         loadSettings()
         loadAccounts()
+        // Draw the app shell before asking every server for its libraries. The profile screen can now
+        // explain what is happening instead of leaving a blank window on a cold start.
+        started = true
+        loadingStage = "Loading your libraries…"
         loadLibraries(refresh = false)
         if (tabs.any { it.id == "movies_tv" }) loadSavedHome()
         // Back where you were: the tab, its sections, the page on top.
@@ -205,7 +215,7 @@ class AppModel(val core: FirefinCore) {
             place.optString("mediaSection").takeIf { it.isNotBlank() }?.let { mediaHome.section = it }
             place.optJSONObject("page")?.let { Place.page(it, accounts.map { a -> a.id }.toSet()) }?.let { pages.add(it) }
         }
-        started = true
+        loadingStage = "Ready"
         // Then quietly check the servers for changes.
         if (accounts.isNotEmpty()) refresh()
     }
@@ -431,28 +441,33 @@ class AppModel(val core: FirefinCore) {
     }
 
     private suspend fun loadLibraries(refresh: Boolean) {
-        val result = try {
-            core.obj("libraries.list", JSONObject().put("refresh", refresh).put("imageWidth", 640))
-        } catch (e: CoreException) {
-            libraryProblems = listOf(e.message ?: e.code)
-            return
-        }
-        val list: JSONArray = result.optJSONArray("libraries") ?: JSONArray()
-        libraries = (0 until list.length()).map { i ->
-            val l = list.getJSONObject(i)
-            LibraryUi(l.optString("accountId"), l.optString("id"), l.optString("name"), l.optString("serverName"),
-                l.optString("tab"), l.optString("imageUrl"))
-        }
-        val errors = result.optJSONArray("errors") ?: JSONArray()
-        libraryProblems = (0 until errors.length()).map { i ->
-            val e = errors.getJSONObject(i)
-            val server = accounts.firstOrNull { it.id == e.optString("accountId") }?.serverName ?: "A server"
-            "$server: ${e.optString("message")}"
-        }
-        val t = core.obj("tabs.available").optJSONArray("tabs") ?: JSONArray()
-        tabs = (0 until t.length()).map { i ->
-            val o = t.getJSONObject(i)
-            TabUi(o.optString("id"), o.optString("title"), o.optInt("libraryCount"))
+        librariesLoading = true
+        try {
+            val result = try {
+                core.obj("libraries.list", JSONObject().put("refresh", refresh).put("imageWidth", 640))
+            } catch (e: CoreException) {
+                libraryProblems = listOf(e.message ?: e.code)
+                return
+            }
+            val list: JSONArray = result.optJSONArray("libraries") ?: JSONArray()
+            libraries = (0 until list.length()).map { i ->
+                val l = list.getJSONObject(i)
+                LibraryUi(l.optString("accountId"), l.optString("id"), l.optString("name"), l.optString("serverName"),
+                    l.optString("tab"), l.optString("imageUrl"))
+            }
+            val errors = result.optJSONArray("errors") ?: JSONArray()
+            libraryProblems = (0 until errors.length()).map { i ->
+                val e = errors.getJSONObject(i)
+                val server = accounts.firstOrNull { it.id == e.optString("accountId") }?.serverName ?: "A server"
+                "$server: ${e.optString("message")}"
+            }
+            val t = core.obj("tabs.available").optJSONArray("tabs") ?: JSONArray()
+            tabs = (0 until t.length()).map { i ->
+                val o = t.getJSONObject(i)
+                TabUi(o.optString("id"), o.optString("title"), o.optInt("libraryCount"))
+            }
+        } finally {
+            librariesLoading = false
         }
     }
 }

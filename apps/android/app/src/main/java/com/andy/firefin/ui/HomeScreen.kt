@@ -85,6 +85,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.andy.firefin.core.FirefinCore
+import com.andy.firefin.core.FirefinInstallResult
+import com.andy.firefin.core.FirefinUpdate
+import com.andy.firefin.core.FirefinUpdater
 import kotlinx.coroutines.launch
 
 fun tabIcon(id: String): ImageVector = when (id) {
@@ -130,7 +133,7 @@ fun HomeScreen(model: AppModel) {
         androidx.compose.runtime.CompositionLocalProvider(LocalBackdrop provides pageBackdrop) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().backdropSource(pageBackdrop)) {
-                if (theme.glass) GlassBackdrop(model.playback.song?.primaryImage)
+                if (theme.hasBackdrop) ThemeBackdrop(model.playback.song?.primaryImage)
                 androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides (pageBackdrop != null),
                     LocalPageBottom provides (if (floatMini) BarHeight + 16.dp else 0.dp)) {
                 Column(Modifier.fillMaxSize().background(theme.backgroundBrush())) {
@@ -184,7 +187,7 @@ fun HomeScreen(model: AppModel) {
         // The page, with the Glass theme's backdrop under it: what the floating glass (the bar, the mini player)
         // blurs. Glass inside it is drawn without the blur (it would blur itself).
         Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
-        if (theme.glass) GlassBackdrop(model.playback.song?.primaryImage)
+        if (theme.hasBackdrop) ThemeBackdrop(model.playback.song?.primaryImage)
         androidx.compose.runtime.CompositionLocalProvider(LocalInsideBlurSource provides true) {
         Column(Modifier.fillMaxSize()) {
             // On the Music tab, Refresh copies the music library again.
@@ -716,12 +719,39 @@ private fun LibraryCard(library: LibraryUi, tab: String) {
 private fun ProfileTab(model: AppModel) {
     val theme = LocalTheme.current
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var update by remember { mutableStateOf<FirefinUpdate?>(null) }
+    var updateText by remember { mutableStateOf<String?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        update = FirefinUpdater.check()
+        if (update != null) updateText = "Update ${update!!.versionName} is ready."
+    }
     val bottomRoom = if (theme.floatingBar) 120.dp else 24.dp
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = bottomRoom),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (model.librariesLoading) {
+            Surface(
+                color = theme.surface.toColor().copy(alpha = 0.94f),
+                shape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(12f).dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = theme.accent.toColor())
+                    Column {
+                        Text("Loading your libraries…", color = theme.text.toColor(), fontWeight = FontWeight.SemiBold)
+                        Text("You can keep using Firefin while they appear.", color = theme.textDim.toColor(),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
         SectionTitle("Servers")
         for (account in model.accounts) {
             val cardShape = RoundedCornerShape(theme.cardRadius.coerceAtLeast(8f).dp)
@@ -759,8 +789,8 @@ private fun ProfileTab(model: AppModel) {
             ThemeRow(choice, selected = choice.id == theme.id) { scope.launch { model.chooseTheme(choice.id) } }
         }
 
-        if (theme.glass) {
-            // The Glass theme's backdrop: tiles of glass, each showing its backdrop.
+        if (theme.hasBackdrop) {
+            // Each backdrop is remembered separately for the selected theme.
             SectionTitle("Backdrop")
             BackdropPicker(model.playback.song?.primaryImage)
         }
@@ -781,6 +811,37 @@ private fun ProfileTab(model: AppModel) {
             style = MaterialTheme.typography.bodySmall,
             color = theme.textDim.toColor(),
         )
+        Button(
+            onClick = {
+                scope.launch {
+                    if (update != null) {
+                        updateText = when (FirefinUpdater.downloadAndInstall(context, update!!)) {
+                            FirefinInstallResult.STARTED -> "Opening the installer…"
+                            FirefinInstallResult.NEEDS_PERMISSION ->
+                                "Allow Firefin to install updates, then tap Update again."
+                            FirefinInstallResult.FAILED -> "The update could not be downloaded. Try again later."
+                        }
+                    } else {
+                        checkingUpdate = true
+                        updateText = null
+                        update = FirefinUpdater.check()
+                        checkingUpdate = false
+                        updateText = if (update == null) "Firefin is up to date." else "Update ${update!!.versionName} is ready."
+                    }
+                }
+            },
+            enabled = !checkingUpdate,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (checkingUpdate) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                Text(if (update == null) "Check for updates" else "Update to ${update!!.versionName}")
+            }
+        }
+        updateText?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = theme.textDim.toColor())
+        }
     }
 }
 

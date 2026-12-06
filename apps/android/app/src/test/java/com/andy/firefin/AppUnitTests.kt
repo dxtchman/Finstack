@@ -42,9 +42,11 @@ class AppUnitTests {
         assertEquals(0xFFE23B3BL, cinema.accent)
         assertFalse(cinema.floatingBar)
         assertEquals(800, cinema.headingWeight)
+        assertTrue(cinema.hasBackdrop)
 
         val glass = ThemeSpec.fromJson(themeFile("glass"))
         assertTrue(glass.glass)
+        assertTrue(glass.hasBackdrop)
         assertTrue(glass.floatingBar)
         assertEquals(3, glass.backgroundGradient.size)
         assertEquals(listOf(0f, 0.55f, 1f), glass.backgroundStops)
@@ -53,6 +55,7 @@ class AppUnitTests {
         assertEquals(listOf(0xFFB66CF0L, 0xFF00A4DCL), wave.accentGradient)
         assertTrue(wave.glow)
         assertEquals(16f, wave.cardRadius)
+        assertTrue(wave.hasBackdrop)
 
         // Each theme colours the DJ card its own way.
         assertEquals(listOf(0xFF5B3FA8L, 0xFF1F6A9AL), glass.djGradient)

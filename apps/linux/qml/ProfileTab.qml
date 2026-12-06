@@ -209,6 +209,11 @@ Flickable {
             lineHeight: 1.3
             wrapMode: Text.WordWrap
         }
+        PillButton {
+            icon: "arrowDown"
+            text: "Check for updates"
+            onClicked: Qt.openUrlExternally("https://github.com/dxtchman/Firefin/releases/tag/android-preview")
+        }
     }
     GlassDialog {
         id: confirm

@@ -23,11 +23,10 @@ fun ThemeSpec.accentBrush(alpha: Float = 1f): Brush =
 
 /** Glass's deep gradient behind the app, or the flat background. */
 /**
- * A screen's background. In the Glass theme it's clear: the colourful backdrop drawn once under everything
- * (GlassBackdrop) shows through every screen, so the glass over it has colour to show.
+ * A screen's background is clear for themes that draw a backdrop beneath everything.
  */
 fun ThemeSpec.backgroundBrush(): Brush =
-    if (glass) androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Transparent) else baseBrush()
+    if (hasBackdrop) androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Transparent) else baseBrush()
 
 /** The theme's own background gradient. */
 fun ThemeSpec.baseBrush(): Brush =
