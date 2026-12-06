@@ -66,6 +66,9 @@ class AppModel(val core: FinstackCore) {
     /** What's playing: music and video. */
     val playback = Playback(core, scope)
 
+    /** The other devices (Connect): what they play, and moving playback between them and this phone. */
+    val connect = Connect(core, scope, playback).also { c -> c.openVideo = { open(PlayerPage(it, false)) } }
+
     /** The Profile's playback (video) and sound (music) settings, as the core keeps them. */
     var videoSettings by mutableStateOf(JSONObject())
         private set
@@ -184,6 +187,7 @@ class AppModel(val core: FinstackCore) {
         }
         about = core.obj("core.info")
         playback.start()
+        connect.start()
         loadSettings()
         loadAccounts()
         loadLibraries(refresh = false)

@@ -923,6 +923,8 @@ internal fun AlbumRow(model: AppModel, account: String, title: String, albums: L
 @Composable
 fun MiniPlayer(model: AppModel, modifier: Modifier = Modifier) {
     val playback = model.playback
+    // Another device playing while this phone isn't: its song, "Playing on …" and its controls.
+    model.connect.elsewhere?.let { RemoteMiniPlayer(model, it, modifier); return }
     val song = playback.song ?: return
     val theme = LocalTheme.current
     var position by remember { mutableLongStateOf(0L) }

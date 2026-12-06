@@ -64,11 +64,14 @@ class MainActivity : ComponentActivity() {
             controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java)))
                 .buildAsync()
         }
+        // Other devices can see and control this phone, and their list stays fresh, while the app is in front.
+        if (started) AppModelHolder.get(this).connect.foreground(true)
     }
 
     override fun onStop() {
         controller?.let { MediaController.releaseFuture(it) }
         controller = null
+        if (started) AppModelHolder.get(this).connect.foreground(false)
         super.onStop()
     }
 }
@@ -109,6 +112,7 @@ fun FinstackApp(model: AppModel) {
             else -> Box(Modifier.fillMaxSize()) {
                 HomeScreen(model)
                 ProblemNote(model)
+                ConnectSheetHost(model)
             }
         }
         }
