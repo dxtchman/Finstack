@@ -41,8 +41,22 @@ public:
     // org.freedesktop.ScreenSaver Inhibit over D-Bus; nothing happens where there's none).
     Q_INVOKABLE void keepAwake(bool on);
 
+    // Updates. The app can update itself when it runs from an AppImage whose folder it can write to.
+    // startUpdates: tells the core the app is up (from then it checks GitHub by itself) and answers with
+    // app.update.status, plus updatedTo the first time a newer version runs. Not while the window is only being
+    // tried out (FIREFIN_START_CHECK, FIREFIN_SCREENSHOT, FIREFIN_DEV): then nothing is asked of GitHub.
+    Q_INVOKABLE QVariant startUpdates();
+    // Puts the downloaded AppImage (app.update's "file") in the running one's place, off the window's thread;
+    // updateStaged answers.
+    Q_INVOKABLE void stageUpdate(const QString& file, const QString& version);
+    // Starts the AppImage again (the new one, once staged) when this one has quit, and quits.
+    Q_INVOKABLE void restartToUpdate();
+
 Q_SIGNALS:
     void event(const QString& type, const QVariant& data);
+    // ok: the new AppImage is in place ("Restart to update"). Not ok: why; unusable when the download itself is no
+    // good (the core should throw it away) rather than the folder.
+    void updateStaged(bool ok, const QString& version, const QString& why, bool unusable);
 
 private:
     std::unique_ptr<firefin::Core> core_;
@@ -52,4 +66,5 @@ private:
     int nextId_ = 1;
     bool awake_ = false;
     uint awakeCookie_ = 0;
+    QString appImage_;   // the AppImage this runs from, when it can be replaced
 };

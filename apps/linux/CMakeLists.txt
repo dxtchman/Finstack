@@ -8,6 +8,7 @@ qt_add_executable(firefin-desktop
     src/main.cpp
     src/bridge.cpp
     src/bridge.hpp
+    src/appimage_update.hpp
 )
 # The QML files sit beside the module's qmldir in the resources (qrc:/qt/qml/Firefin/Main.qml, not .../qml/Main.qml):
 # from a subfolder the files can't see the module, so Theme isn't the singleton the compiled code expects and the
@@ -20,7 +21,8 @@ set(_ff_qml Main Theme AddServerPage AlbumPage AlbumRow ArtistPage BackBar Backd
     NowPlaying NowTool PageShell PagedGrid PersonCard PillButton PlayShuffle PlaylistPicker PosterCard Press
     ProfileTab QueuePage QuickMovie SearchField Section SectionTitle ServerSetup SettingChoice SettingSlider
     SettingSwitch SettingsCard SideButton SleepDialog SongListPage SongRow SongsPage SpeedDialog Spinner Spotlight
-    StatsPage TabSettings TastePage Tip Waveform SmoothArt SpinningDisc VizRing PlayRing AutomixRows AutomixDialog)
+    StatsPage TabSettings TastePage Tip Waveform SmoothArt SpinningDisc VizRing PlayRing AutomixRows AutomixDialog
+    UpdatesCard UpdateBanner)
 set(_ff_qml_files)
 foreach(_name IN LISTS _ff_qml)
     set_source_files_properties(qml/${_name}.qml PROPERTIES QT_RESOURCE_ALIAS ${_name}.qml)

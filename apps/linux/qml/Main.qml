@@ -88,6 +88,53 @@ ApplicationWindow {
         else if (d < -6) barCompact = false
     }
     function say(text) { if (!text) return; problem = text; problemTimer.restart() }
+
+    // Updates: what the core says (app.update.status: what's out, downloading, ready). A download that's ready is
+    // put in the running AppImage's place straight away (core.stageUpdate); Restart to update then starts it.
+    property var update: ({})
+    property string updateStaged: ""      // the version now in the AppImage's place
+    property string updateStaging: ""     // the version being put there
+    property string updateProblem: ""     // why one couldn't be put there (the folder): the card links to the download
+    property bool updateBanner: false     // the offer at the top of the window is showing
+    readonly property bool updateReady: !!update.selfUpdate && update.state === "ready" && updateStaged !== "" && updateStaged === update.latest
+    function showUpdate(s) {
+        if (!s || typeof s !== "object") return
+        update = s
+        if (s.selfUpdate && s.state === "ready" && s.file && updateStaged !== s.latest && updateStaging !== s.latest && updateProblem === "") {
+            updateStaging = s.latest
+            core.stageUpdate(s.file, s.latest)
+        }
+        offerUpdate()
+    }
+    // Offered once a version (the core remembers): when it can be restarted into, or, where Firefin can't replace
+    // itself, when it's out.
+    function offerUpdate() {
+        if (!update.offer || updateBanner || (update.selfUpdate && !updateReady && updateProblem === "")) return
+        updateBanner = true
+        core.call("app.update.offered", {}, function() {})
+    }
+    function checkUpdates() { core.call("app.update.check", {}, function(ok, r) { if (ok) showUpdate(r); else say(r.message) }) }
+    function downloadUpdate() { core.call("app.update.download", {}, function(ok, r) { if (ok) showUpdate(r); else say(r.message) }) }
+    function setAutoUpdate(on) {
+        core.call("settings.set", { key: "updates.auto", value: on }, function() {
+            core.call("app.update.status", {}, function(ok, r) { if (ok) showUpdate(r) })
+        })
+    }
+    // {"update": {...}}: Updates as that status would show them (nothing is asked of GitHub while working on the
+    // look); {"updateStaged": "0.1.9"} as put in place, {"updateBanner": true} with the offer showing.
+    function startUpdates() {
+        if (dev.update) {
+            update = dev.update
+            updateStaged = dev.updateStaged || ""
+            updateProblem = dev.updateProblem || ""
+            updateBanner = !!dev.updateBanner
+            return
+        }
+        var s = core.startUpdates ? core.startUpdates() : null
+        if (!s) return
+        if (s.updatedTo) say("Updated to Firefin " + s.updatedTo)
+        showUpdate(s)
+    }
     function loadLibraries(refresh) {
         core.call("libraries.list", { refresh: !!refresh }, function(ok, l) {
             if (ok) libraries = l.libraries || []
@@ -397,6 +444,7 @@ ApplicationWindow {
             mediaSection = place.mediaSection || ""
         } else placeReady = true
         refresh()
+        startUpdates()
         // Other devices can see and control this computer, and their list stays fresh (not while working on the look:
         // that's a copy of someone's data, and the real computer is the one they control).
         if (!dev.hidden) {
@@ -511,8 +559,28 @@ ApplicationWindow {
             // The DJ's line in your PC's voice: the core plays it, the music turned down while it talks.
             else if (type === "music.dj.say" && data && data.wav) core.call("music.dj.play", { wav: data.wav, duck: true })
             else if (type === "connect.devices" && data && !dev.remote) showDevices(data.devices)
+            else if (type === "app.update" && !dev.update) showUpdate(data)
             // Another device sent a film or an episode here.
             else if (type === "connect.playVideo" && data) playVideo({ id: data.itemId, accountId: data.accountId, userData: { positionMs: data.startMs || 0 } })
+        }
+    }
+
+    // The new AppImage is in place (or why it isn't).
+    Connections {
+        target: core
+        ignoreUnknownSignals: true
+        function onUpdateStaged(ok, version, why, unusable) {
+            updateStaging = ""
+            if (ok) {
+                updateStaged = version
+                offerUpdate()
+            } else if (unusable) {
+                // The download isn't what it should be: the core throws it away and says so.
+                core.call("app.update.discard", { why: why }, function(done, r) { if (done) showUpdate(r) })
+            } else {
+                updateProblem = why
+                offerUpdate()
+            }
         }
     }
 
@@ -596,7 +664,7 @@ ApplicationWindow {
     // letter scrubber's bubble is showing.
     property int openDialogs: 0
     property bool scrubbing: false
-    readonly property bool glassEverywhere: menu.isOpen || menu.visible || openDialogs > 0 || scrubbing || toast.visible
+    readonly property bool glassEverywhere: menu.isOpen || menu.visible || openDialogs > 0 || scrubbing || toast.visible || updateOffer.visible
     readonly property rect glassBand: {
         if (glassEverywhere || !(miniShown || tabBarShown)) return Qt.rect(0, 0, page.width, page.height)
         var top = Math.max(0, floating.y - 48)
@@ -669,6 +737,8 @@ ApplicationWindow {
         }
         MouseArea { anchors.fill: parent; onClicked: win.problem = "" }
     }
+
+    UpdateBanner { id: updateOffer }
 
     GlassMenu { id: menu; anchors.fill: parent; source: win.glassSource }
     PlaylistPicker { id: playlistPicker }

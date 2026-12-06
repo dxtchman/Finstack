@@ -6,6 +6,8 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QJsonDocument>
 #include <QQmlEngine>
@@ -15,6 +17,9 @@
 #include <QDir>
 
 #include "firefin/core.hpp"
+#ifdef Q_OS_LINUX
+#include "appimage_update.hpp"
+#endif
 
 namespace {
 
@@ -88,6 +93,82 @@ void Bridge::keepAwake(bool on) {
         bus.call(done, QDBus::NoBlock);
         awakeCookie_ = 0;
     }
+}
+
+// ---------------------------------------------------------------- updates
+
+QVariant Bridge::startUpdates() {
+    // Only being tried out (CI's start check, a screenshot, the look's dev mode): nothing is asked of GitHub.
+    if (qEnvironmentVariableIsSet("FIREFIN_START_CHECK") || qEnvironmentVariableIsSet("FIREFIN_SCREENSHOT") ||
+        !qEnvironmentVariable("FIREFIN_DEV").isEmpty())
+        return callNow("app.update.status");
+    bool self = false;
+    QString why = QStringLiteral("This copy of Firefin can't replace itself");
+#ifdef Q_OS_LINUX
+    std::filesystem::path file;
+    std::string reason;
+    self = firefin::appimage::canReplace(qEnvironmentVariable("APPIMAGE").toStdString(), file, reason);
+    why = QString::fromStdString(reason);
+    appImage_ = self ? QString::fromStdString(file.string()) : QString();
+#endif
+    return callNow("app.update.start", QVariantMap{{"selfUpdate", self}, {"why", why}});
+}
+
+void Bridge::stageUpdate(const QString& file, const QString& version) {
+#ifdef Q_OS_LINUX
+    if (appImage_.isEmpty()) {
+        Q_EMIT updateStaged(false, version, QStringLiteral("Firefin isn't running from its AppImage"), false);
+        return;
+    }
+    const std::string from = file.toStdString(), to = appImage_.toStdString();
+    pool_.start([this, from, to, version] {
+        std::string why;
+        const bool ok = firefin::appimage::replace(from, to, why);
+        // The download itself is no good when it isn't an AppImage; anything else is about the folder.
+        const bool unusable = !ok && !firefin::appimage::looksLikeAppImage(from);
+        const QString said = QString::fromStdString(why);
+        QMetaObject::invokeMethod(this, [this, ok, version, said, unusable] { Q_EMIT updateStaged(ok, version, said, unusable); },
+                                  Qt::QueuedConnection);
+    });
+#else
+    Q_UNUSED(file)
+    Q_EMIT updateStaged(false, version, QStringLiteral("This copy of Firefin can't replace itself"), false);
+#endif
+}
+
+void Bridge::restartToUpdate() {
+    if (appImage_.isEmpty()) return;
+    // The new one starts with what the system gave this one, not what the old AppImage added for itself: its own
+    // mount point is in several variables (the library and plugin paths), and goes away when this one quits.
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    const QString mount = env.value(QStringLiteral("APPDIR"));
+    if (!mount.isEmpty()) {
+        const QStringList keys = env.keys();
+        for (const QString& key : keys) {
+            const QStringList parts = env.value(key).split(QLatin1Char(':'));
+            QStringList kept;
+            for (const QString& part : parts)
+                if (!part.startsWith(mount)) kept.append(part);
+            if (kept.size() == parts.size()) continue;
+            if (kept.isEmpty()) env.remove(key);
+            else env.insert(key, kept.join(QLatin1Char(':')));
+        }
+    }
+    for (const char* key : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"}) env.remove(QString::fromLatin1(key));
+    // A small helper waits for this one to quit (ten seconds at most), so two never run at once on the same data.
+    QProcess helper;
+    helper.setProgram(QStringLiteral("/bin/sh"));
+    QStringList args{QStringLiteral("-c"),
+                     QStringLiteral("n=0; while kill -0 \"$1\" 2>/dev/null && [ $n -lt 50 ]; do sleep 0.2; n=$((n+1)); done; shift; exec \"$@\""),
+                     QStringLiteral("firefin-restart"), QString::number(QCoreApplication::applicationPid()), appImage_};
+    args += QCoreApplication::arguments().mid(1);
+    helper.setArguments(args);
+    helper.setProcessEnvironment(env);
+    helper.setStandardInputFile(QProcess::nullDevice());
+    helper.setStandardOutputFile(QProcess::nullDevice());
+    helper.setStandardErrorFile(QProcess::nullDevice());
+    if (!helper.startDetached()) return;
+    QCoreApplication::quit();
 }
 
 QString Bridge::platform() const {

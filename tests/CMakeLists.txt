@@ -28,3 +28,9 @@ if(FIREFIN_WITH_HTTPLIB)
     endif()
 endif()
 add_test(NAME firefin_core COMMAND firefin_core_tests)
+
+# The Linux app's own update step (the AppImage replacing itself): plain C++ in apps/linux/src, checked here because
+# these tests run without Qt.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(firefin_core_tests PRIVATE linux/appimage_update_tests.cpp)
+endif()

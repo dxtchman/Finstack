@@ -3,7 +3,7 @@ import QtQuick.Controls
 import Qt5Compat.GraphicalEffects
 
 // Profile: your servers and accounts, the look (Glass) and its backdrop (it changes as you pick), what the DJ
-// calls you, and about Firefin. Films' and music's own settings are on their tabs, under the gear.
+// calls you, updates, and about Firefin. Films' and music's own settings are on their tabs, under the gear.
 Flickable {
     id: pf
     contentHeight: col.height + win.bottomRoom
@@ -193,6 +193,7 @@ Flickable {
             }
             Item { width: 1; height: 12 }
         }
+        UpdatesCard { width: col.width }
         Text {
             width: col.width
             text: "Settings for films and shows, and for music, are on the Media and Music tabs (the gear by Refresh)."
@@ -203,7 +204,7 @@ Flickable {
         SectionTitle { text: "About" }
         Text {
             width: col.width
-            text: "Firefin " + (pf.about.version || "") + (pf.about.audioEngine ? "\n" + pf.about.audioEngine + "  ·  SQLite " + (pf.about.sqlite || "") : "") + (pf.about.deviceName ? "\nThis computer: " + pf.about.deviceName : "")
+            text: "Firefin " + (pf.about.appVersion || pf.about.version || "") + (pf.about.audioEngine ? "\n" + pf.about.audioEngine + "  ·  SQLite " + (pf.about.sqlite || "") : "") + (pf.about.deviceName ? "\nThis computer: " + pf.about.deviceName : "")
             color: Theme.dim
             font.pixelSize: Theme.bodySmall
             lineHeight: 1.3
