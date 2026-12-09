@@ -651,6 +651,10 @@ fun NowPlayingScreen(model: AppModel) {
         if (song.albumArtistId.isNotBlank()) GlassMenuItem("Go to artist", Icons.Filled.Person) { menu = false; model.open(ArtistPage(account, song.albumArtistId)) }
         GlassMenuItem("Song radio", Icons.Filled.Radio) { menu = false; model.openRadio(account, song, instant = false) }
         GlassMenuItem("Instant mix", Icons.Filled.AutoAwesome) { menu = false; model.openRadio(account, song, instant = true) }
+        GlassMenuItem("Send to DJ Deck", DjDeckIcon) {
+            menu = false
+            model.sendToDeck(account, song) { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
+        }
         GlassMenuItem("Sound settings", Icons.Filled.Equalizer) { menu = false; model.open(SoundPage()) }
         for ((id, name) in PLAYER_LOOKS) GlassMenuItem("Look: $name", Icons.Filled.Palette, chosen = PlayerLook.current == id) {
             menu = false

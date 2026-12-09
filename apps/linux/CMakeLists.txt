@@ -22,7 +22,7 @@ set(_ff_qml Main Theme AddServerPage AlbumPage AlbumRow ArtistPage BackBar Backd
     ProfileTab QueuePage QuickMovie SearchField Section SectionTitle ServerSetup SettingChoice SettingSlider
     SettingSwitch SettingsCard SideButton SleepDialog SongListPage SongRow SongsPage SpeedDialog Spinner Spotlight
     StatsPage TabSettings TastePage Tip Waveform SmoothArt SpinningDisc VizRing PlayRing AutomixRows AutomixDialog
-    UpdatesCard UpdateBanner)
+    UpdatesCard UpdateBanner DjDeck)
 set(_ff_qml_files)
 foreach(_name IN LISTS _ff_qml)
     set_source_files_properties(qml/${_name}.qml PROPERTIES QT_RESOURCE_ALIAS ${_name}.qml)
@@ -37,6 +37,13 @@ qt_add_qml_module(firefin-desktop
 )
 
 target_link_libraries(firefin-desktop PRIVATE firefin_core Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
+# DJ controllers through the ALSA sequencer (libasound), when it's there to build with.
+find_package(ALSA)
+if(ALSA_FOUND)
+    target_sources(firefin-desktop PRIVATE src/midi_alsa.cpp src/midi_alsa.hpp)
+    target_link_libraries(firefin-desktop PRIVATE ALSA::ALSA)
+    target_compile_definitions(firefin-desktop PRIVATE FIREFIN_HAS_ALSA=1)
+endif()
 target_compile_definitions(firefin-desktop PRIVATE FIREFIN_DESKTOP_VERSION="${PROJECT_VERSION}" QT_NO_KEYWORDS)
 set(_ff_desktop_name firefin)  # the build folder already has the QML module's Firefin/ beside it
 set_target_properties(firefin-desktop PROPERTIES

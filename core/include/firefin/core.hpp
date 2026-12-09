@@ -25,6 +25,7 @@ namespace sonic {
 class SoundMap;
 }
 class DjClips;
+class DjDeck;
 class Connect;
 class Updates;
 
@@ -90,6 +91,7 @@ private:
     void registerVideoCommands();
     void registerConnectCommands();
     void registerUpdateCommands();
+    void registerDeckCommands();
     // Connect: this device as the list shows it (what plays here), whether anything plays, what another device
     // asked of this one (a socket's Playstate, Play or GeneralCommand), and carrying playback over.
     Json selfDevice();
@@ -111,6 +113,10 @@ private:
     VideoPlayer& videoPlayer();
     void pauseMusic();
     void pauseVideo();
+    // The DJ Deck (dj.deck.*), made on first use; releaseDeck gives the music player its output back (the decks stop)
+    // when music or video is started elsewhere.
+    DjDeck& deck();
+    void releaseDeck();
     std::vector<Json> songsFor(const std::string& accountId, const Json& p);
 
     // One signed-in account, ready to talk to its server.
@@ -174,6 +180,9 @@ private:
     // Last, so they go first: their threads call back into everything above.
     std::unique_ptr<MusicPlayer> musicPlayer_;
     std::unique_ptr<VideoPlayer> videoPlayer_;
+    // After the music player, so it goes first: the player plays the deck's mix while it has the output.
+    std::mutex deckMutex_;
+    std::unique_ptr<DjDeck> deck_;
     // The DJ's voice on desktops whose app doesn't play it (music.dj.play), made on first use. After the music
     // player, so it goes before it (it turns the music down and up).
     std::mutex djClipsMutex_;

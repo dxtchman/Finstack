@@ -65,6 +65,7 @@ enum PageKind: Equatable {
     case settings(String)                  // "media" or "music"
     case stats(String)                     // the part to show first: "" (the top) or "taste"
     case adventure
+    case djDeck
 }
 
 struct PageEntry: Identifiable, Equatable {
@@ -206,6 +207,9 @@ final class AppModel: ObservableObject {
             case "music.dj.say": self.voice.say(d)
             case "connect.devices": ConnectModel.shared.show(d)
             case "app.update": UpdateModel.shared.show(d)
+            case "dj.deck.lights":
+                let messages = (d["messages"] as? [[NSNumber]] ?? []).map { $0.map { $0.intValue } }
+                DjMidi.shared.send(messages)
             // Another device sent a film or an episode here.
             case "connect.playVideo":
                 self.playVideo(["id": d.s("itemId"), "accountId": d.s("accountId"), "userData": ["positionMs": d.i("startMs")]], fromStart: false)
@@ -664,6 +668,20 @@ final class AppModel: ObservableObject {
                          covers: [song.o("images").s("primary")], fetch: "music.sonicRadio")))
     }
 
+    /// "Send to DJ Deck": onto the DJ Deck's list (and straight onto a deck that has nothing on it), then the deck.
+    func sendToDeck(_ ids: [String]) {
+        guard let account = musicAccount else { return }
+        Task {
+            do {
+                let r = try await Core.shared.obj("dj.deck.send", ["accountId": account, "ids": ids])
+                if !r.s("message").isEmpty { tell(r.s("message")) }
+                open(.djDeck)
+            } catch {
+                say(error.localizedDescription)
+            }
+        }
+    }
+
     /// A song's menu: queue it, go to its album or artist, like it, add it to a playlist, radio, leave it out.
     func songMenu(_ song: JSON, showAlbum: Bool, onRemove: (() -> Void)? = nil) -> [MenuEntry] {
         var e: [MenuEntry] = []
@@ -679,6 +697,7 @@ final class AppModel: ObservableObject {
         let fav = isFavorite(song)
         e.append(MenuEntry(fav ? "Remove from favorites" : "Add to favorites", fav ? "heart.fill" : "heart") { self.setFavorite(song) })
         e.append(MenuEntry("Add to playlist…", "text.badge.plus") { self.dialog = Dialog(kind: .playlists([song.id])) })
+        e.append(MenuEntry("Send to DJ Deck", "dial.medium") { self.sendToDeck([song.id]) })
         e.append(MenuEntry("Song radio", "dot.radiowaves.left.and.right") { self.openRadio(song, instant: false) })
         e.append(MenuEntry("Sonic radio", "waveform") { self.openSonicRadio(song) })
         e.append(MenuEntry("Instant mix", "sparkles") { self.openRadio(song, instant: true) })
@@ -732,6 +751,10 @@ final class AppModel: ObservableObject {
 
     /// Escape goes back, Space plays and pauses (not while typing), ⌘F searches. True when it was used.
     func key(_ event: NSEvent) -> Bool {
+        // The DJ Deck plays from the keyboard: its keys (down and up) go to it first while it shows.
+        let deckShows = pages.last?.kind == .djDeck && dialog == nil && menu == nil && !VideoWindow.shared.owns(event.window)
+        if event.type == .keyUp { return deckShows && DeckModel.shared.key(event) }
+        if deckShows && DeckModel.shared.key(event) { return true }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         let typing = event.window?.firstResponder is NSTextView
         if VideoWindow.shared.owns(event.window) {

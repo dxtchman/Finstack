@@ -111,12 +111,19 @@ struct TabsView: View {
                    refreshing: model.refreshing) { Task { await model.refresh() } }
         case .music:
             // On the Music tab, Refresh copies the music library again (only what changed); Stats is beside it.
-            Header(title: "Music", onStats: openStats, onSettings: { model.open(.settings("music")) },
+            Header(title: "Music", onDeck: openDeck, onStats: openStats, onSettings: { model.open(.settings("music")) },
                    showRefresh: model.musicAccount != nil,
                    refreshing: model.syncing) { Task { await model.syncMusic() } }
         case .profile:
             Header(title: "Profile", onSettings: nil, showRefresh: false)
         }
+    }
+
+    /// The DJ Deck, when there's a music library to play from.
+    private var openDeck: (() -> Void)? {
+        guard model.musicAccount != nil else { return nil }
+        let model = self.model
+        return { model.open(.djDeck) }
     }
 
     /// The Stats page, when there's a music library to count.
@@ -154,6 +161,7 @@ struct PageView: View {
         case .settings(let kind): TabSettingsPage(kind: kind)
         case .stats(let focus): StatsPage(focus: focus)
         case .adventure: AdventurePage()
+        case .djDeck: DjDeckPage()
         }
     }
 }
@@ -168,7 +176,7 @@ struct BottomFloat: View {
     var body: some View {
         // Another device playing while this Mac isn't: the mini player shows that device's song.
         let elsewhere = connect.elsewhere(playingHere: model.playing)
-        let mini = (model.song != nil || elsewhere != nil) && top != .nowPlaying && top != .queue
+        let mini = (model.song != nil || elsewhere != nil) && top != .nowPlaying && top != .queue && top != .djDeck
         let tabs = top == nil
         VStack(spacing: 8) {
             if mini {

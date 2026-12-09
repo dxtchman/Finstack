@@ -68,6 +68,10 @@ add_library(firefin_core STATIC
     src/lyrics.cpp
     src/palette.cpp
     src/dj.cpp
+    src/deck.cpp
+    src/deck_commands.cpp
+    src/deck_controls.cpp
+    src/deck_sets.cpp
     src/viz.cpp
     src/autoeq.cpp
     src/mixes.cpp

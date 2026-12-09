@@ -320,6 +320,7 @@ MusicPlayer& Core::musicPlayer() {
 }
 
 void Core::pauseMusic() {
+    releaseDeck();
     MusicPlayer* m = nullptr;
     {
         std::lock_guard<std::mutex> lock(musicMutex_);
@@ -1021,6 +1022,7 @@ void Core::registerMusicCommands() {
         if (shuffle && !p.contains("start") && !p.contains("startId"))
             start = static_cast<int>(std::random_device{}() % songs.size());
         pauseVideo();  // one thing plays at a time
+        releaseDeck();
         musicPlayer().play(std::move(songs), start, shuffle, optInt(p, "startMs", 0));
         return musicPlayer().state();
     };
@@ -1031,10 +1033,12 @@ void Core::registerMusicCommands() {
     };
     commands_["music.resume"] = [this](const Json&) {
         pauseVideo();
+        releaseDeck();
         musicPlayer().resume();
         return musicPlayer().state();
     };
     commands_["music.toggle"] = [this](const Json&) {
+        releaseDeck();
         musicPlayer().toggle();
         return musicPlayer().state();
     };
@@ -1573,6 +1577,7 @@ void Core::registerMusicCommands() {
         for (const auto& s : musicLibrary_->songsById(accountId, ids)) songs.push_back(s);
         if (songs.empty()) throw Error(ErrorCode::NotFound, "There's nothing for the DJ to play yet");
         pauseVideo();
+        releaseDeck();
         musicPlayer().setDj(true);
         musicPlayer().play(std::move(songs), 0, false);
         musicPlayer().setDjSet(set->title);
@@ -1697,6 +1702,7 @@ void Core::registerMusicCommands() {
         }
         if (songs.empty()) throw Error(ErrorCode::InvalidArgument, "Those songs have no files");
         pauseVideo();
+        releaseDeck();
         musicPlayer().play(std::move(songs), static_cast<int>(optInt(p, "start", 0)), optBool(p, "shuffle", false));
         return musicPlayer().state();
     };
@@ -1706,6 +1712,7 @@ void Core::registerMusicCommands() {
         if (station.value("streamUrl", std::string()).empty()) throw Error(ErrorCode::InvalidArgument, "That station has no address");
         station["radio"] = true;
         pauseVideo();
+        releaseDeck();
         musicPlayer().play({station}, 0, false);
         return musicPlayer().state();
     };

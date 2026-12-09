@@ -26,13 +26,15 @@ add_executable(firefin-mac MACOSX_BUNDLE
     Sources/Video.swift
     Sources/Connect.swift
     Sources/Updates.swift
+    Sources/DjDeck.swift
+    Sources/DjMidi.swift
 )
 target_compile_options(firefin-mac PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>"
     "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-swift-version 5>"
     "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-I ${CMAKE_CURRENT_BINARY_DIR}/CFirefin>")
 # Only the core's libraries: its C++ compile settings (definitions with values) mean nothing to Swift.
-target_link_libraries(firefin-mac PRIVATE "$<LINK_ONLY:firefin_core>" c++)
+target_link_libraries(firefin-mac PRIVATE "$<LINK_ONLY:firefin_core>" c++ "-framework CoreMIDI")
 set_target_properties(firefin-mac PROPERTIES
     OUTPUT_NAME Firefin
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist

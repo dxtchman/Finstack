@@ -7,6 +7,12 @@ target_link_libraries(sonica_stretch_test PRIVATE sonica::dsp)
 if(NOT CMAKE_CROSSCOMPILING)
     add_test(NAME stretch COMMAND sonica_stretch_test)
 endif()
+# The DJ Deck: knobs, filters, the song buffer, the beat grid, and the decks (play, cue, loops, sync, key lock).
+add_executable(sonica_deck_test deck_test.cpp)
+target_link_libraries(sonica_deck_test PRIVATE sonica::engine)
+if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME deck COMMAND sonica_deck_test)
+endif()
 # The chain recovers from broken samples and settings.
 add_executable(sonica_chain_robustness_test chain_robustness_test.cpp)
 target_link_libraries(sonica_chain_robustness_test PRIVATE sonica::dsp)

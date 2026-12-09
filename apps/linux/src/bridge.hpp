@@ -9,9 +9,11 @@
 #include <QUrl>
 #include <QVariant>
 #include <memory>
+#include <mutex>
 
 class QQmlEngine;
 class QWindow;
+class AlsaMidi;
 
 namespace firefin {
 class Core;
@@ -44,6 +46,10 @@ public:
     Q_INVOKABLE QString lyricCardPath() const;
     Q_INVOKABLE void copyShare(const QString& png, const QString& text) const;
     Q_INVOKABLE void copyText(const QString& text) const;
+    // DJ controllers while the DJ Deck shows: every MIDI device's notes and knobs go to the core (dj.deck.midi), and
+    // the core's lights back to them. Nothing happens on a build without ALSA.
+    Q_INVOKABLE void startMidi();
+    Q_INVOKABLE void stopMidi();
 
     // Updates. The app can update itself when it runs from an AppImage whose folder it can write to.
     // startUpdates: tells the core the app is up (from then it checks GitHub by itself) and answers with
@@ -71,4 +77,6 @@ private:
     bool awake_ = false;
     uint awakeCookie_ = 0;
     QString appImage_;   // the AppImage this runs from, when it can be replaced
+    std::mutex midiMutex_;
+    std::shared_ptr<AlsaMidi> midi_;
 };

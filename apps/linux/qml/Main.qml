@@ -54,7 +54,7 @@ ApplicationWindow {
     readonly property Item topPage: pageStack.length ? pageStack[pageStack.length - 1] : null
     readonly property string topKind: topPage ? topPage.kind : ""
     readonly property bool musicActive: !!(music && music.song)
-    readonly property bool miniShown: (musicActive || !!elsewhere) && accounts.length > 0 && ["nowplaying", "queue"].indexOf(topKind) < 0
+    readonly property bool miniShown: (musicActive || !!elsewhere) && accounts.length > 0 && ["nowplaying", "queue", "djdeck"].indexOf(topKind) < 0
 
     // Connect: the user's other devices (connect.devices) and what plays on them.
     property var devices: []
@@ -297,7 +297,7 @@ ApplicationWindow {
         if (kind === "taste" && !(props && props.mode === "adventure")) { kind = "stats"; props = { startAt: "taste" } }
         var comp = ({ album: albumPage, artist: artistPage, songs: songsPage, details: detailsPage, library: libraryPage,
                       queue: queuePage, nowplaying: nowPlayingPage, settings: settingsPage, genre: genrePage,
-                      taste: tastePage, stats: statsPage, addserver: addServerPage })[kind]
+                      taste: tastePage, stats: statsPage, addserver: addServerPage, djdeck: djDeckPage })[kind]
         if (!comp) return
         menu.close()
         var shell = pageShell.createObject(pageHost, { kind: kind, props: props || {} })
@@ -352,6 +352,7 @@ ApplicationWindow {
             })
         } })
         e.push({ text: "Add to playlist…", icon: "playlistAdd", action: function() { playlistPicker.pick([song.id]) } })
+        e.push({ text: "Send to DJ Deck", icon: "djdeck", action: function() { sendToDeck(song) } })
         e.push({ text: "Song radio", icon: "radio", action: function() { openRadio(song, "music.radio") } })
         e.push({ text: "Sonic radio", icon: "sonic", action: function() { openRadio(song, "music.sonicRadio") } })
         e.push({ text: "Instant mix", icon: "sparkle", action: function() { openRadio(song, "music.instantMix") } })
@@ -359,6 +360,14 @@ ApplicationWindow {
         e.push({ text: "Don't play this artist", icon: "block", action: function() { blockSong(song, true) } })
         if (opts.onRemove) e.push({ text: "Remove from this playlist", icon: "removeCircle", action: opts.onRemove })
         showMenu(item, x, y, e, true)
+    }
+    // Send to DJ Deck: onto the DJ Deck's list (and a deck that's free), and the deck opens.
+    function sendToDeck(song) {
+        core.call("dj.deck.send", { accountId: musicAccount, ids: [song.id] }, function(ok, r) {
+            if (!ok) { say(r.message); return }
+            say(r.message)
+            if (topKind !== "djdeck") open("djdeck", {})
+        })
     }
     // Song radio, Sonic radio or the server's Instant mix for a song, as a page of songs.
     function openRadio(song, method) {
@@ -463,6 +472,7 @@ ApplicationWindow {
         devPageOpened = true
         if (dev.page === "nowplaying" || dev.page === "queue") { open(dev.page, {}); if (dev.lyrics) Qt.callLater(function() { topPage.content.showLyrics = true }) }
         else if (dev.page === "taste") open("taste", { mode: dev.mode || "" })
+        else if (dev.page === "djdeck") open("djdeck", {})
         else if (dev.page === "stats") open("stats", { startAt: dev.startAt || "" })
         else if (dev.page === "genre") open("genre", { family: "rock", genre: "Rock" })
         else if (dev.page === "settings") open("settings", { which: currentTab })
@@ -613,6 +623,7 @@ ApplicationWindow {
                 showSettings: win.currentTab !== "profile"
                 showRefresh: win.currentTab !== "profile"
                 showStats: win.currentTab === "music" && win.musicAccount !== ""
+                showDeck: win.currentTab === "music" && win.musicAccount !== ""
                 refreshing: win.currentTab === "music" ? !!win.musicSync : win.refreshing
                 onMenu: win.showMenu(header, 16, header.height - 2, win.tabs.map(function(t) {
                     return { text: t.title, icon: t.icon, chosen: t.id === win.currentTab, action: function() { win.tab = t.id } }
@@ -620,6 +631,7 @@ ApplicationWindow {
                 onSettings: win.open("settings", { which: win.currentTab })
                 onRefresh: win.refreshTab()
                 onStats: win.open("stats", {})
+                onDeck: win.open("djdeck", {})
             }
             Item {
                 id: tabBody
@@ -658,6 +670,7 @@ ApplicationWindow {
     Component { id: tastePage; TastePage {} }
     Component { id: statsPage; StatsPage {} }
     Component { id: addServerPage; AddServerPage {} }
+    Component { id: djDeckPage; DjDeck {} }
 
     // A blurred copy of the page, for the floating glass. Usually only the band at the bottom where the mini player
     // and the tab bar float is copied (scrolling stays light); the whole page while a menu, dialog, message or the
@@ -766,14 +779,15 @@ ApplicationWindow {
         }
     }
     Shortcut { sequence: "Back"; onActivated: win.back() }
-    Shortcut { sequence: "Space"; enabled: !win.typing && win.musicActive; onActivated: win.toggleMusic() }
+    // Not on the DJ Deck: its keys are the decks' (Space puts the crossfader in the middle there).
+    Shortcut { sequence: "Space"; enabled: !win.typing && win.musicActive && win.topKind !== "djdeck"; onActivated: win.toggleMusic() }
     Shortcut { sequence: StandardKey.Find; onActivated: { win.closeAllPages(); win.findRequested() } }
     Shortcut { sequence: "Ctrl+1"; onActivated: win.goTab(0) }
     Shortcut { sequence: "Ctrl+2"; onActivated: win.goTab(1) }
     Shortcut { sequence: "Ctrl+3"; onActivated: win.goTab(2) }
     Shortcut { sequence: "Ctrl+,"; enabled: win.accounts.length > 0 && win.currentTab !== "profile" && win.topKind !== "settings"; onActivated: win.open("settings", { which: win.currentTab }) }
-    Shortcut { sequence: "Ctrl+Right"; enabled: win.musicActive; onActivated: win.nextSong() }
-    Shortcut { sequence: "Ctrl+Left"; enabled: win.musicActive; onActivated: win.previousSong() }
+    Shortcut { sequence: "Ctrl+Right"; enabled: win.musicActive && win.topKind !== "djdeck"; onActivated: win.nextSong() }
+    Shortcut { sequence: "Ctrl+Left"; enabled: win.musicActive && win.topKind !== "djdeck"; onActivated: win.previousSong() }
 
     // Films and shows play in their own window, handed to the player.
     Window {

@@ -2,7 +2,7 @@
 #
 #   sonica_dsp     the sound chain (EQ, guard, limiter, stereo, Automix effects), resampler, dither: plain C++,
 #                  no dependencies, builds everywhere
-#   sonica_engine  sonica_dsp + Automix planning + decoding (FFmpeg) + sound output (miniaudio) + the player
+#   sonica_engine  sonica_dsp + Automix planning + the DJ Deck + decoding (FFmpeg) + sound output (miniaudio) + the player
 
 # Identical sound everywhere: no fused multiply-adds (ARM and newer x86 would otherwise round differently from
 # each other and from the Kotlin original), no fast-math reordering, SSE2 maths on 32-bit x86.
@@ -43,6 +43,8 @@ set_target_properties(sonica_dsp PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(sonica_engine STATIC
     src/engine_info.cpp
     src/player/automix.cpp
+    src/deck/deck.cpp
+    src/deck/measure.cpp
 )
 add_library(sonica::engine ALIAS sonica_engine)
 target_link_libraries(sonica_engine PUBLIC sonica_dsp PRIVATE sonica_warnings)

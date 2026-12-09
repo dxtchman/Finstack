@@ -123,7 +123,7 @@ fun HomeScreen(model: AppModel) {
         // players and the queue.
         val mini = (model.playback.musicActive || model.connect.elsewhere != null) && !model.playback.miniGone &&
             top !is PlayerPage && top !is NowPlayingPage && top !is QueuePage &&
-            top !is TastePickerPage && top !is DjSetupPage && top !is MediaTastePage
+            top !is TastePickerPage && top !is DjSetupPage && top !is MediaTastePage && top !is DjDeckPage
         // A page over the tabs. In the Glass theme the page is what the floating mini player's glass shows.
         val floatMini = mini && theme.floatingBar
         val pageBackdrop = if (theme.glass && floatMini) rememberBackdrop() else null
@@ -155,6 +155,7 @@ fun HomeScreen(model: AppModel) {
                         is TabSettingsPage -> TabSettingsScreen(model, top)
                         is NowPlayingPage -> NowPlayingScreen(model)
                         is QueuePage -> QueueScreen(model, top)
+                        is DjDeckPage -> DjDeckScreen(model, top)
                     }
             }
                     if (mini && !floatMini) {
@@ -196,7 +197,8 @@ fun HomeScreen(model: AppModel) {
                 }, refreshing = if (music) model.musicSync != null else model.refreshing,
                 showRefresh = selected.id != "profile",
                 onSearch = null,
-                onStats = model.musicAccount?.takeIf { music }?.let { account -> { model.open(StatsPage(account)) } }) {
+                onStats = model.musicAccount?.takeIf { music }?.let { account -> { model.open(StatsPage(account)) } },
+                onDj = model.musicAccount?.takeIf { music }?.let { account -> { model.open(DjDeckPage(account)) } }) {
                 scope.launch { if (music) model.syncMusic() else model.refresh() }
             }
             // Scrolling down shrinks the Glass tab bar to its icons; scrolling up brings it back.
@@ -255,7 +257,7 @@ fun HomeScreen(model: AppModel) {
 /** A tab's header: the title (a menu of the tabs), then Stats on the Music tab, Refresh, and the tab's settings last. */
 @Composable
 internal fun Header(title: String, onMenu: () -> Unit, onSettings: (() -> Unit)? = null, refreshing: Boolean, showRefresh: Boolean,
-                   onSearch: (() -> Unit)?, onStats: (() -> Unit)? = null, onRefresh: () -> Unit) {
+                   onSearch: (() -> Unit)?, onStats: (() -> Unit)? = null, onDj: (() -> Unit)? = null, onRefresh: () -> Unit) {
     val theme = LocalTheme.current
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
@@ -275,6 +277,7 @@ internal fun Header(title: String, onMenu: () -> Unit, onSettings: (() -> Unit)?
         if (onSearch != null) {
             HeaderButton(Icons.Filled.Search, "Search", onSearch)
         }
+        if (onDj != null) HeaderButton(DjDeckIcon, "DJ Deck", onDj)
         if (onStats != null) HeaderButton(Icons.Filled.BarChart, "Stats", onStats)
         if (showRefresh) {
             if (refreshing) {

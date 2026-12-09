@@ -248,6 +248,7 @@ Item {
             if (np.artistId()) e.push({ text: "Go to artist", icon: "person", action: function() { win.openArtist(np.artistId()) } })
             e.push({ text: "Song radio", icon: "radio", action: function() { win.openRadio(np.song, "music.radio") } })
             e.push({ text: "Instant mix", icon: "sparkle", action: function() { win.openRadio(np.song, "music.instantMix") } })
+            e.push({ text: "Send to DJ Deck", icon: "djdeck", action: function() { win.sendToDeck(np.song) } })
             e.push({ text: "Sound settings", icon: "equalizer", action: function() { win.open("settings", { which: "music" }) } })
             win.showMenu(moreButton, moreButton.width, moreButton.height + 8, e, true)
         }

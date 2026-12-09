@@ -21,6 +21,10 @@
 #include "firefin/playback.hpp"
 #include "firefin/stream.hpp"
 
+namespace sonica {
+class Decoder;
+}
+
 namespace firefin {
 namespace taste_picker { struct Song; }
 
@@ -370,6 +374,13 @@ public:
     // The visualizer's levels as Sonicwave reads them (45 Hz–10 kHz, not scaled to the moment), 0..1.
     std::vector<float> levels(int bands) const;
     MusicSettings settings() const;
+
+    // The DJ Deck: a song opened to be read from the start into memory (song: as the library lists it, or a local
+    // song with its streamUrl). Blocking (it reads the network). Null and error set when it can't be played.
+    std::unique_ptr<sonica::Decoder> openSong(const Json& song, std::string* error);
+    // Hands the player's output to another source (the DJ Deck's mix: frames of stereo at rate), or back with
+    // nullptr. The queue stays as it is; pause it first.
+    void setExternal(std::function<void(float* out, int frames, int rate)> render);
 
     Json state() const;
     Json queue() const;

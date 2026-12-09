@@ -214,6 +214,7 @@ struct BottomRoom: View {
 struct Header: View {
     @EnvironmentObject var model: AppModel
     let title: String
+    var onDeck: (() -> Void)?
     var onStats: (() -> Void)?
     var onSettings: (() -> Void)?
     var showRefresh = true
@@ -224,6 +225,19 @@ struct Header: View {
         HStack(spacing: 0) {
             TitleMenuButton(title: title)
             Spacer(minLength: 8)
+            if let onDeck {
+                Button(action: onDeck) {
+                    DjDeckIcon().fill(G.text, style: FillStyle(eoFill: true))
+                        .frame(width: 22, height: 22)
+                        .frame(width: 42, height: 42)
+                        .glassCard(Circle())
+                }
+                .buttonStyle(PressStyle())
+                .hoverGlow()
+                .padding(.horizontal, 4)
+                .help("DJ Deck")
+                .accessibilityLabel("DJ Deck")
+            }
             if let onStats {
                 HeaderButton(icon: "chart.bar.fill", label: "Stats", action: onStats)
             }
