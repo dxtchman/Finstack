@@ -292,7 +292,12 @@ Item {
             current: np.currentLine
             accent: np.main
             source: np.lyricsSource
+            title: np.song ? np.song.name || "" : ""
+            artist: Theme.artistOf(np.song)
+            cover: Theme.image(np.song)
+            tones: np.tones
             onSeek: function(ms) { np.seek(ms) }
+            onShared: function(message) { win.say(message) }
         }
         SideButton {
             visible: !np.showLyrics

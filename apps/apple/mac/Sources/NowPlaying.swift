@@ -55,7 +55,7 @@ struct NowPlayingPage: View {
                     HStack(alignment: .center, spacing: 44) {
                         ZStack {
                             if showLyrics && !lines.isEmpty {
-                                LyricsView(lines: lines, timed: timed, source: lyricsSource, accent: main)
+                                LyricsView(lines: lines, timed: timed, source: lyricsSource, accent: main, song: song, palette: palette)
                                     .frame(width: side + 120, height: side)
                                     .transition(.opacity)
                             } else {
@@ -853,7 +853,36 @@ struct LyricsView: View {
     let timed: Bool
     let source: String
     let accent: Color
+    var song: JSON = [:]
+    var palette: [RGB] = []
     @State private var current = -1
+    /// The lines picked to share (up to LyricShare.maxLines), and Select before any is picked.
+    @State private var picked: [Int] = []
+    @State private var selecting = false
+    @State private var busy = false
+
+    private var picking: Bool { !picked.isEmpty || selecting }
+
+    private func toggle(_ i: Int) {
+        if let at = picked.firstIndex(of: i) { picked.remove(at: at) }
+        else if picked.count < LyricShare.maxLines && !lines[i].s("text").isEmpty { picked.append(i) }
+        else if picked.count >= LyricShare.maxLines { model.say("Up to \(LyricShare.maxLines) lines") }
+    }
+
+    private var pickedLines: [String] { picked.sorted().map { lines[$0].s("text") } }
+
+    private func shareCard() async {
+        busy = true
+        defer { busy = false }
+        let title = song.s("name"), artist = song.artistLine
+        var cover: NSImage?
+        if let url = song.image { cover = await ImageStore.shared.load(url) }
+        let text = LyricShare.text(pickedLines, title: title, artist: artist)
+        let image = LyricShare.card(pickedLines, title: title, artist: artist, cover: cover, tones: palette)
+        LyricShare.present(image: image, text: text)
+        picked = []
+        selecting = false
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -863,15 +892,21 @@ struct LyricsView: View {
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
                             let now = i == current
                             let past = timed && i < current
+                            let on = picked.contains(i)
                             Text(line.s("text").isEmpty ? "♪" : line.s("text"))
-                                .font(.system(size: timed ? 26 : 18, weight: now ? .bold : .semibold))
-                                .foregroundStyle(now ? accent : past ? Color.white.opacity(0.55) : timed ? Color.white.opacity(0.35) : Color.white)
+                                .font(.system(size: timed ? 26 : 18, weight: now || on ? .bold : .semibold))
+                                .foregroundStyle(on ? Color.white : now ? accent : past ? Color.white.opacity(0.55) : timed ? Color.white.opacity(0.35) : Color.white)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, timed ? 8 : 3)
+                                .padding(.horizontal, on ? 10 : 0)
+                                .background(RoundedRectangle(cornerRadius: 14).fill(accent.opacity(on ? 0.30 : 0)))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(on ? 0.55 : 0), lineWidth: 1))
                                 .contentShape(Rectangle())
                                 .onTapGesture {
-                                    if timed && line.i("timeMs") >= 0 { model.command("music.seek", ["positionMs": line.i("timeMs")]) }
+                                    if picking { toggle(i) }
+                                    else if timed && line.i("timeMs") >= 0 { model.command("music.seek", ["positionMs": line.i("timeMs")]) }
                                 }
+                                .contextMenu { Button(on ? "Unselect this line" : "Select this line to share") { toggle(i) } }
                                 .id(i)
                                 .animation(.easeOut(duration: 0.25), value: now)
                         }
@@ -885,11 +920,35 @@ struct LyricsView: View {
                     if c >= 0 { withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(max(0, c - 2), anchor: .top) } }
                 }
             }
-            if source == "lrclib" || source == "server" {
-                Text(source == "lrclib" ? "Lyrics from LRCLIB" : "Lyrics from your server").font(.labelSmall).foregroundStyle(G.dim)
-                    .padding(.top, 4)
+            HStack(spacing: 8) {
+                if picking {
+                    Text(picked.isEmpty ? "Pick up to \(LyricShare.maxLines) lines" : "\(picked.count) of \(LyricShare.maxLines) lines")
+                        .font(.labelMedium).foregroundStyle(G.dim)
+                } else if source == "lrclib" || source == "server" {
+                    Text(source == "lrclib" ? "Lyrics from LRCLIB" : "Lyrics from your server").font(.labelSmall).foregroundStyle(G.dim)
+                }
+                Spacer()
+                if picking {
+                    Chip(text: "Cancel", small: true) { picked = []; selecting = false }
+                    if !picked.isEmpty {
+                        Chip(text: "Copy text", small: true) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(LyricShare.text(pickedLines, title: song.s("name"), artist: song.artistLine), forType: .string)
+                            model.say("Lyrics copied")
+                            picked = []
+                            selecting = false
+                        }
+                        Chip(text: busy ? "Making the card…" : "Share card", selected: true, small: true) {
+                            if !busy { Task { await shareCard() } }
+                        }
+                    }
+                } else {
+                    Chip(text: "Select to share", small: true) { selecting = true }
+                }
             }
+            .padding(.top, 4)
         }
+        .onChange(of: lines.count) { _, _ in picked = []; selecting = false }
         .task(id: timed) {
             guard timed else { return }
             while !Task.isCancelled {
@@ -899,5 +958,78 @@ struct LyricsView: View {
                 try? await Task.sleep(nanoseconds: 200_000_000)
             }
         }
+    }
+}
+
+/// Sharing lyrics: how many lines can be picked, the plain text, the card and the share sheet.
+enum LyricShare {
+    static let maxLines = 6
+
+    static func text(_ lines: [String], title: String, artist: String) -> String {
+        lines.joined(separator: "\n") + "\n\n— \(title), \(artist)"
+    }
+
+    /// The card as a picture, 1080 points wide.
+    @MainActor
+    static func card(_ lines: [String], title: String, artist: String, cover: NSImage?, tones: [RGB]) -> NSImage? {
+        let renderer = ImageRenderer(content: LyricCard(lines: lines, title: title, artist: artist, cover: cover, tones: tones))
+        renderer.scale = 1
+        return renderer.nsImage
+    }
+
+    /// The share sheet with the card and the words.
+    @MainActor
+    static func present(image: NSImage?, text: String) {
+        guard let view = NSApp.keyWindow?.contentView else { return }
+        var items: [Any] = []
+        if let image { items.append(image) }
+        items.append(text)
+        let rect = NSRect(x: view.bounds.midX, y: view.bounds.minY + 60, width: 1, height: 1)
+        NSSharingServicePicker(items: items).show(relativeTo: rect, of: view, preferredEdge: .minY)
+    }
+}
+
+/// The lyrics card: the lines large, the song and cover, in the song's colours, with a small Firefin mark.
+struct LyricCard: View {
+    let lines: [String]
+    let title: String
+    let artist: String
+    let cover: NSImage?
+    let tones: [RGB]
+
+    /// A colour pulled towards black so white type reads on it.
+    private func deep(_ c: RGB?, _ by: Double, _ fallback: Color) -> Color {
+        guard let c else { return fallback }
+        return Color(.sRGB, red: c.r * (1 - by), green: c.g * (1 - by), blue: c.b * (1 - by), opacity: 1)
+    }
+
+    var body: some View {
+        let long = lines.joined().count > 160
+        VStack(alignment: .leading, spacing: 50) {
+            HStack(spacing: 36) {
+                if let cover {
+                    Image(nsImage: cover).resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: 150, height: 150).clipShape(RoundedRectangle(cornerRadius: 18))
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title).font(.system(size: 44, weight: .bold)).lineLimit(1)
+                    Text(artist).font(.system(size: 38)).opacity(0.75).lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                Spacer(minLength: 0)
+            }
+            Text(lines.joined(separator: "\n"))
+                .font(.system(size: long ? 58 : 72, weight: .bold))
+                .foregroundStyle(.white)
+                .lineSpacing(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Firefin").font(.system(size: 32, weight: .bold)).foregroundStyle(.white.opacity(0.63))
+        }
+        .padding(90)
+        .frame(width: 1080)
+        .frame(minHeight: 1080, alignment: .topLeading)
+        .background(LinearGradient(colors: [deep(tones.first, 0.45, Color(red: 0.23, green: 0.12, blue: 0.43)),
+                                            deep(tones.count > 1 ? tones[1] : tones.first, 0.7, Color(red: 0.1, green: 0.06, blue: 0.19))],
+                                   startPoint: .top, endPoint: .bottom))
     }
 }

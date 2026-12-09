@@ -1,6 +1,11 @@
 #include "bridge.hpp"
 
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDirIterator>
@@ -73,6 +78,26 @@ Bridge::~Bridge() {
     keepAwake(false);
     pool_.waitForDone(3000);
     core_.reset();
+}
+
+QString Bridge::lyricCardPath() const {
+    QString pics = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    if (pics.isEmpty()) pics = QDir::homePath();
+    const QDir dir(pics + "/Firefin");
+    if (!dir.mkpath(".")) return {};
+    return dir.filePath("lyrics-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".png");
+}
+
+void Bridge::copyShare(const QString& png, const QString& text) const {
+    auto* data = new QMimeData;
+    data->setText(text);
+    const QImage image(png);
+    if (!image.isNull()) data->setImageData(image);
+    QGuiApplication::clipboard()->setMimeData(data);
+}
+
+void Bridge::copyText(const QString& text) const {
+    QGuiApplication::clipboard()->setText(text);
 }
 
 void Bridge::keepAwake(bool on) {

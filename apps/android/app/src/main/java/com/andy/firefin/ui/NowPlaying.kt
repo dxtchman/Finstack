@@ -64,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -416,7 +417,7 @@ fun NowPlayingScreen(model: AppModel) {
             AnimatedContent(showLyrics && hasLyrics, modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center,
                 transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "cover or lyrics") { lyrics ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (lyrics) LyricsView(extras, position, main) { playback.seekMusic(it) }
+                    if (lyrics) LyricsView(extras, position, main, song.name, song.artistLine, song.primaryImage, songPalette) { playback.seekMusic(it) }
                     else CoverView(model, side, song.primaryImage, playback.musicPlaying, songPalette, pulse,
                         music.optDouble("speed", 1.0).toFloat())
                 }
@@ -1035,46 +1036,103 @@ private fun SleepDialog(model: AppModel, accent: Color, onDone: () -> Unit) {
     )
 }
 
-/** Lyrics in place of the cover: timed ones follow the song (tap a line to go there); words-only ones just scroll. */
+/**
+ * Lyrics in place of the cover: timed ones follow the song (tap a line to go there); words-only ones just scroll.
+ * Hold a line to pick it, tap more (up to [LyricShare.MAX_LINES]) and share them as a card or as text.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LyricsView(extras: SongExtras, positionMs: Long, accent: Color, onSeek: (Long) -> Unit) {
+private fun LyricsView(extras: SongExtras, positionMs: Long, accent: Color, title: String, artist: String, image: String,
+                       palette: List<Color>, onSeek: (Long) -> Unit) {
     val theme = LocalTheme.current
     val lines = extras.lyrics
     val state = rememberLazyListState()
+    val picked = remember(lines) { mutableStateListOf<Int>() }
+    val picking = picked.isNotEmpty()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val current = if (!extras.timed) -1 else lines.indexOfLast { it.timeMs in 0..positionMs }
     LaunchedEffect(current) {
-        if (current >= 0 && !state.isScrollInProgress) state.animateScrollToItem((current - 2).coerceAtLeast(0))
+        if (current >= 0 && !state.isScrollInProgress && !picking) state.animateScrollToItem((current - 2).coerceAtLeast(0))
+    }
+    fun toggle(i: Int) {
+        if (i in picked) picked.remove(i)
+        else if (picked.size < LyricShare.MAX_LINES && lines[i].text.isNotBlank()) picked.add(i)
     }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(state = state, contentPadding = PaddingValues(vertical = 24.dp), modifier = Modifier.weight(1f)) {
             itemsIndexed(lines) { i, line ->
                 val now = i == current
                 val past = extras.timed && i < current
+                val on = i in picked
                 Text(
                     line.text.ifBlank { "♪" },
                     style = if (extras.timed) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
-                    fontWeight = if (now) FontWeight.Bold else FontWeight.SemiBold,
+                    fontWeight = if (now || on) FontWeight.Bold else FontWeight.SemiBold,
                     color = when {
+                        on -> theme.text.toColor()
                         now -> accent
                         past -> theme.text.toColor().copy(alpha = 0.55f)
                         extras.timed -> theme.text.toColor().copy(alpha = 0.35f)
                         else -> theme.text.toColor()
                     },
                     modifier = Modifier.fillMaxWidth()
-                        .clickable(enabled = extras.timed && line.timeMs >= 0) { onSeek(line.timeMs) }
-                        .padding(vertical = if (extras.timed) 8.dp else 3.dp),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (on) accent.copy(alpha = 0.30f) else Color.Transparent)
+                        .combinedClickable(
+                            onClick = { if (picking) toggle(i) else if (extras.timed && line.timeMs >= 0) onSeek(line.timeMs) },
+                            onLongClick = {
+                                if (line.text.isNotBlank()) {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    toggle(i)
+                                }
+                            },
+                        )
+                        .padding(vertical = if (extras.timed) 8.dp else 3.dp, horizontal = if (on) 8.dp else 0.dp),
                 )
             }
         }
-        val source = when (extras.lyricsSource) {
-            "lrclib" -> "Lyrics from LRCLIB"
-            "server" -> "Lyrics from your server"
-            else -> ""
+        if (picking) {
+            ShareLyricsBar(picked.sorted().map { lines[it].text }, title, artist, image, palette) { picked.clear() }
+        } else {
+            val source = when (extras.lyricsSource) {
+                "lrclib" -> "Lyrics from LRCLIB"
+                "server" -> "Lyrics from your server"
+                else -> ""
+            }
+            if (source.isNotBlank()) {
+                Text(source, style = MaterialTheme.typography.labelSmall, color = theme.textDim.toColor(),
+                    modifier = Modifier.padding(top = 4.dp))
+            }
         }
-        if (source.isNotBlank()) {
-            Text(source, style = MaterialTheme.typography.labelSmall, color = theme.textDim.toColor(),
-                modifier = Modifier.padding(top = 4.dp))
-        }
+    }
+}
+
+/** Shown while lyric lines are picked: share them as a card (with the words too) or as text. */
+@Composable
+private fun ShareLyricsBar(lines: List<String>, title: String, artist: String, image: String, palette: List<Color>,
+                           onDone: () -> Unit) {
+    val theme = LocalTheme.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val text = LyricShare.text(lines, title, artist)
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("${lines.size} of ${LyricShare.MAX_LINES} lines", color = theme.textDim.toColor(),
+            style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 12.dp).weight(1f))
+        TextButton(onClick = onDone) { Text("Cancel", color = theme.textDim.toColor()) }
+        TextButton(onClick = { ShareCard.shareText(ctx, text); onDone() }) { Text("Text") }
+        androidx.compose.material3.Button(onClick = {
+            busy = true
+            scope.launch {
+                val cover = runCatching { ImageLoader.load(image)?.asAndroidBitmap()?.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    ShareCard.lyrics(lines, title, artist, cover, palette)
+                }
+                ShareCard.share(ctx, bmp, text)
+                busy = false
+                onDone()
+            }
+        }, enabled = !busy, modifier = Modifier.padding(end = 8.dp)) { Text("Share card") }
     }
 }
 

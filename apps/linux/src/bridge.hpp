@@ -40,6 +40,10 @@ public:
     // While Now playing shows and music plays: the screen doesn't sleep or lock by itself (the desktop's
     // org.freedesktop.ScreenSaver Inhibit over D-Bus; nothing happens where there's none).
     Q_INVOKABLE void keepAwake(bool on);
+    // Lyric cards: a new file name in the Pictures folder (Firefin/), and the card and its words on the clipboard.
+    Q_INVOKABLE QString lyricCardPath() const;
+    Q_INVOKABLE void copyShare(const QString& png, const QString& text) const;
+    Q_INVOKABLE void copyText(const QString& text) const;
 
     // Updates. The app can update itself when it runs from an AppImage whose folder it can write to.
     // startUpdates: tells the core the app is up (from then it checks GitHub by itself) and answers with
