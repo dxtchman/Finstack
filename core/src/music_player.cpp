@@ -20,6 +20,7 @@
 #include "sonica/automix.hpp"
 #include "sonica/dsp/eq_math.hpp"
 #include "sound.hpp"
+#include "sonica/decoder.hpp"
 
 #if defined(SONICA_HAS_FFMPEG) && defined(SONICA_HAS_OUTPUT)
 #define FIREFIN_MUSIC_PLAYER 1
@@ -1465,6 +1466,42 @@ std::vector<float> MusicPlayer::spectrum(int bands) const { return impl_->player
 
 std::vector<float> MusicPlayer::levels(int bands) const { return impl_->player->levels(bands); }
 
+std::unique_ptr<sonica::Decoder> MusicPlayer::openSong(const Json& song, std::string* error) {
+    Impl& i = *impl_;
+    try {
+        if (flagOf(song, "radio", false)) {
+            if (error) *error = "Live radio can't go on a deck";
+            return nullptr;
+        }
+        std::unique_ptr<ByteStream> stream;
+        if (const std::string url = str(song, "streamUrl"); !url.empty()) {
+            stream = i.host.openStream(url, {});
+        } else {
+            const std::string accountId = str(song, "accountId");
+            const std::string itemId = str(song, "id");
+            std::optional<PlaybackInfo> quick = i.host.quickStream ? i.host.quickStream(accountId, itemId) : std::nullopt;
+            const PlaybackInfo info = quick ? *quick : i.host.playbackInfo(accountId, itemId, 0);
+            stream = i.host.openStream(info.url, info.headers);
+        }
+        if (!stream || !stream->open()) {
+            if (error) *error = stream ? stream->error() : "This song isn't available to load";
+            return nullptr;
+        }
+        // The deck reads it all from the start: the whole file comes down at full speed.
+        stream->fetchWhole(kWholeSongBytes);
+        sonica::Decoder::Options o;
+        o.quickProbe = true;
+        return sonica::Decoder::open(std::make_unique<StreamReader>(std::move(stream)), o, error);
+    } catch (const std::exception& ex) {
+        if (error) *error = ex.what();
+        return nullptr;
+    }
+}
+
+void MusicPlayer::setExternal(std::function<void(float* out, int frames, int rate)> render) {
+    impl_->player->setExternal(std::move(render));
+}
+
 void MusicPlayer::setDj(bool on) {
     Impl& i = *impl_;
     std::lock_guard<std::mutex> g(i.m);
@@ -1630,6 +1667,11 @@ void MusicPlayer::setDuck(bool) {}
 std::vector<float> MusicPlayer::spectrum(int bands) const { return std::vector<float>(static_cast<size_t>(std::max(bands, 1)), 0.f); }
 std::vector<float> MusicPlayer::levels(int bands) const { return std::vector<float>(static_cast<size_t>(std::max(bands, 1)), 0.f); }
 MusicSettings MusicPlayer::settings() const { return {}; }
+std::unique_ptr<sonica::Decoder> MusicPlayer::openSong(const Json&, std::string* error) {
+    if (error) *error = "This build has no music player";
+    return nullptr;
+}
+void MusicPlayer::setExternal(std::function<void(float*, int, int)>) {}
 Json MusicPlayer::state() const { return Json::object(); }
 Json MusicPlayer::queue() const { return Json::object(); }
 

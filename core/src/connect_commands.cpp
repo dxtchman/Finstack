@@ -212,6 +212,7 @@ Json Core::playHere(const std::string& accountId, const std::string& sessionId) 
             j++;
         }
         pauseVideo();
+        releaseDeck();
         MusicPlayer& player = musicPlayer();
         player.play(std::move(songs), index, false, at);
         if (const auto repeat = repeatFromId(s.repeat)) player.setRepeat(*repeat);

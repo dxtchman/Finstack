@@ -13,7 +13,8 @@ add_executable(firefin_core_tests
     core/stream_tests.cpp
     core/taste_tests.cpp
     core/update_tests.cpp
-    core/connect_tests.cpp)
+    core/connect_tests.cpp
+    core/deck_tests.cpp)
 target_include_directories(firefin_core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 target_link_libraries(firefin_core_tests PRIVATE firefin::core firefin_warnings)
 target_compile_definitions(firefin_core_tests PRIVATE

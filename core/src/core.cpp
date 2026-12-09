@@ -12,6 +12,7 @@
 #include "firefin/theme.hpp"
 #include "firefin/version.hpp"
 #include "connect.hpp"
+#include "deck.hpp"
 #include "params.hpp"
 #include "updates.hpp"
 #include "sonica/sonica.h"
@@ -661,6 +662,7 @@ void Core::registerCommands() {
     registerVideoCommands();
     registerConnectCommands();
     registerUpdateCommands();
+    registerDeckCommands();
 
     // ---- settings
     commands_["settings.get"] = [this](const Json& p) {

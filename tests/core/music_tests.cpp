@@ -1315,6 +1315,139 @@ TEST_CASE("an Automix blend shows in the state: the two songs, the style and wha
     for (const auto& p : paths) std::filesystem::remove(p);
 }
 
+TEST_CASE("the DJ Deck: songs sent from their menu load onto the decks, a deck playing takes the music's output") {
+    MusicFixture f;
+    f.core->setStreams(std::make_unique<WavStreams>(25.0));
+    f.ok("music.sync", f.with({}));
+    // Music playing first: a deck starting pauses it and plays through the same output.
+    f.ok("music.play", f.with({{"ids", {"song-0103"}}}));
+    REQUIRE(waitFor([&] { return f.ok("music.state")["playing"] == true; }, 5000));
+
+    Json st = f.ok("dj.deck.open", f.with({}));
+    CHECK(st["open"] == true);
+    CHECK(st["playingHere"] == false);
+    CHECK(st["decks"][0]["title"] == "Load a song");
+    Json sent = f.ok("dj.deck.send", f.with({{"ids", {"song-0101", "song-0102"}}}));
+    CHECK(sent["message"] == "2 songs on the DJ Deck's list");
+    REQUIRE(waitFor([&] {
+        Json s = f.ok("dj.deck.state");
+        return s["decks"][0]["loading"] == false && s["decks"][1]["loading"] == false && s["decks"][1]["duration"].get<double>() > 24;
+    }, 8000));
+    st = f.ok("dj.deck.state");
+    CHECK(st["decks"][0]["song"]["id"] == "song-0101");
+    CHECK(st["decks"][1]["song"]["id"] == "song-0102");
+    CHECK(st["decks"][0]["error"] == "");
+    CHECK(st["browse"]["listCount"] == 2);
+    CHECK(f.ok("music.state")["playing"] == true);  // loading alone doesn't stop the music
+
+    // Its waveform, for the screens.
+    Json w = f.ok("dj.deck.wave", {{"deck", "A"}});
+    CHECK(w["steps"].get<int>() > 3000);
+    CHECK(w["data"].get<std::string>().size() > 4000);
+    Json more = f.ok("dj.deck.wave", {{"deck", "A"}, {"from", w["steps"].get<int>() - 10}});
+    CHECK(more["from"] == w["steps"].get<int>() - 10);
+
+    // Play: the music pauses and the deck plays through its output.
+    f.ok("dj.deck.press", {{"control", "A.play"}, {"down", true}});
+    f.ok("dj.deck.press", {{"control", "A.play"}, {"down", false}});
+    st = f.ok("dj.deck.state");
+    CHECK(st["playingHere"] == true);
+    CHECK(st["decks"][0]["playing"] == true);
+    CHECK(f.ok("music.state")["playing"] == false);
+    REQUIRE(waitFor([&] { return f.ok("dj.deck.state")["decks"][0]["pos"].get<double>() > 0.3; }, 4000));
+
+    // The keyboard: D is deck A's play.
+    CHECK(f.ok("dj.deck.key", {{"key", "d"}, {"down", true}})["handled"] == true);
+    f.ok("dj.deck.key", {{"key", "d"}, {"down", false}});
+    CHECK(f.ok("dj.deck.state")["decks"][0]["playing"] == false);
+    CHECK(f.ok("dj.deck.key", {{"key", "/"}, {"shift", true}})["help"] == true);
+    CHECK(f.ok("dj.deck.key", {{"key", "b"}})["handled"] == false);
+
+    // A hot cue is set where the deck is, and kept with the song.
+    f.ok("dj.deck.press", {{"control", "A.hot1"}, {"down", true}});
+    f.ok("dj.deck.press", {{"control", "A.hot1"}, {"down", false}});
+    const double hot = f.ok("dj.deck.state")["decks"][0]["hot"][0].get<double>();
+    CHECK(hot > 0.3);
+    CHECK(f.ok("settings.get", {{"key", "dj.deck.cues." + f.accountId + ":song-0101"}})["hot"][0].get<double>() > 0);
+
+    // Faders and knobs in their own units.
+    f.ok("dj.deck.set", {{"control", "B.eqLo"}, {"value", -1}});
+    f.ok("dj.deck.set", {{"control", "mix.xfader"}, {"value", 0.5}});
+    f.ok("dj.deck.set", {{"control", "A.trim"}, {"value", 30}});
+    st = f.ok("dj.deck.state");
+    CHECK(st["decks"][1]["eqLo"] == -1.0);
+    CHECK(st["crossfader"] == 0.5);
+    CHECK(st["decks"][0]["trim"] == 12.0);
+    // Sync without beats measured says why.
+    f.ok("dj.deck.press", {{"control", "B.sync"}});
+    st = f.ok("dj.deck.state");
+    if (st["decks"][1]["sync"] == false) CHECK(st["message"].get<std::string>().find("Sync needs") == 0);
+
+    // A Pioneer controller: its own mapping, its play button, and its lights.
+    Json midi = f.ok("dj.deck.midi.devices", {{"names", {"DDJ-FLX4 MIDI 1"}}});
+    CHECK(midi["mapping"] == "Pioneer DDJ-400 / DDJ-FLX4");
+    REQUIRE(waitFor([&] { return f.eventCount("dj.deck.lights") > 0; }, 1000));
+    f.ok("dj.deck.midi", {{"messages", {{0x90, 0x0B, 0x7F}, {0x80, 0x0B, 0x00}}}});
+    CHECK(f.ok("dj.deck.state")["decks"][0]["playing"] == true);
+    {
+        // The play button lit.
+        std::lock_guard<std::mutex> g(f.eventsMutex);
+        bool lit = false;
+        for (const auto& [type, data] : f.events)
+            if (type == "dj.deck.lights")
+                for (const auto& m : data["messages"]) lit = lit || (m[0] == 0x90 && m[1] == 0x0B && m[2] == 0x7F);
+        CHECK(lit);
+    }
+    // The crossfader as 14 bits (coarse, then fine).
+    f.ok("dj.deck.midi", {{"messages", {{0xB6, 0x1F, 0x7F}, {0xB6, 0x3F, 0x7F}}}});
+    CHECK(f.ok("dj.deck.state")["crossfader"].get<double>() > 0.99);
+    // Learn: pick a control on screen, then move one on the controller.
+    f.ok("dj.deck.midi.learn", {{"target", "B.play"}});
+    st = f.ok("dj.deck.state");
+    CHECK(st["midi"]["learning"] == true);
+    CHECK(st["midi"]["learnText"] == "Now move the control on your controller for: Deck B: Play / pause");
+    f.ok("dj.deck.midi", {{"messages", {{0x92, 0x30, 0x7F}}}});
+    st = f.ok("dj.deck.state");
+    CHECK(st["midi"]["mapping"] == "Pioneer DDJ-400 / DDJ-FLX4 (edited)");
+    CHECK(st["midi"]["monitor"].back() == "Note 30 ch 3 → Deck B: Play / pause (learned)");
+    f.ok("dj.deck.midi.learn", {{"on", false}});
+    f.ok("dj.deck.midi", {{"messages", {{0x92, 0x30, 0x7F}}}});
+    CHECK(f.ok("dj.deck.state")["decks"][1]["playing"] == true);
+    CHECK(f.ok("settings.get", {{"key", "dj.deck.midi"}})["name"] == "Pioneer DDJ-400 / DDJ-FLX4 (edited)");
+    f.ok("dj.deck.midi.preset", {{"name", "clear"}});
+    CHECK(f.ok("dj.deck.state")["midi"]["mapping"] == "Pioneer DDJ-400 / DDJ-FLX4");
+
+    // The song list: the DJ list, all songs, and loading the chosen one with the keyboard.
+    Json list = f.ok("dj.deck.browse", f.with({{"tab", "list"}}));
+    CHECK(list["items"].size() == 2);
+    CHECK(list["items"][0]["onDeck"] == 0);
+    CHECK(list["tabs"][1]["title"] == "DJ list (2)");
+    Json all = f.ok("dj.deck.browse", {{"tab", "all"}});
+    CHECK(all["items"].size() > 2);
+    Json sets = f.ok("dj.deck.browse", {{"tab", "sets"}});
+    CHECK(sets["items"].empty());
+    CHECK(sets["empty"].get<std::string>().find("No sets yet") == 0);
+    f.ok("dj.deck.browse", {{"tab", "list"}, {"select", 1}});
+    f.ok("dj.deck.press", {{"control", "A.play"}});  // stop A, so it can be loaded
+    f.ok("dj.deck.key", {{"key", "left"}, {"shift", true}});
+    f.ok("dj.deck.key", {{"key", "left"}, {"down", false}, {"shift", true}});
+    CHECK(f.ok("dj.deck.state")["decks"][0]["song"]["id"] == "song-0102");
+    // Back on deck A, the first song comes with its hot cue.
+    f.ok("dj.deck.load", f.with({{"deck", "A"}, {"id", "song-0101"}}));
+    REQUIRE(waitFor([&] { return f.ok("dj.deck.state")["decks"][0]["hot"][0].is_number(); }, 5000));
+    CHECK(std::fabs(f.ok("dj.deck.state")["decks"][0]["hot"][0].get<double>() - hot) < 0.01);
+
+    // Music started again takes its output back: the decks stop.
+    f.ok("music.resume");
+    st = f.ok("dj.deck.state");
+    CHECK(st["playingHere"] == false);
+    CHECK(st["decks"][1]["playing"] == false);
+    REQUIRE(waitFor([&] { return f.ok("music.state")["playing"] == true; }, 4000));
+    f.ok("dj.deck.close");
+    CHECK(f.ok("dj.deck.state")["open"] == false);
+    f.ok("music.stop");
+}
+
 #else
 
 TEST_CASE("builds without the players say so") {

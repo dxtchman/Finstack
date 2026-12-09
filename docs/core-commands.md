@@ -254,6 +254,68 @@ Songs that play through to the end, are skipped, paused or stopped are reported 
 seconds, paused, resumed, stopped) so play counts, "recently played" and resume points stay right everywhere. A
 song that can't be played is skipped, with a `music.error` event.
 
+## DJ Deck
+
+Two decks and a mixer played by hand, as in Sonicwave (not Automix). Each deck holds a whole song in memory, so
+cueing, looping, jumping and scratching are instant; the mixing, tempo, key lock, sync, cues, loops, EQ and filter
+are the Sonica engine's (`sonica::deck`). The deck plays through the music player's own output: the first time a
+deck makes a sound (play, a held CUE or hot cue, a hand on the platter) the music pauses and the player plays the
+deck's mix instead (the volume still applies); closing the deck, or starting music or a video, gives the output back
+and stops both decks (their songs stay loaded). The beat grid is the analyzer's (`analysis.json`); a song it hasn't
+measured is measured on the deck once 20 seconds of it are in (the analyzer's own measuring). Tempos are counted the
+way DJs do (78–175 BPM). Cue points and hot cues are kept with each song (setting `dj.deck.cues.<account>:<song>`).
+
+Controls are named `A.<what>`, `B.<what>` and `mix.<what>`: `play`, `cue`, `sync`, `keylock`, `pfl` (headphone
+cue), `load`, `hot1`…`hot8` (and `hot1.clear`…), `loop` (the deck's loop length), `loop0.25`…`loop32`, `loopHalf`,
+`loopDouble`, `loopIn`, `loopOut`, `reloop`, `jumpBack`, `jumpFwd` (4 beats, 16 with Shift), `jump-1`…`jump8`,
+`nudgeDown`, `nudgeUp` (held), `tempoDown`, `tempoUp` (0.1%, 1% with Shift), `tempoReset`, `range` (±8, 16, 50%),
+`jogTouch`, `killLo`, `killMid`, `killHi`; `mix.center`, `mix.curve` (smooth or sharp crossfader), `mix.quantize`,
+`browse.load`, `shift`. Hot cues and CUE play while held when the deck is stopped.
+
+| Command | Params | Result |
+|---|---|---|
+| `dj.deck.open` | `accountId` (whose songs the list shows) | The state. The deck screen opened |
+| `dj.deck.close` | none | `{}`. Both decks stop, the output goes back to the music player, the headphones output closes |
+| `dj.deck.state` | none | The state (below). Screens ask for it every frame while the deck shows |
+| `dj.deck.send` | `accountId`, `ids` (or `albumId`, `artistId`) | `added`, `message` ("On the DJ Deck's list", "3 songs on the DJ Deck's list"). The song menu's Send to DJ Deck: onto the DJ list, and each straight onto a deck that has nothing on it |
+| `dj.deck.load` | `deck` (`A`/`B`), `accountId` and `id`, or `song` | The state. A playing deck that can be heard isn't replaced: the state's `message` says "Deck A is playing: stop it (or pull its fader down) to load another song" |
+| `dj.deck.press` | `control`, `down` (left out: pressed and let go) | The state. A button |
+| `dj.deck.set` | `control`, `value` | `{}`. A fader or knob in its own units: `A.tempo`, EQ (`A.eqHi`, `A.eqMid`, `A.eqLo`), `A.filter` and `mix.xfader` −1 to 1 (EQ all the way down is a kill, up +6 dB; the filter low-passes left and high-passes right); `A.trim` in dB (±12); `A.fader`, `mix.master`, `mix.cueMix` (headphones: cue to master) and `mix.phones` 0 to 1; `A.seek` 0 to 1 of the song |
+| `dj.deck.jog` | `deck`, `turns` | `{}`. The platter (or the waveform, dragged) turned: with `A.jogTouch` held it scratches (one turn is 1.8 s, a record at 33⅓), else it bends the tempo while playing or moves through the song while stopped |
+| `dj.deck.key` | `key` (a lowercase letter or digit, `;`, `,`, `.`, `/`, `f1`…`f12`, `space`, `enter`, `left`, `right`, `up`, `down`), `down`, `shift` | `handled`, and `help` true for `?` (Shift+/): the screen shows the keys. The computer keyboard as a controller, laid out like Mixxx's: deck A on the left hand, deck B on the right; held arrows glide the crossfader, Shift+arrow loads the chosen song on deck A or B, up and down choose a song, Enter loads it on a free deck |
+| `dj.deck.keys` | none | `hints` (control → the key printed on its button) and `help` ([keys, what] for the keys card) |
+| `dj.deck.label` | `control` | `label`: what a control is called ("Deck A: Play / pause") |
+| `dj.deck.browse` | any of `accountId`, `tab` (`sets`, `list`, `all`), `query`, `style`, `newSet` (true: another set), `select` (a row), `move` (rows), `refresh` | The song list: `tab`, `tabs` (`id`, `title`: "Sets", "DJ list (2)", "All songs"), `query`, `items` (`song`, `bpm`, `energy` for a set's songs, `onDeck` 0, 1 or −1), `selected`, `version`, `empty` (what to say when there's nothing); for Sets `styles` (`id`, `name`, `count`, `text` "House · 24": the styles with at least eight measured songs), `style` and `tip` (how it's usually mixed). A set is about 18 songs in the style's tempo range (half and double time counted, the tempo most share), two per artist at most, favourites and songs played a lot more likely, ordered warm-up, build, peak and a closer |
+| `dj.deck.sets.apply` | none | The state. "Use its settings": the style's crossfader curve and loop length ("House: smooth crossfader, 16-beat loops") |
+| `dj.deck.sets.queue` | none | The song list. "Add to DJ list": the set's songs onto the DJ list |
+| `dj.deck.wave` | `deck`, `from` (a point) | `from`, `steps`, `step` (frames a point), `rate`, `perSec` (points a second), `total` (seconds), `done`, `data`: base64, three bytes a point from `from` on (the loudest bass, mids and highs, 0–255). Screens keep what they have and ask from where they got to while `steps` grows |
+| `dj.deck.midi` | `messages`: `[[status, data1, data2], ...]` from a controller | `{}`. Notes and control changes, mapped to controls; 14-bit faders (a control change on 32–63 after its coarse half); jog wheels and the browse knob relative (64 = still) |
+| `dj.deck.midi.devices` | `names`: the controllers connected now | The state's `midi`. A newly connected controller gets its built-in mapping (Pioneer DDJ-400 and DDJ-FLX4) unless one was learned |
+| `dj.deck.midi.learn` | `on`, or `target` (a control picked on screen) | The state's `midi`. Learn: the next note or control change from the controller is bound to the target and kept (setting `dj.deck.midi`) |
+| `dj.deck.midi.preset` | `name`: `pioneer400`, or `clear` (Undo learned: the connected controller's own mapping) | The state's `midi` |
+| `dj.deck.outputs` | none | `outputs` (`id`, `name`, `default`), `cueDevice` (the headphones', `""` = none), `output` (the main one), `computer` |
+| `dj.deck.headphones` | `id` (`""` = none) | As `dj.deck.outputs`. A second sound device for headphones: the CUE buttons send a deck there before the crowd hears it (at the main output's rate) |
+
+The state: `open`, `playingHere` (the deck has the output), `version` (goes up when something shown changes),
+`computer` (keyboard hints, the headphones output), `output` (the device), `message` and `messageId` (something to
+show for four seconds: Sync needs both songs' beats measured, CUE needs a headphones output, a deck that can't be
+loaded), `crossfader`, `sharpCurve`, `curveText` ("Smooth fade", "Sharp fade"), `master`, `cueMix`, `phones`,
+`quantize`, `vuL`, `vuR`, `headphones` (one is chosen); `browse` (`selected`, `version`: ask `dj.deck.browse` again
+when it changes, `tab`, `listCount`); `midi` (`devices`, `mapping`, `learning`, `learnTarget`, `learnText`: the bar
+shown while learning, `bound`: the controls with a binding, while learning, `monitor`: the last 30 messages, "CC 13
+ch 1 = 64 → Deck A: Channel fader"); and `decks`, two of: `deck` ("A", "B"), `song` (or `null`), `title` ("Load a
+song" when empty), `subtitle` (the artist, "… • loading 42%", why it couldn't load, or what to do), `error`,
+`loading`, `rate`, `pos`, `duration` and `loaded` (seconds), `clock` ("1:23") and `remaining` ("-2:10"), `angle`
+(the platter's turn in degrees: one turn per 1.8 s of song), `playing`, `cueHeld`, `hotHeld` (−1 or 0–7), `keylock`,
+`sync`, `touching`, `bpm` (the song's), `bpmNow`, `bpmText` ("128.0" or "— BPM"), `tempo` (−1 to 1), `tempoText`
+("+1.2%"), `range` and `rangeText` ("±8%"), `beat` and `phase` (the beat grid: seconds a beat and one beat's time; 0
+when unknown), `cue`, `hot` (eight times in seconds or `null`), `looping`, `loopIn`, `loopOut` (seconds or `null`),
+`loopBeats`, `loopText` ("4", "1/2"), `trim`, `eqHi`, `eqMid`, `eqLo`, `filter`, `fader`, `pfl`, `vu`, `waveSteps`,
+`wavePerSec`.
+
+A `dj.deck.lights` event (`messages`: `[[status, data1, data2], ...]`) carries what to send back to the controllers
+to light their buttons (play, cue, sync, headphone cue, key lock, loops, hot cue pads) whenever that changes.
+
 ## Video
 
 Films and episodes play through libmpv. The core asks the server how to play (direct play whenever the file
@@ -401,6 +463,7 @@ Each event has a type and JSON data.
 | `video.error` | `itemId`, `message` | The video couldn't be played |
 | `connect.devices` | as `connect.devices` | The other devices changed: what they play, paused or playing, where they are, what they can do |
 | `connect.playVideo` | `accountId`, `itemId`, `startMs` | Another device asked this one to play a film or an episode: the app opens its player there |
+| `dj.deck.lights` | `messages` | What to send to the DJ controllers to light their buttons (see DJ Deck) |
 | `app.update` | as `app.update.status` | Something about updates changed: a check started or ended, a download's percent, an update ready (`offer` says whether to offer it), a failure |
 
 ## Themes

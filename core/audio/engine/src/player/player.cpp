@@ -39,6 +39,8 @@ constexpr int kAheadSec = 5;
 constexpr int kMaxRate = 192000;
 /** The echo's time when the beat isn't known (ms). */
 constexpr float kEchoFallbackMs = 250.f;
+/** How far an external source (the DJ Deck) is made ahead of the card: little, so a hand on it is heard quickly. */
+constexpr int kExternalAheadMs = 40;
 
 /** Interleaved stereo frames waiting their turn. */
 class Fifo {
@@ -637,6 +639,13 @@ struct Player::Impl {
     std::vector<float> mixA;
     std::vector<float> mixB;
 
+    // Another source playing through the output instead of the songs (the DJ Deck), and a count of its changes, so a
+    // block made while it was being swapped is dropped.
+    External external;
+    int externalGen = 0;
+    /** The external source is making a block (outside the lock): it isn't let go of until it's done. */
+    bool externalBusy = false;
+
     // Songs being closed: their threads are joined on the reaper thread, never while the lock is held.
     std::vector<std::unique_ptr<Source>> dead;
     std::condition_variable deadCv;
@@ -914,6 +923,10 @@ struct Player::Impl {
             written = consumed.load(std::memory_order_acquire);
             resync = false;
         }
+        if (external) {
+            stepExternal(lk);
+            return;
+        }
         Lane* c = cur.get();
         if (!c || paused) {
             if (paused && c) stopOutput();
@@ -1054,6 +1067,47 @@ struct Player::Impl {
         marks.push_back(Mark{written, key, songMs, dur, speed});
         while (marks.size() > 400) marks.pop_front();
         info = describe(cur ? *cur : *c);
+    }
+
+    /** One block from the external source, at whatever rate the output already runs at (48 kHz when none is open). */
+    void stepExternal(std::unique_lock<std::mutex>& lk) {
+        int want = outRate > 0 ? openedFor : 0;
+        if (config.manual)
+            want = outRate > 0 ? outRate : (config.manualRate > 0 ? config.manualRate : 48000);
+        else if (want == 0 || (out && out->deviceLost()))
+            want = config.outputRate > 0 ? config.outputRate : 48000;
+        std::string err;
+        switch (ensureOutput(want, &err)) {
+        case OutputState::Ready: break;
+        case OutputState::Wait:
+            cv.wait_for(lk, milliseconds(3));
+            return;
+        case OutputState::Failed:
+            cv.wait_for(lk, milliseconds(50));
+            return;
+        }
+        startOutput();
+        cardRate.store(outRate, std::memory_order_relaxed);
+        const size_t target = std::max<size_t>(static_cast<size_t>(outRate) * 2 * kExternalAheadMs / 1000, kBlock * 4);
+        if (ring.readable() + kBlock * 2 > std::min(target, ring.capacity())) {
+            cv.wait_for(lk, milliseconds(config.manual ? 1 : 2));
+            return;
+        }
+        const int rate = outRate;
+        const int gen = externalGen;
+        External render = external;
+        float* a = mixA.data();
+        externalBusy = true;
+        lk.unlock();
+        render(a, kBlock, rate);
+        lk.lock();
+        externalBusy = false;
+        cv.notify_all();
+        if (gen != externalGen || clearAsked.load(std::memory_order_acquire)) return;
+        ring.write(a, static_cast<size_t>(kBlock) * 2);
+        for (int i = 0; i < kBlock; i++)
+            history[static_cast<size_t>((written + i) % kHistory)] = (a[i * 2] + a[i * 2 + 1]) * 0.5f;
+        written += kBlock;
     }
 
     /** The song in c is over and nothing followed in the same lane. */
@@ -1362,6 +1416,18 @@ std::vector<float> Player::levels(int bands) const {
         lo = std::min(hi, N / 2 - 1);
     }
     return out;
+}
+
+void Player::setExternal(External render) {
+    Impl& m = *impl_;
+    std::unique_lock<std::mutex> g(m.lock);
+    // The old source may be making a block right now: it's done with before it goes.
+    m.cv.wait(g, [&] { return !m.externalBusy; });
+    m.external = std::move(render);
+    m.externalGen++;
+    m.flushLocked();
+    if (!m.external && (m.paused || !m.cur)) m.stopOutput();
+    m.cv.notify_all();
 }
 
 int Player::outputRate() const {

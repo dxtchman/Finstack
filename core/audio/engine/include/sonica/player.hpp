@@ -133,6 +133,13 @@ public:
     /** Cuts a blend short: the new song plays on its own. */
     void endBlend();
 
+    /** Fills frames frames of stereo at rate (the output's): another source of sound, such as the DJ Deck. */
+    using External = std::function<void(float* out, int frames, int rate)>;
+    /** Hands the output to another source (the songs stay where they are, paused by the caller), or back to the
+     *  songs with nullptr. What was waiting for the card is dropped either way, and the external source is kept
+     *  only a few blocks ahead of the card so it reacts quickly. */
+    void setExternal(External render);
+
     PlayerStatus status() const;
     bool isPlaying() const;
     int64_t positionMs() const;
