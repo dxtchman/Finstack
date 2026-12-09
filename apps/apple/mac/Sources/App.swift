@@ -50,7 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Escape goes back, Space plays and pauses (not while typing), ⌘F searches.
-        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        // The DJ Deck also takes keys being let go (cue and hot cues play while held).
+        keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
             let used = MainActor.assumeIsolated { AppModel.shared.key(event) }
             return used ? nil : event
         }

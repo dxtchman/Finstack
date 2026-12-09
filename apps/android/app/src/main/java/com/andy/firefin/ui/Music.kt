@@ -747,6 +747,7 @@ internal fun SongMenu(model: AppModel, account: String, song: Item, showAlbum: B
     var picking by remember { mutableStateOf(false) }
     if (picking) PlaylistPicker(model, account, listOf(song.id)) { picking = false }
     var corner by remember { mutableStateOf(Offset.Zero) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     IconButton(onClick = {
         val entries = buildList {
             add(MenuEntry("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) { model.playback.addToQueue(account, idsJson(listOf(song.id)), next = true) })
@@ -759,6 +760,9 @@ internal fun SongMenu(model: AppModel, account: String, song: Item, showAlbum: B
             add(MenuEntry("Song radio", Icons.Filled.Radio) { model.openRadio(account, song, instant = false) })
             add(MenuEntry("Sonic radio", Icons.Filled.GraphicEq) { model.openSonicRadio(account, song) })
             add(MenuEntry("Instant mix", Icons.Filled.AutoAwesome) { model.openRadio(account, song, instant = true) })
+            add(MenuEntry("Send to DJ Deck", DjDeckIcon) {
+                model.sendToDeck(account, song) { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_SHORT).show() }
+            })
             add(MenuEntry("Don't play this song", Icons.Filled.Block) { model.blockSong(account, song, artist = false) })
             add(MenuEntry("Don't play this artist", Icons.Filled.PersonOff) { model.blockSong(account, song, artist = true) })
             if (onRemove != null) add(MenuEntry("Remove from this playlist", Icons.Filled.RemoveCircleOutline) { onRemove() })

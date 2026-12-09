@@ -206,6 +206,7 @@ struct NowPlayingTop: View {
             e.append(MenuEntry("Sonic radio", "waveform") { model.openSonicRadio(song) })
             e.append(MenuEntry("Instant mix", "sparkles") { model.openRadio(song, instant: true) })
             e.append(MenuEntry("Add to playlist…", "text.badge.plus") { model.dialog = Dialog(kind: .playlists([song.id])) })
+            e.append(MenuEntry("Send to DJ Deck", "dial.medium") { model.sendToDeck([song.id]) })
         }
         e.append(MenuEntry("Sound settings", "slider.horizontal.3") { model.open(.settings("music")) })
         e.append(MenuEntry("Copy the song's name", "doc.on.doc") {
