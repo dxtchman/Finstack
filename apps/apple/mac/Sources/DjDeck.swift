@@ -589,7 +589,7 @@ struct DeckSlider: View {
 
     var body: some View {
         GeometryReader { g in
-            let v = min(1, max(0, local ?? value))
+            let v = CGFloat(min(1, max(0, local ?? value)))
             let len = vertical ? g.size.height : g.size.width
             let thumb: CGFloat = 14
             ZStack {

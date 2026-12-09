@@ -323,11 +323,12 @@ fun DjDeckScreen(model: AppModel, page: DjDeckPage) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth >= 900.dp && maxHeight >= 560.dp
             val sideways = !wide && maxWidth > maxHeight
+            val narrow = maxWidth < 600.dp
             Column(
                 Modifier.fillMaxSize().statusBarsPadding()
                     .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)),
             ) {
-                TopRow(model, page, compact = maxWidth < 600.dp, showSongs = !wide)
+                TopRow(model, page, compact = narrow, showSongs = !wide)
                 LearnBar(page)
                 when {
                     wide -> WideLayout(page)
@@ -500,8 +501,9 @@ private fun SidewaysBody(page: DjDeckPage, w: Dp, h: Dp, modifier: Modifier) {
 private fun ColumnScope.WideLayout(page: DjDeckPage) {
     BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp)) {
         val top = maxHeight * 0.6f
+        val width = maxWidth
         Column(Modifier.fillMaxSize()) {
-            SidewaysBody(page, maxWidth, top, Modifier.fillMaxWidth().height(top))
+            SidewaysBody(page, width, top, Modifier.fillMaxWidth().height(top))
             Spacer(Modifier.height(8.dp))
             Browser(page, Modifier.fillMaxWidth().weight(1f).navigationBarsPadding())
             Spacer(Modifier.height(8.dp))

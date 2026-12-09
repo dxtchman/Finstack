@@ -408,8 +408,12 @@ void DjDeck::loadThread(int i, std::shared_ptr<Track> t, Json song, std::shared_
         if (ch == 2) {
             t->append(buf.data(), n);
         } else {
-            stereo.clear();
-            sonica::remixToStereo(buf.data(), n, ch, stereo);
+            // Mono doubled; more than two channels (karaoke stems) as their first two.
+            stereo.resize(static_cast<size_t>(n) * 2);
+            for (int k = 0; k < n; k++) {
+                stereo[static_cast<size_t>(k) * 2] = buf[static_cast<size_t>(k) * ch];
+                stereo[static_cast<size_t>(k) * 2 + 1] = buf[static_cast<size_t>(k) * ch + (ch > 1 ? 1 : 0)];
+            }
             t->append(stereo.data(), n);
         }
     }
