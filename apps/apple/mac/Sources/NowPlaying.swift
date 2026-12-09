@@ -884,31 +884,74 @@ struct LyricsView: View {
         selecting = false
     }
 
+    private func lineColor(_ now: Bool, _ past: Bool, _ on: Bool) -> Color {
+        if on { return Color.white }
+        if now { return accent }
+        if past { return Color.white.opacity(0.55) }
+        return timed ? Color.white.opacity(0.35) : Color.white
+    }
+
+    private func row(_ i: Int, _ line: JSON) -> some View {
+        let now = i == current
+        let past = timed && i < current
+        let on = picked.contains(i)
+        let text = line.s("text").isEmpty ? "♪" : line.s("text")
+        let shape = RoundedRectangle(cornerRadius: 14)
+        return Text(text)
+            .font(.system(size: timed ? 26 : 18, weight: now || on ? .bold : .semibold))
+            .foregroundStyle(lineColor(now, past, on))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, timed ? 8 : 3)
+            .padding(.horizontal, on ? 10 : 0)
+            .background(shape.fill(accent.opacity(on ? 0.30 : 0)))
+            .overlay(shape.stroke(accent.opacity(on ? 0.55 : 0), lineWidth: 1))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if picking { toggle(i) }
+                else if timed && line.i("timeMs") >= 0 { model.command("music.seek", ["positionMs": line.i("timeMs")]) }
+            }
+            .contextMenu { Button(on ? "Unselect this line" : "Select this line to share") { toggle(i) } }
+            .id(i)
+            .animation(.easeOut(duration: 0.25), value: now)
+    }
+
+    @ViewBuilder private var bar: some View {
+    HStack(spacing: 8) {
+        if picking {
+            Text(picked.isEmpty ? "Pick up to \(LyricShare.maxLines) lines" : "\(picked.count) of \(LyricShare.maxLines) lines")
+                .font(.labelMedium).foregroundStyle(G.dim)
+        } else if source == "lrclib" || source == "server" {
+            Text(source == "lrclib" ? "Lyrics from LRCLIB" : "Lyrics from your server").font(.labelSmall).foregroundStyle(G.dim)
+        }
+        Spacer()
+        if picking {
+            Chip(text: "Cancel", small: true) { picked = []; selecting = false }
+            if !picked.isEmpty {
+                Chip(text: "Copy text", small: true) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(LyricShare.text(pickedLines, title: song.s("name"), artist: song.artistLine), forType: .string)
+                    model.say("Lyrics copied")
+                    picked = []
+                    selecting = false
+                }
+                Chip(text: busy ? "Making the card…" : "Share card", selected: true, small: true) {
+                    if !busy { Task { await shareCard() } }
+                }
+            }
+        } else {
+            Chip(text: "Select to share", small: true) { selecting = true }
+        }
+    }
+    .padding(.top, 4)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                            let now = i == current
-                            let past = timed && i < current
-                            let on = picked.contains(i)
-                            Text(line.s("text").isEmpty ? "♪" : line.s("text"))
-                                .font(.system(size: timed ? 26 : 18, weight: now || on ? .bold : .semibold))
-                                .foregroundStyle(on ? Color.white : now ? accent : past ? Color.white.opacity(0.55) : timed ? Color.white.opacity(0.35) : Color.white)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, timed ? 8 : 3)
-                                .padding(.horizontal, on ? 10 : 0)
-                                .background(RoundedRectangle(cornerRadius: 14).fill(accent.opacity(on ? 0.30 : 0)))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(on ? 0.55 : 0), lineWidth: 1))
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    if picking { toggle(i) }
-                                    else if timed && line.i("timeMs") >= 0 { model.command("music.seek", ["positionMs": line.i("timeMs")]) }
-                                }
-                                .contextMenu { Button(on ? "Unselect this line" : "Select this line to share") { toggle(i) } }
-                                .id(i)
-                                .animation(.easeOut(duration: 0.25), value: now)
+                            row(i, line)
                         }
                     }
                     .padding(.vertical, 24)
@@ -920,33 +963,7 @@ struct LyricsView: View {
                     if c >= 0 { withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(max(0, c - 2), anchor: .top) } }
                 }
             }
-            HStack(spacing: 8) {
-                if picking {
-                    Text(picked.isEmpty ? "Pick up to \(LyricShare.maxLines) lines" : "\(picked.count) of \(LyricShare.maxLines) lines")
-                        .font(.labelMedium).foregroundStyle(G.dim)
-                } else if source == "lrclib" || source == "server" {
-                    Text(source == "lrclib" ? "Lyrics from LRCLIB" : "Lyrics from your server").font(.labelSmall).foregroundStyle(G.dim)
-                }
-                Spacer()
-                if picking {
-                    Chip(text: "Cancel", small: true) { picked = []; selecting = false }
-                    if !picked.isEmpty {
-                        Chip(text: "Copy text", small: true) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(LyricShare.text(pickedLines, title: song.s("name"), artist: song.artistLine), forType: .string)
-                            model.say("Lyrics copied")
-                            picked = []
-                            selecting = false
-                        }
-                        Chip(text: busy ? "Making the card…" : "Share card", selected: true, small: true) {
-                            if !busy { Task { await shareCard() } }
-                        }
-                    }
-                } else {
-                    Chip(text: "Select to share", small: true) { selecting = true }
-                }
-            }
-            .padding(.top, 4)
+            bar
         }
         .onChange(of: lines.count) { _, _ in picked = []; selecting = false }
         .task(id: timed) {
