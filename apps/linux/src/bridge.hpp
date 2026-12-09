@@ -9,9 +9,11 @@
 #include <QUrl>
 #include <QVariant>
 #include <memory>
+#include <mutex>
 
 class QQmlEngine;
 class QWindow;
+class AlsaMidi;
 
 namespace firefin {
 class Core;
@@ -40,6 +42,10 @@ public:
     // While Now playing shows and music plays: the screen doesn't sleep or lock by itself (the desktop's
     // org.freedesktop.ScreenSaver Inhibit over D-Bus; nothing happens where there's none).
     Q_INVOKABLE void keepAwake(bool on);
+    // DJ controllers while the DJ Deck shows: every MIDI device's notes and knobs go to the core (dj.deck.midi), and
+    // the core's lights back to them. Nothing happens on a build without ALSA.
+    Q_INVOKABLE void startMidi();
+    Q_INVOKABLE void stopMidi();
 
     // Updates. The app can update itself when it runs from an AppImage whose folder it can write to.
     // startUpdates: tells the core the app is up (from then it checks GitHub by itself) and answers with
@@ -67,4 +73,6 @@ private:
     bool awake_ = false;
     uint awakeCookie_ = 0;
     QString appImage_;   // the AppImage this runs from, when it can be replaced
+    std::mutex midiMutex_;
+    std::shared_ptr<AlsaMidi> midi_;
 };

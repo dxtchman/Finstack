@@ -231,6 +231,7 @@ private:
     int seed_ = 0;
     int selected_ = 0;
     std::vector<Json> items_;
+    std::vector<long> itemBpm_;
     std::vector<deck_sets::Pick> picks_;
     std::vector<std::pair<std::string, int>> styleCounts_;
     std::string setsAccount_;

@@ -745,6 +745,13 @@ Json DjDeck::browse(const Json& p) {
             if (auto it = page.find("items"); it != page.end() && it->is_array())
                 for (const auto& s : *it) items_.push_back(s);
         }
+        // Each song's tempo, counted the way DJs do (a set's own from its picks).
+        itemBpm_.assign(items_.size(), 0);
+        for (size_t k = 0; k < items_.size(); k++) {
+            if (tab_ == 0 && k < picks_.size()) itemBpm_[k] = std::lround(picks_[k].bpm);
+            else if (host_.beat)
+                if (auto beat = host_.beat(str(items_[k], "accountId"), str(items_[k], "id"))) itemBpm_[k] = std::lround(djBpm(beat->first));
+        }
         builtVersion_ = listVersion_;
         if (selected_ >= static_cast<int>(items_.size())) selected_ = std::max(0, static_cast<int>(items_.size()) - 1);
     }
@@ -762,12 +769,8 @@ Json DjDeck::browseLocked() {
         const Json& s = items_[k];
         const std::string id = str(s, "id");
         Json row{{"song", s}, {"onDeck", id == onA ? 0 : id == onB ? 1 : -1}};
-        if (tab_ == 0 && k < picks_.size()) {
-            row["bpm"] = std::lround(picks_[k].bpm);
-            row["energy"] = picks_[k].energy;
-        } else if (host_.beat) {
-            if (auto beat = host_.beat(str(s, "accountId"), id)) row["bpm"] = std::lround(djBpm(beat->first));
-        }
+        if (k < itemBpm_.size() && itemBpm_[k] > 0) row["bpm"] = itemBpm_[k];
+        if (tab_ == 0 && k < picks_.size()) row["energy"] = picks_[k].energy;
         items.push_back(std::move(row));
     }
     Json styles = Json::array();

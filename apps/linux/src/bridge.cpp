@@ -20,6 +20,9 @@
 #ifdef Q_OS_LINUX
 #include "appimage_update.hpp"
 #endif
+#ifdef FIREFIN_HAS_ALSA
+#include "midi_alsa.hpp"
+#endif
 
 namespace {
 
@@ -58,6 +61,25 @@ Bridge::Bridge(QObject* parent) : QObject(parent) {
     c.clientVersion = FIREFIN_DESKTOP_VERSION;
     core_ = std::make_unique<firefin::Core>(c);
     core_->setEventSink([this](const std::string& type, const std::string& json) {
+#ifdef FIREFIN_HAS_ALSA
+        // The controllers' lights go straight out, not through the window.
+        if (type == "dj.deck.lights") {
+            std::shared_ptr<AlsaMidi> midi;
+            {
+                std::lock_guard<std::mutex> g(midiMutex_);
+                midi = midi_;
+            }
+            if (!midi) return;
+            std::vector<std::array<int, 3>> out;
+            try {
+                for (const auto& m : firefin::Json::parse(json).value("messages", firefin::Json::array()))
+                    if (m.is_array() && m.size() >= 3) out.push_back({m[0].get<int>(), m[1].get<int>(), m[2].get<int>()});
+            } catch (const std::exception&) {
+            }
+            midi->send(out);
+            return;
+        }
+#endif
         QVariant data;
         try {
             data = toVariant(firefin::Json::parse(json));
@@ -70,6 +92,7 @@ Bridge::Bridge(QObject* parent) : QObject(parent) {
 }
 
 Bridge::~Bridge() {
+    stopMidi();
     keepAwake(false);
     pool_.waitForDone(3000);
     core_.reset();
@@ -93,6 +116,48 @@ void Bridge::keepAwake(bool on) {
         bus.call(done, QDBus::NoBlock);
         awakeCookie_ = 0;
     }
+}
+
+// ---------------------------------------------------------------- DJ controllers
+
+void Bridge::startMidi() {
+#ifdef FIREFIN_HAS_ALSA
+    {
+        std::lock_guard<std::mutex> g(midiMutex_);
+        if (midi_) return;
+    }
+    firefin::Core* core = core_.get();
+    auto midi = std::make_shared<AlsaMidi>(
+        [core](const std::vector<std::array<int, 3>>& messages) {
+            firefin::Json list = firefin::Json::array();
+            for (const auto& m : messages) list.push_back(firefin::Json::array({m[0], m[1], m[2]}));
+            core->call("dj.deck.midi", firefin::Json{{"messages", list}});
+        },
+        [core](const std::vector<std::string>& names) { core->call("dj.deck.midi.devices", firefin::Json{{"names", names}}); });
+    // Kept before it starts (not under the lock): the controllers found first get their lights straight away.
+    {
+        std::lock_guard<std::mutex> g(midiMutex_);
+        midi_ = midi;
+    }
+    if (!midi->start()) {
+        std::lock_guard<std::mutex> g(midiMutex_);
+        if (midi_ == midi) midi_.reset();
+    }
+#endif
+}
+
+void Bridge::stopMidi() {
+#ifdef FIREFIN_HAS_ALSA
+    std::shared_ptr<AlsaMidi> midi;
+    {
+        std::lock_guard<std::mutex> g(midiMutex_);
+        midi.swap(midi_);
+    }
+    if (midi) {
+        midi->stop();
+        core_->call("dj.deck.midi.devices", firefin::Json{{"names", firefin::Json::array()}});
+    }
+#endif
 }
 
 // ---------------------------------------------------------------- updates

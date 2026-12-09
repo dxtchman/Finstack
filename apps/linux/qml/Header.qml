@@ -1,7 +1,7 @@
 import QtQuick
 
 // A tab's header, as the phone's: the title large and bold with a small ⌄ after it (it opens a menu of the tabs),
-// and on the right round glass buttons: Stats (on Music), Refresh (a spinner in its place while refreshing) and the
+// and on the right round glass buttons: the DJ Deck and Stats (on Music), Refresh (a spinner in its place while refreshing) and the
 // tab's Settings, the gear far right. A settings page (and Stats) keeps the title exactly where it was and puts Back
 // where the gear is.
 Item {
@@ -12,11 +12,13 @@ Item {
     property bool showSettings: true
     property bool showRefresh: true
     property bool showStats: false
+    property bool showDeck: false
     property bool refreshing: false
     signal menu()
     signal settings()
     signal refresh()
     signal stats()
+    signal deck()
     signal back()
     height: 12 + 46 + 8
 
@@ -69,6 +71,7 @@ Item {
     Row {
         anchors { right: parent.right; rightMargin: 8; verticalCenter: titleBox.verticalCenter }
         spacing: 8
+        HeaderButton { visible: h.showDeck && !h.settingsMode; icon: "djdeck"; tip: "DJ Deck"; onClicked: h.deck() }
         HeaderButton { visible: h.showStats && !h.settingsMode; icon: "stats"; tip: "Stats"; onClicked: h.stats() }
         Item {
             visible: h.showRefresh && !h.settingsMode

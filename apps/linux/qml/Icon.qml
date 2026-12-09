@@ -19,6 +19,8 @@ Canvas {
         if (!d || width <= 0 || height <= 0) return
         c.scale(width / 24, height / 24)
         c.path = d
+        // Icons with holes cut out of them (the DJ Deck's) are filled even-odd.
+        c.fillRule = icon.name === "djdeck" ? Qt.OddEvenFill : Qt.WindingFill
         c.fillStyle = icon.color
         c.fill()
     }
